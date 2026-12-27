@@ -1,0 +1,210 @@
+//! Convex brushes and swept-box traces, in the style of Quake and Source.
+
+use glam::Vec3;
+
+/// Traces stop this far short of a surface so the next one starts outside it.
+const SURFACE_GAP: f32 = 1.0 / 32.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Plane {
+    pub normal: Vec3,
+    pub dist: f32,
+}
+
+/// An axis-aligned box relative to its origin.
+#[derive(Clone, Copy, Debug)]
+pub struct Hull {
+    pub mins: Vec3,
+    pub maxs: Vec3,
+}
+
+#[derive(Clone, Debug)]
+pub struct Brush {
+    planes: Vec<Plane>,
+    /// Outward-facing polygons, counter-clockwise, so visuals match collision.
+    pub faces: Vec<Vec<Vec3>>,
+    mins: Vec3,
+    maxs: Vec3,
+}
+
+/// The direction in which a ramp climbs.
+#[derive(Clone, Copy, Debug)]
+pub enum Uphill {
+    PosX,
+    NegX,
+    PosZ,
+    NegZ,
+}
+
+impl Brush {
+    pub fn cuboid(mins: Vec3, maxs: Vec3) -> Self {
+        let c = |x: usize, y: usize, z: usize| {
+            let pick = |i: usize, axis: usize| if i == 0 { mins[axis] } else { maxs[axis] };
+            Vec3::new(pick(x, 0), pick(y, 1), pick(z, 2))
+        };
+        Self::from_faces(vec![
+            vec![c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
+            vec![c(1, 0, 0), c(1, 0, 1), c(1, 1, 1), c(1, 1, 0)],
+            vec![c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
+            vec![c(0, 1, 0), c(1, 1, 0), c(1, 1, 1), c(0, 1, 1)],
+            vec![c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0)],
+            vec![c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
+        ])
+    }
+
+    /// A wedge filling the box's lower half, climbing from floor to top.
+    pub fn ramp(mins: Vec3, maxs: Vec3, uphill: Uphill) -> Self {
+        let (lo, hi, side_a, side_b) = match uphill {
+            Uphill::PosX => (mins.x, maxs.x, mins.z, maxs.z),
+            Uphill::NegX => (maxs.x, mins.x, mins.z, maxs.z),
+            Uphill::PosZ => (mins.z, maxs.z, mins.x, maxs.x),
+            Uphill::NegZ => (maxs.z, mins.z, mins.x, maxs.x),
+        };
+        let p = |along: f32, y: f32, side: f32| match uphill {
+            Uphill::PosX | Uphill::NegX => Vec3::new(along, y, side),
+            Uphill::PosZ | Uphill::NegZ => Vec3::new(side, y, along),
+        };
+        let (la, lb) = (p(lo, mins.y, side_a), p(lo, mins.y, side_b));
+        let (ha, hb) = (p(hi, mins.y, side_a), p(hi, mins.y, side_b));
+        let (ta, tb) = (p(hi, maxs.y, side_a), p(hi, maxs.y, side_b));
+        Self::from_faces(vec![
+            vec![la, lb, hb, ha],
+            vec![ha, hb, tb, ta],
+            vec![la, lb, tb, ta],
+            vec![la, ha, ta],
+            vec![lb, hb, tb],
+        ])
+    }
+
+    /// Builds a brush from the polygons of a convex solid, in any winding.
+    ///
+    /// The bounding-box planes added here are enough to sweep boxes against
+    /// cuboids and axis-aligned ramps. Arbitrarily rotated brushes will also
+    /// need edge bevels, or boxes will catch on their corners.
+    fn from_faces(mut faces: Vec<Vec<Vec3>>) -> Self {
+        let points = || faces.iter().flatten().copied();
+        let mins = points().reduce(Vec3::min).expect("brush has faces");
+        let maxs = points().reduce(Vec3::max).expect("brush has faces");
+        let center = points().sum::<Vec3>() / points().count() as f32;
+
+        let mut planes: Vec<Plane> = Vec::new();
+        for face in &mut faces {
+            let mut normal = (face[1] - face[0]).cross(face[2] - face[0]).normalize();
+            if normal.dot(face[0] - center) < 0.0 {
+                normal = -normal;
+                face.reverse();
+            }
+            planes.push(Plane {
+                normal,
+                dist: normal.dot(face[0]),
+            });
+        }
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            for (normal, corner) in [(axis, maxs), (-axis, mins)] {
+                if !planes.iter().any(|p| p.normal.dot(normal) > 0.9999) {
+                    planes.push(Plane {
+                        normal,
+                        dist: normal.dot(corner),
+                    });
+                }
+            }
+        }
+        Self {
+            planes,
+            faces,
+            mins,
+            maxs,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Trace {
+    /// How much of the move completed, from 0 to 1.
+    pub fraction: f32,
+    pub end: Vec3,
+    /// The surface that was hit; zero if nothing was.
+    pub normal: Vec3,
+    pub start_solid: bool,
+}
+
+impl Trace {
+    pub fn hit(&self) -> bool {
+        self.fraction < 1.0
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct World {
+    pub brushes: Vec<Brush>,
+}
+
+impl World {
+    pub fn trace(&self, start: Vec3, end: Vec3, hull: Hull) -> Trace {
+        let mut trace = Trace {
+            fraction: 1.0,
+            end,
+            normal: Vec3::ZERO,
+            start_solid: false,
+        };
+        let sweep_mins = start.min(end) + hull.mins - Vec3::ONE;
+        let sweep_maxs = start.max(end) + hull.maxs + Vec3::ONE;
+        for brush in &self.brushes {
+            if brush.mins.cmple(sweep_maxs).all() && brush.maxs.cmpge(sweep_mins).all() {
+                clip_to_brush(&mut trace, brush, start, end, hull);
+            }
+        }
+        if trace.hit() {
+            trace.end = start + (end - start) * trace.fraction;
+        }
+        trace
+    }
+
+    pub fn is_free(&self, pos: Vec3, hull: Hull) -> bool {
+        !self.trace(pos, pos, hull).start_solid
+    }
+}
+
+fn clip_to_brush(trace: &mut Trace, brush: &Brush, start: Vec3, end: Vec3, hull: Hull) {
+    let (mut enter, mut leave) = (-1.0f32, 1.0f32);
+    let mut normal = Vec3::ZERO;
+    let (mut starts_outside, mut ends_outside) = (false, false);
+
+    for plane in &brush.planes {
+        // Push the plane out by the hull, then treat the box as a point.
+        let nearest = Vec3::select(plane.normal.cmplt(Vec3::ZERO), hull.maxs, hull.mins);
+        let dist = plane.dist - nearest.dot(plane.normal);
+        let d1 = start.dot(plane.normal) - dist;
+        let d2 = end.dot(plane.normal) - dist;
+        starts_outside |= d1 > 0.0;
+        ends_outside |= d2 > 0.0;
+
+        if d1 > 0.0 && (d2 >= SURFACE_GAP || d2 >= d1) {
+            return;
+        }
+        if d1 <= 0.0 && d2 <= 0.0 {
+            continue;
+        }
+        if d1 > d2 {
+            let f = ((d1 - SURFACE_GAP) / (d1 - d2)).max(0.0);
+            if f > enter {
+                enter = f;
+                normal = plane.normal;
+            }
+        } else {
+            leave = leave.min((d1 + SURFACE_GAP) / (d1 - d2));
+        }
+    }
+
+    if !starts_outside {
+        trace.start_solid = true;
+        if !ends_outside {
+            trace.fraction = 0.0;
+        }
+        return;
+    }
+    if enter < leave && enter > -1.0 && enter < trace.fraction {
+        trace.fraction = enter;
+        trace.normal = normal;
+    }
+}

@@ -1,0 +1,18 @@
+//! Connects Godot to the `sim` crate: input in, camera and visuals out.
+
+use godot::prelude::*;
+
+mod arena_mesh;
+mod player;
+
+struct ArcadeShooter;
+
+#[gdextension]
+unsafe impl ExtensionLibrary for ArcadeShooter {}
+
+/// Source units to Godot meters.
+const METERS_PER_UNIT: f32 = 0.0254;
+
+fn to_meters(v: sim::Vec3) -> Vector3 {
+    Vector3::new(v.x, v.y, v.z) * METERS_PER_UNIT
+}

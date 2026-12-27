@@ -1,0 +1,325 @@
+//! Player movement: ground friction and acceleration, air-strafing, jumping,
+//! ducking, stairs and surfing.
+
+use crate::{Hull, Tuning, World};
+use glam::Vec3;
+
+const HALF_WIDTH: f32 = 16.0;
+const STAND_HEIGHT: f32 = 72.0;
+const DUCK_HEIGHT: f32 = 54.0;
+pub const STAND_EYE: f32 = 64.0;
+pub const DUCK_EYE: f32 = 46.0;
+/// Ducking in the air pulls the feet up, which is what makes crouch-jumps
+/// reach higher than plain ones.
+const AIR_DUCK_LIFT: f32 = (STAND_HEIGHT - DUCK_HEIGHT) / 2.0;
+const STEP_HEIGHT: f32 = 18.0;
+/// Surfaces steeper than this (about 45.6 degrees) can't be stood on.
+const WALKABLE_Y: f32 = 0.7;
+/// Rising faster than this means leaving the ground, even right next to it.
+const LEAVE_GROUND_SPEED: f32 = 140.0;
+/// Acceleration is scaled as if running at least this fast, so slow-walking
+/// and heavy weapons still respond immediately.
+const MIN_ACCEL_SPEED: f32 = 250.0;
+
+/// Everything the player asked for during one tick.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    /// -1 to 1.
+    pub forward: f32,
+    /// -1 (left) to 1 (right).
+    pub side: f32,
+    /// Radians, increasing to the left.
+    pub yaw: f32,
+    /// Jump was pressed since the last tick.
+    pub jump_pressed: bool,
+    pub jump_held: bool,
+    pub duck: bool,
+    pub walk: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct State {
+    /// The bottom center of the player's box.
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub on_ground: bool,
+    pub ducked: bool,
+    pub eye_height: f32,
+}
+
+impl State {
+    pub fn at(pos: Vec3) -> Self {
+        Self {
+            pos,
+            vel: Vec3::ZERO,
+            on_ground: false,
+            ducked: false,
+            eye_height: STAND_EYE,
+        }
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        self.pos + Vec3::Y * self.eye_height
+    }
+
+    /// Horizontal speed, the number players care about.
+    pub fn speed(&self) -> f32 {
+        self.vel.with_y(0.0).length()
+    }
+
+    pub fn hull(&self) -> Hull {
+        hull(self.ducked)
+    }
+}
+
+fn hull(ducked: bool) -> Hull {
+    let height = if ducked { DUCK_HEIGHT } else { STAND_HEIGHT };
+    Hull {
+        mins: Vec3::new(-HALF_WIDTH, 0.0, -HALF_WIDTH),
+        maxs: Vec3::new(HALF_WIDTH, height, HALF_WIDTH),
+    }
+}
+
+/// Advances the player by `dt`. A pure function, so clients can predict and
+/// servers can replay it.
+pub fn step(world: &World, tuning: &Tuning, state: &State, input: &Input, dt: f32) -> State {
+    let mut mover = Mover {
+        world,
+        tuning,
+        dt,
+        s: *state,
+    };
+    mover.run(input);
+    mover.s
+}
+
+/// The horizontal direction the keys point in, or zero.
+pub fn wish_dir(input: &Input) -> Vec3 {
+    let (sin, cos) = input.yaw.sin_cos();
+    let forward = Vec3::new(-sin, 0.0, -cos);
+    let right = Vec3::new(cos, 0.0, -sin);
+    (forward * input.forward + right * input.side).normalize_or_zero()
+}
+
+struct Mover<'a> {
+    world: &'a World,
+    tuning: &'a Tuning,
+    dt: f32,
+    s: State,
+}
+
+impl Mover<'_> {
+    fn run(&mut self, input: &Input) {
+        self.duck(input.duck);
+
+        // Half of gravity before the move and half after makes jump height
+        // independent of the tick rate.
+        let half_gravity = 0.5 * self.tuning.gravity * self.dt;
+        self.s.vel.y -= half_gravity;
+
+        let wants_jump = input.jump_pressed || (self.tuning.auto_bhop && input.jump_held);
+        if self.s.on_ground && wants_jump {
+            // Leaving before friction runs is what lets a well-timed hop keep
+            // its speed.
+            self.s.on_ground = false;
+            self.s.vel.y = self.tuning.jump_speed - half_gravity;
+        }
+
+        let dir = wish_dir(input);
+        if self.s.on_ground {
+            self.s.vel.y = 0.0;
+            self.friction();
+            self.walk_move(dir, self.ground_speed(input));
+        } else {
+            self.air_move(dir);
+        }
+
+        self.find_ground();
+        self.s.vel.y -= half_gravity;
+        if self.s.on_ground {
+            self.s.vel.y = 0.0;
+        }
+    }
+
+    fn ground_speed(&self, input: &Input) -> f32 {
+        let scale = if self.s.ducked {
+            self.tuning.duck_scale
+        } else if input.walk {
+            self.tuning.walk_scale
+        } else {
+            1.0
+        };
+        self.tuning.max_speed * scale
+    }
+
+    fn duck(&mut self, want: bool) {
+        if want && !self.s.ducked {
+            self.s.ducked = true;
+            if !self.s.on_ground {
+                self.shift_feet(AIR_DUCK_LIFT);
+            }
+        } else if !want && self.s.ducked {
+            let lowered = self.s.pos - Vec3::Y * AIR_DUCK_LIFT;
+            if !self.s.on_ground && self.world.is_free(lowered, hull(false)) {
+                self.s.ducked = false;
+                self.shift_feet(-AIR_DUCK_LIFT);
+            } else if self.world.is_free(self.s.pos, hull(false)) {
+                self.s.ducked = false;
+            }
+        }
+
+        let target = if self.s.ducked { DUCK_EYE } else { STAND_EYE };
+        let max_change = self.tuning.duck_eye_speed * self.dt;
+        self.s.eye_height += (target - self.s.eye_height).clamp(-max_change, max_change);
+    }
+
+    /// Moves the feet without moving the eyes.
+    fn shift_feet(&mut self, up: f32) {
+        self.s.pos.y += up;
+        self.s.eye_height -= up;
+    }
+
+    fn friction(&mut self) {
+        let speed = self.s.vel.length();
+        if speed < 0.1 {
+            self.s.vel = Vec3::ZERO;
+            return;
+        }
+        let drop = speed.max(self.tuning.stop_speed) * self.tuning.friction * self.dt;
+        self.s.vel *= (speed - drop).max(0.0) / speed;
+    }
+
+    fn walk_move(&mut self, dir: Vec3, wish_speed: f32) {
+        let room = wish_speed - self.s.vel.dot(dir);
+        if room > 0.0 {
+            let gain = self.tuning.accelerate * wish_speed.max(MIN_ACCEL_SPEED) * self.dt;
+            self.s.vel += dir * gain.min(room);
+        }
+        if self.s.vel.length_squared() < 1.0 {
+            self.s.vel = Vec3::ZERO;
+            return;
+        }
+
+        let dest = self.s.pos + self.s.vel * self.dt;
+        if self.world.trace(self.s.pos, dest, self.s.hull()).hit() {
+            self.step_move();
+        } else {
+            self.s.pos = dest;
+        }
+        self.stay_on_ground();
+    }
+
+    fn air_move(&mut self, dir: Vec3) {
+        let room = self.tuning.max_speed.min(self.tuning.air_speed_cap) - self.s.vel.dot(dir);
+        if room > 0.0 {
+            let gain = self.tuning.air_accelerate * self.tuning.max_speed * self.dt;
+            self.s.vel += dir * gain.min(room);
+        }
+        self.slide_move();
+    }
+
+    /// Moves along the velocity, sliding off whatever is in the way.
+    fn slide_move(&mut self) {
+        let original = self.s.vel;
+        let mut time_left = self.dt;
+        let mut planes: Vec<Vec3> = Vec::with_capacity(4);
+
+        for _ in 0..4 {
+            if self.s.vel == Vec3::ZERO {
+                break;
+            }
+            let dest = self.s.pos + self.s.vel * time_left;
+            let trace = self.world.trace(self.s.pos, dest, self.s.hull());
+            if trace.start_solid {
+                self.s.vel = Vec3::ZERO;
+                return;
+            }
+            self.s.pos = trace.end;
+            if !trace.hit() {
+                return;
+            }
+            time_left *= 1.0 - trace.fraction;
+            planes.push(trace.normal);
+
+            let start_vel = self.s.vel;
+            let clear_of_all = planes
+                .iter()
+                .map(|&n| clip(start_vel, n))
+                .find(|v| planes.iter().all(|n| v.dot(*n) >= -0.001));
+            self.s.vel = match (clear_of_all, planes.as_slice()) {
+                (Some(vel), _) => vel,
+                // Wedged between two surfaces: follow the crease.
+                (None, [a, b]) => {
+                    let crease = a.cross(*b).normalize_or_zero();
+                    crease * crease.dot(start_vel)
+                }
+                _ => Vec3::ZERO,
+            };
+            // Never bounce backwards out of a corner.
+            if self.s.vel.dot(original) <= 0.0 {
+                self.s.vel = Vec3::ZERO;
+            }
+        }
+    }
+
+    /// Tries the move both along the floor and from one stair higher, and
+    /// keeps whichever got further.
+    fn step_move(&mut self) {
+        let start = self.s;
+        self.slide_move();
+        let along_floor = self.s;
+
+        self.s = start;
+        let rise = Vec3::Y * (STEP_HEIGHT + 1.0 / 32.0);
+        self.s.pos = self
+            .world
+            .trace(start.pos, start.pos + rise, start.hull())
+            .end;
+        self.slide_move();
+        let down = self
+            .world
+            .trace(self.s.pos, self.s.pos - rise, start.hull());
+        self.s.pos = down.end;
+
+        let travelled = |s: &State| (s.pos - start.pos).with_y(0.0).length_squared();
+        let landed = down.hit() && down.normal.y >= WALKABLE_Y;
+        if !landed || travelled(&along_floor) > travelled(&self.s) {
+            self.s = along_floor;
+        }
+    }
+
+    /// Hugs the floor when walking down stairs and slopes.
+    fn stay_on_ground(&mut self) {
+        let hull = self.s.hull();
+        let top = self
+            .world
+            .trace(self.s.pos, self.s.pos + Vec3::Y * 2.0, hull)
+            .end;
+        let down = self
+            .world
+            .trace(top, self.s.pos - Vec3::Y * STEP_HEIGHT, hull);
+        if down.hit() && !down.start_solid && down.normal.y >= WALKABLE_Y {
+            self.s.pos = down.end;
+        }
+    }
+
+    fn find_ground(&mut self) {
+        self.s.on_ground = false;
+        if self.s.vel.y > LEAVE_GROUND_SPEED {
+            return;
+        }
+        let down = self
+            .world
+            .trace(self.s.pos, self.s.pos - Vec3::Y * 2.0, self.s.hull());
+        if down.hit() && down.normal.y >= WALKABLE_Y {
+            self.s.on_ground = true;
+            self.s.pos = down.end;
+        }
+    }
+}
+
+/// Removes the part of `vel` that points into a surface.
+fn clip(vel: Vec3, normal: Vec3) -> Vec3 {
+    let out = vel - normal * vel.dot(normal);
+    out - normal * out.dot(normal).min(0.0)
+}
