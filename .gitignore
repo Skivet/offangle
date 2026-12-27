@@ -1,0 +1,6 @@
+# Rust
+target/
+
+# Godot
+.godot/
+*.tmp
