@@ -3,6 +3,7 @@ extends CanvasLayer
 
 @onready var player: Player = $"../Player"
 @onready var readout: Label = $Readout
+@onready var ammo: Label = $Ammo
 @onready var panel: PanelContainer = $Tuning
 
 var refresh_sliders: Array[Callable] = []
@@ -30,6 +31,16 @@ func _ready() -> void:
 		for refresh in refresh_sliders:
 			refresh.call())
 	rows.add_child(reset)
+
+	var copy := Button.new()
+	copy.text = "Copy values to clipboard"
+	copy.focus_mode = Control.FOCUS_NONE
+	copy.pressed.connect(func() -> void:
+		var lines := PackedStringArray(["auto_bhop = %s" % auto_bhop.button_pressed])
+		for field in player.get_tuning_fields():
+			lines.append("%s = %.3f" % [field[0], player.get_tuning(field[0])])
+		DisplayServer.clipboard_set("\n".join(lines)))
+	rows.add_child(copy)
 
 
 func _slider_row(field: String, low: float, high: float) -> Control:
@@ -68,9 +79,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
-	readout.text = "%d u/s  %s\nlast stop  %d ms\n%d fps" % [
+	readout.text = "%d u/s  %s\nspread  %.2f°\nlast stop  %d ms\n%d fps" % [
 		roundi(player.get_speed()),
 		"" if player.is_on_ground() else "air",
+		player.get_spread(),
 		roundi(player.get_last_stop_ms()),
 		Engine.get_frames_per_second(),
 	]
+	ammo.text = "reloading" if player.get_reload_progress() >= 0.0 else "%d / 30" % player.get_ammo()

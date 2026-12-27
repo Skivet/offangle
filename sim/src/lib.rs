@@ -5,10 +5,16 @@
 //! Y is up and a yaw of zero faces -Z.
 
 pub mod arena;
+pub mod client;
+pub mod game;
 pub mod movement;
+pub mod rifle;
+pub mod target;
 pub mod tuning;
 pub mod world;
 
+pub use client::{Client, Keys};
+pub use game::{Game, Shot};
 pub use glam::Vec3;
 pub use movement::{Input, State, step};
 pub use tuning::Tuning;

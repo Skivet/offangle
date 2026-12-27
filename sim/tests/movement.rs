@@ -15,6 +15,14 @@ const IDLE: Input = Input {
     ..FORWARD
 };
 
+/// The movement numbers people quote for CS are for 250 u/s.
+fn knife() -> Tuning {
+    Tuning {
+        max_speed: 250.0,
+        ..Tuning::default()
+    }
+}
+
 fn cuboid(a: [f32; 3], b: [f32; 3]) -> Brush {
     Brush::cuboid(a.into(), b.into())
 }
@@ -34,16 +42,16 @@ fn run(world: &World, tuning: &Tuning, mut s: State, input: Input, ticks: usize)
 }
 
 fn standing(world: &World) -> State {
-    let s = run(world, &Tuning::default(), State::at(Vec3::Y), IDLE, 32);
+    let s = run(world, &knife(), State::at(Vec3::Y), IDLE, 32);
     assert!(s.on_ground);
     s
 }
 
 fn ticks_until_slow(world: &World, mut s: State, input: Input) -> usize {
-    let accurate = Tuning::default().max_speed * 0.34;
+    let accurate = knife().max_speed * 0.34;
     (0..256)
         .find(|_| {
-            s = step(world, &Tuning::default(), &s, &input, TICK);
+            s = step(world, &knife(), &s, &input, TICK);
             s.speed() <= accurate
         })
         .expect("player slows down")
@@ -52,7 +60,7 @@ fn ticks_until_slow(world: &World, mut s: State, input: Input) -> usize {
 
 #[test]
 fn reaches_but_never_exceeds_run_speed() {
-    let (w, t) = (world(vec![]), Tuning::default());
+    let (w, t) = (world(vec![]), knife());
     let straight = run(&w, &t, standing(&w), FORWARD, 256);
     let diagonal = run(
         &w,
@@ -79,7 +87,7 @@ fn reaches_but_never_exceeds_run_speed() {
 #[test]
 fn counter_strafing_beats_letting_go() {
     let w = world(vec![]);
-    let running = run(&w, &Tuning::default(), standing(&w), FORWARD, 256);
+    let running = run(&w, &knife(), standing(&w), FORWARD, 256);
     let release = ticks_until_slow(&w, running, IDLE);
     let counter = ticks_until_slow(
         &w,
@@ -103,7 +111,7 @@ fn counter_strafing_beats_letting_go() {
 
 #[test]
 fn jump_height_does_not_depend_on_tick_rate() {
-    let (w, t) = (world(vec![]), Tuning::default());
+    let (w, t) = (world(vec![]), knife());
     for rate in [64.0, 128.0, 500.0] {
         let start = standing(&w);
         let mut s = step(
@@ -131,7 +139,7 @@ fn jump_height_does_not_depend_on_tick_rate() {
 
 #[test]
 fn air_strafing_gains_speed_but_holding_forward_does_not() {
-    let (w, t) = (world(vec![]), Tuning::default());
+    let (w, t) = (world(vec![]), knife());
     let mut airborne = State::at(Vec3::Y * 2000.0);
     airborne.vel = Vec3::NEG_Z * 250.0;
 
@@ -162,7 +170,7 @@ fn a_hop_timed_to_the_landing_keeps_speed() {
     let w = world(vec![]);
     let t = Tuning {
         auto_bhop: true,
-        ..Tuning::default()
+        ..knife()
     };
     let running = run(&w, &t, standing(&w), FORWARD, 256);
     let s = run(
@@ -180,7 +188,7 @@ fn a_hop_timed_to_the_landing_keeps_speed() {
 
 #[test]
 fn climbs_stairs_but_not_ledges() {
-    let t = Tuning::default();
+    let t = knife();
     for (height, climbs) in [(18.0, true), (20.0, false)] {
         let w = world(vec![cuboid([-99.0, 0.0, -900.0], [99.0, height, -100.0])]);
         let s = run(&w, &t, standing(&w), FORWARD, 128);
@@ -195,7 +203,7 @@ fn climbs_stairs_but_not_ledges() {
 
 #[test]
 fn crouch_jump_reaches_a_64_unit_crate() {
-    let t = Tuning::default();
+    let t = knife();
     let w = world(vec![cuboid([-99.0, 0.0, -900.0], [99.0, 64.0, -40.0])]);
     let attempt = |duck: bool| {
         let mut s = standing(&w);
@@ -221,7 +229,7 @@ fn crouch_jump_reaches_a_64_unit_crate() {
 
 #[test]
 fn cannot_stand_up_under_a_low_ceiling() {
-    let t = Tuning::default();
+    let t = knife();
     let w = world(vec![cuboid([-99.0, 58.0, -400.0], [99.0, 128.0, -40.0])]);
     let blocked = run(&w, &t, standing(&w), FORWARD, 128);
     assert!(blocked.pos.z > -25.0, "{:?}", blocked.pos);
@@ -243,7 +251,7 @@ fn cannot_stand_up_under_a_low_ceiling() {
 #[test]
 fn surfing_a_steep_ramp_stays_airborne_and_keeps_speed() {
     use sim::world::Uphill;
-    let t = Tuning::default();
+    let t = knife();
     let ramp = Brush::ramp(
         [0.0, 0.0, -9e3].into(),
         [160.0, 320.0, 9e3].into(),
@@ -273,7 +281,7 @@ fn random_play_never_gets_stuck_or_escapes() {
         let t = Tuning {
             auto_bhop: true,
             air_accelerate: 100.0,
-            ..Tuning::default()
+            ..knife()
         };
         let mut s = State::at(arena::SPAWN);
         let mut input = IDLE;
@@ -313,7 +321,7 @@ fn wish_dir_matches_godot_axes() {
 
 /// Walks the given headings from a starting point in the real room.
 fn walk_arena(from: [f32; 3], legs: &[(f32, usize)]) -> State {
-    let (w, t) = (arena::gray_room(), Tuning::default());
+    let (w, t) = (arena::gray_room(), knife());
     legs.iter()
         .fold(State::at(from.into()), |s, &(yaw_degrees, ticks)| {
             run(

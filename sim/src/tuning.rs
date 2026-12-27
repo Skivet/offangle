@@ -1,4 +1,4 @@
-//! Every number that shapes how movement feels, with a range for the live panel.
+//! Every number that shapes how the game feels, with a range for the live panel.
 
 macro_rules! tuning {
     ($($(#[$doc:meta])* $name:ident = $default:literal, $min:literal, $max:literal;)*) => {
@@ -35,8 +35,9 @@ macro_rules! tuning {
 }
 
 tuning! {
-    /// Running speed; 250 is CS with a knife out.
-    max_speed = 250.0, 100.0, 500.0;
+    /// Running speed with the rifle out; CS uses 215 for the AK and 250 for a
+    /// knife.
+    max_speed = 215.0, 100.0, 500.0;
     accelerate = 5.5, 1.0, 20.0;
     friction = 5.2, 0.0, 15.0;
     /// Friction acts as if you move at least this fast, which makes stops crisp.
@@ -52,4 +53,17 @@ tuning! {
     duck_scale = 0.34, 0.1, 1.0;
     /// How fast the eyes move between standing and ducking.
     duck_eye_speed = 180.0, 50.0, 1000.0;
+    /// Shots per minute.
+    fire_rate = 600.0, 60.0, 1200.0;
+    recoil_scale = 1.0, 0.0, 2.0;
+    /// How quickly recoil settles after you stop firing, per second.
+    recoil_recovery = 8.0, 1.0, 30.0;
+    /// How much of the recoil the camera shows. Bullets always get all of it.
+    camera_recoil = 0.45, 0.0, 1.0;
+    /// Spread values are the largest random angle, in degrees.
+    spread_still = 0.15, 0.0, 3.0;
+    spread_moving = 9.0, 0.0, 20.0;
+    spread_air = 15.0, 0.0, 30.0;
+    spread_per_shot = 0.25, 0.0, 2.0;
+    spread_recovery = 6.6, 1.0, 30.0;
 }

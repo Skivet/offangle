@@ -1,5 +1,6 @@
 //! The gray test room. Each area exercises one kind of movement.
 
+use crate::target::Target;
 use crate::world::{Brush, Uphill, World};
 use glam::{Vec3, vec3};
 
@@ -54,4 +55,21 @@ pub fn gray_room() -> World {
         brushes.push(cuboid([1200.0, 0.0, z - 64.0], [1328.0, 24.0, z]));
     }
     World { brushes }
+}
+
+/// Dummies on the open side of the room, past the peeking corners.
+pub fn targets() -> Vec<Target> {
+    vec![
+        Target::standing(vec3(-40.0, 0.0, -100.0)),
+        Target::standing(vec3(60.0, 0.0, -600.0)),
+        Target::standing(vec3(-30.0, 0.0, -1100.0)),
+        Target::standing(vec3(40.0, 0.0, -1500.0)),
+        // Hidden from the spawn by the corners.
+        Target::standing(vec3(-230.0, 0.0, 80.0)),
+        Target::standing(vec3(260.0, 0.0, -20.0)),
+        // On top of the platform.
+        Target::standing(vec3(900.0, 128.0, 300.0)),
+        Target::strafing(vec3(0.0, 0.0, -350.0), 300.0, 215.0),
+        Target::strafing(vec3(0.0, 0.0, -850.0), 450.0, 215.0),
+    ]
 }
