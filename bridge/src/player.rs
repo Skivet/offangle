@@ -631,6 +631,13 @@ impl Player {
             .collect()
     }
 
+    /// How many portals the gun can still open; -1 is endless.
+    #[func]
+    fn get_portals_left(&self) -> i64 {
+        let left = self.now.fighters[YOU].portals_left as i64;
+        self.now.portal_limit.map_or(-1, |_| left)
+    }
+
     /// Every portal, with the place and direction of its other end if open.
     #[func]
     fn get_portals(&self) -> Array<VarDictionary> {

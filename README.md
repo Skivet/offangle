@@ -48,6 +48,10 @@ All keys can be changed under Settings.
 - People, bullets, grenades, smoke and sight all go through portals, and
   everyone can use everyone's portals. Speed is kept: fall into a floor portal
   to fly out of a wall.
+- In bomb rounds, the portal gun opens two portals per round, one pair. Moving an
+  end counts as another one. Other modes have no limit.
+- Blasts destroy every portal they reach, yours too. It doesn't matter whose it
+  is. Someone standing in it keeps it open until they step out.
 - A portal grenade opens your orange portal on the first surface where one fits,
   also where the gun can't see. It bounces for 0.4 seconds before it can stick.
   Shoot the blue end yourself. You get one per life or round.

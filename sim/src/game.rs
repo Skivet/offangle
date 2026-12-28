@@ -18,6 +18,10 @@ use serde::{Deserialize, Serialize};
 /// The most a single tick of input may contain.
 pub const MAX_PRESSES: usize = 16;
 pub const MAX_AIMS: usize = 48;
+/// One pair: every portal is a decision.
+const PORTALS_PER_ROUND: u8 = 2;
+/// Blasts destroy portals up to this far away.
+const PORTAL_BLAST_RADIUS: f32 = 170.0;
 /// Where fighters are who are hidden.
 const NOWHERE: Vec3 = Vec3::new(0.0, -20_000.0, 0.0);
 const MAX_RANGE: f32 = 8192.0;
@@ -214,6 +218,8 @@ pub struct Fighter {
     pub slot: Slot,
     /// How many of each kind of grenade are left.
     pub grenades: [u8; 4],
+    /// Portals the gun can still open, where that is limited.
+    pub portals_left: u8,
     pub portal_shots: u32,
     /// Where the last portal shot went, and whether a portal opened.
     pub portal_shot: Option<(usize, Vec3, bool)>,
@@ -246,6 +252,7 @@ impl Fighter {
             arrivals: 0,
             slot: Slot::Rifle,
             grenades: [0; 4],
+            portals_left: 0,
             portal_shots: 0,
             portal_shot: None,
             blind_until: 0.0,
@@ -327,6 +334,11 @@ pub struct Game {
     pub targets: Vec<Target>,
     /// Everyone's portals, in the order of the fighters.
     pub portals: Vec<Pair>,
+    /// Portals hit by a blast, as owner and end. They close as soon as nobody
+    /// stands in them.
+    pub doomed: Vec<(usize, usize)>,
+    /// Portals everyone's gun may open per life or round; `None` is endless.
+    pub portal_limit: Option<u8>,
     pub flying: Vec<Grenade>,
     pub smokes: Vec<Smoke>,
     pub gaps: Vec<Gap>,
@@ -368,6 +380,7 @@ impl Game {
     /// Two teams on a level with bomb sites. The first team is yours.
     pub fn bomb_rounds(level: &Level, team_size: usize, first_to: u32) -> Self {
         let mut game = Self::new(level, team_size * 2, None);
+        game.portal_limit = Some(PORTALS_PER_ROUND);
         for (i, fighter) in game.fighters.iter_mut().enumerate() {
             fighter.team = Some(i / team_size);
         }
@@ -383,6 +396,8 @@ impl Game {
             fighters: (0..fighters as u64).map(Fighter::new).collect(),
             targets: level.targets.clone(),
             portals: vec![[None; 2]; fighters],
+            doomed: Vec::new(),
+            portal_limit: None,
             flying: Vec::new(),
             smokes: Vec::new(),
             gaps: Vec::new(),
@@ -455,6 +470,7 @@ impl Game {
         let swap = |i: &mut usize| *i = swapped(*i, who);
         game.fighters.swap(YOU, who);
         game.portals.swap(YOU, who);
+        game.doomed.iter_mut().for_each(|(owner, _)| swap(owner));
         game.flying.iter_mut().for_each(|g| swap(&mut g.owner));
         for fighter in &mut game.fighters {
             if let Some(hurt) = &mut fighter.last_hurt {
@@ -497,6 +513,7 @@ impl Game {
         {
             self.go_off(&level.world, done);
         }
+        self.close_doomed(&level.world);
         self.smokes.retain(|s| !s.is_over(time));
         self.gaps.retain(|g| time < g.until);
         self.bangs.retain(|b| time < b.at + 1.0);
@@ -510,6 +527,52 @@ impl Game {
                 self.spawn(level, i);
             }
         }
+    }
+
+    /// Marks every portal a blast reaches, whoever it belongs to.
+    fn doom_portals(&mut self, world: &World, blast: Vec3) {
+        for (owner, pair) in self.portals.iter().enumerate() {
+            for (end, portal) in pair.iter().enumerate() {
+                let Some(portal) = portal else { continue };
+                let (x, y) = (portal::HALF_WIDTH * 0.8, portal::HALF_HEIGHT * 0.8);
+                let spots = [(0.0, 0.0), (x, 0.0), (-x, 0.0), (0.0, y), (0.0, -y)];
+                let reached = spots
+                    .iter()
+                    .any(|(x, y)| world.is_clear(blast, portal.unfold(Vec3::new(*x, *y, 4.0))));
+                let near = portal.center.distance(blast) < PORTAL_BLAST_RADIUS;
+                if near && reached && !self.doomed.contains(&(owner, end)) {
+                    self.doomed.push((owner, end));
+                }
+            }
+        }
+    }
+
+    fn close_doomed(&mut self, world: &World) {
+        for (owner, end) in std::mem::take(&mut self.doomed) {
+            let Some(portal) = self.portals[owner][end].take() else {
+                continue;
+            };
+            if !self.nobody_is_stuck(world) {
+                self.portals[owner][end] = Some(portal);
+                self.doomed.push((owner, end));
+                continue;
+            }
+            self.next_id += 1;
+            self.bangs.push(Bang {
+                id: self.next_id,
+                kind: Kind::Portal,
+                pos: portal.center,
+                at: self.time,
+                worked: false,
+            });
+        }
+    }
+
+    /// Whether everyone fits where they are, given the open portals.
+    fn nobody_is_stuck(&self, world: &World) -> bool {
+        let space = self.space(world);
+        let mut living = self.fighters.iter().filter(|f| f.is_alive());
+        living.all(|f| space.is_free(f.body.pos, f.body.hull()))
     }
 
     fn go_off(&mut self, world: &World, grenade: Grenade) {
@@ -583,6 +646,7 @@ impl Game {
         if kind == Kind::Blast {
             let until = self.time + grenade::GAP_SECONDS;
             self.gaps.push(Gap { center: pos, until });
+            self.doom_portals(world, pos);
             for target in &mut self.targets {
                 let distance = (target.pos(self.time) + Vec3::Y * 40.0).distance(pos);
                 if target.is_up() && world.is_clear(target.pos(self.time) + Vec3::Y * 40.0, pos) {
@@ -634,6 +698,7 @@ impl Game {
         fighter.last_hurt = None;
         fighter.slot = Slot::Rifle;
         fighter.grenades = self.loadout;
+        fighter.portals_left = self.portal_limit.unwrap_or(0);
         fighter.blind_until = 0.0;
         fighter.protected_until = self.time + PROTECTED_SECONDS;
     }
@@ -832,7 +897,9 @@ fn act(
             if time < next.fighters[who].portal_ready_at {
                 return;
             }
-            let opened = open_portal(world, next, who, end, body.eye(), aim.dir());
+            let limited = next.portal_limit.is_some();
+            let opened = (!limited || next.fighters[who].portals_left > 0)
+                && open_portal(world, next, who, end, body.eye(), aim.dir());
             let to = next.space(world).world.trace(
                 body.eye(),
                 body.eye() + aim.dir() * MAX_RANGE,
@@ -844,6 +911,7 @@ fn act(
             let fighter = &mut next.fighters[who];
             fighter.portal_ready_at = time + PORTAL_SECONDS;
             fighter.portal_shots += 1;
+            fighter.portals_left -= (limited && opened) as u8;
             fighter.portal_shot = Some((end, to.end, opened));
             fighter.protected_until = 0.0;
         }
@@ -895,12 +963,11 @@ fn open_portal(
     };
     let before = game.portals[who][end].replace(portal);
     // Never close a hole with someone standing in it.
-    let space = game.space(world);
-    let safe = game
-        .fighters
-        .iter()
-        .all(|f| !f.is_alive() || space.is_free(f.body.pos, f.body.hull()));
-    if !safe {
+    let safe = game.nobody_is_stuck(world);
+    if safe {
+        // A new portal has nothing to do with a blast that hit the old one.
+        game.doomed.retain(|doomed| *doomed != (who, end));
+    } else {
         game.portals[who][end] = before;
     }
     safe

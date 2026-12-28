@@ -41,7 +41,7 @@ impl Portal {
         )
     }
 
-    fn unfold(self, v: Vec3) -> Vec3 {
+    pub(crate) fn unfold(self, v: Vec3) -> Vec3 {
         self.center + self.right() * v.x + self.up * v.y + self.normal * v.z
     }
 

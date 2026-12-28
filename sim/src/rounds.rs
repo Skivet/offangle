@@ -230,6 +230,7 @@ impl Game {
         rounds.result = None;
 
         self.portals.fill([None; 2]);
+        self.doomed.clear();
         self.flying.clear();
         self.smokes.clear();
         self.gaps.clear();

@@ -224,7 +224,8 @@ func _show_slots() -> void:
 	var grenades := player.get_grenades()
 	var lines := PackedStringArray()
 	for i in 6:
-		var count := "" if i < 2 or grenades[i - 2] < 0 else "  ×%d" % grenades[i - 2]
+		var left: int = -1 if i == 0 else player.get_portals_left() if i == 1 else grenades[i - 2]
+		var count := "" if left < 0 else "  ×%d" % left
 		if i < 2 or grenades[i - 2] != 0:
 			var held := "▸ " if player.get_slot() == i else ""
 			lines.append("%s%s%s   %s" % [held, ["Rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal grenade"][i], count,

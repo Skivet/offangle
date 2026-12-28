@@ -35,7 +35,7 @@ func _run() -> void:
 
 	# Parts named on the command line, or all of them.
 	var parts := {"menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
-		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "throws": _throws, "portal_grenade": _portal_grenade, "host": _host, "join": _join}
+		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
 		await parts[part].call()
@@ -251,6 +251,34 @@ func _portal_grenade() -> void:
 	_check("where the line showed", path.size() > 10 and portals[-1].place.origin.distance_to(path[-1]) < 1.6)
 	await _seconds(0.4)
 	await _save("portal_grenade_open")
+
+
+func _portal_blast() -> void:
+	menu.play(player.start_practice)
+	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
+	await _seconds(0.3)
+	_tap(KEY_2)
+	await _seconds(0.45)
+	_mouse(true)
+	_mouse(false)
+	await _seconds(0.4)
+	_check("a portal to destroy", player.get_portals().size() == 1)
+	_check("no limit in practice", player.get_portals_left() == -1)
+	_tap(KEY_5)
+	await _seconds(0.5)
+	_mouse(true, MOUSE_BUTTON_RIGHT)
+	_mouse(false, MOUSE_BUTTON_RIGHT)
+	await _seconds(0.3)
+	player.teleport(Vector3(0, 1, 1000), 180.0, 0.0)
+	await _seconds(0.6)
+	await _save("portal_blast_before")
+	await _seconds(0.75)
+	await _save("portal_blast_after")
+	_check("the blast destroyed it", player.get_portals().is_empty())
+	menu.play(player.start_rounds.bind(5, 4, false))
+	await _seconds(0.5)
+	_check("two portals per round", player.get_portals_left() == 2)
+	await _save("portal_limit")
 
 
 func _throws() -> void:

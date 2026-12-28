@@ -313,3 +313,101 @@ fn portal_grenades_fizzle_where_nothing_fits() {
             .any(|b| b.kind == Kind::Portal && !b.worked)
     );
 }
+
+/// A game with a blue portal ahead on the wall between two rooms, and an orange
+/// one on the other side of that wall.
+fn with_portals(level: &sim::Level) -> Game {
+    let mut game = Game::practice(level);
+    game.fighters[0].body = State::at(Vec3::new(-500.0, 0.1, 500.0));
+    let near = Vec3::new(0.0, 60.0, 100.0);
+    let far = Vec3::new(0.0, 60.0, -100.0);
+    game.portals[0] = [
+        place(&level.world, near, Vec3::NEG_Z, std::iter::empty()),
+        place(&level.world, far, Vec3::Z, std::iter::empty()),
+    ];
+    assert!(game.portals[0].iter().all(Option::is_some));
+    game
+}
+
+fn blast(level: &sim::Level, game: &mut Game, pos: Vec3) {
+    game.flying.push(Grenade {
+        kind: Kind::Blast,
+        owner: 0,
+        id: 99,
+        pos,
+        vel: Vec3::ZERO,
+        age: 60.0,
+        resting: true,
+        stuck: None,
+    });
+    game.end_tick(level);
+}
+
+#[test]
+fn blasts_destroy_the_portals_they_reach() {
+    let level = level_of(two_rooms());
+    // The other end is just as near, but behind the wall.
+    let mut game = with_portals(&level);
+    blast(&level, &mut game, Vec3::new(40.0, 2.0, 80.0));
+    assert!(game.portals[0][0].is_none(), "still there");
+    assert!(game.portals[0][1].is_some(), "destroyed through a wall");
+    assert!(
+        game.bangs
+            .iter()
+            .any(|b| b.kind == Kind::Portal && !b.worked)
+    );
+
+    let mut game = with_portals(&level);
+    blast(&level, &mut game, Vec3::new(0.0, 2.0, 260.0));
+    assert!(game.portals[0][0].is_some(), "too far away");
+}
+
+#[test]
+fn a_destroyed_portal_never_closes_around_someone() {
+    let level = level_of(two_rooms());
+    let mut game = with_portals(&level);
+    // Halfway in, with the back still in the room.
+    let door = game.portals[0][0].unwrap().center;
+    game.fighters[0].body = State::at(Vec3::new(door.x, 0.1, door.z + 6.0));
+    assert!(
+        !level
+            .world
+            .is_free(game.fighters[0].body.pos, game.fighters[0].body.hull())
+    );
+    blast(&level, &mut game, Vec3::new(0.0, 2.0, 120.0));
+    game.fighters[0].health = 100.0;
+    game.end_tick(&level);
+    assert!(game.portals[0][0].is_some(), "closed around someone");
+    game.fighters[0].body.pos.z += 60.0;
+    game.end_tick(&level);
+    assert!(game.portals[0][0].is_none(), "stays open afterwards");
+}
+
+#[test]
+fn rounds_allow_one_pair_of_portals() {
+    let level = sim::Map::Depot.load();
+    let tuning = Tuning::default();
+    let mut game = Game::bomb_rounds(&level, 1, 4);
+    let mut opened = 0;
+    let mut before = game.portals[0];
+    for tick in 0..128 * 12 {
+        let mut inputs = vec![Input::default(); 2];
+        // After the freeze, one shot per second in different directions.
+        if tick > 128 * 6 && tick % 128 == 0 {
+            let aim = looking(tick as f32 * 0.6, 0.0);
+            let act = Act::Portal((tick / 128) % 2);
+            inputs[0].aims = vec![(0.0, aim)];
+            inputs[0].presses.push(Press {
+                at: 0.001,
+                aim,
+                act,
+            });
+        }
+        game = step(&level, &tuning, &game, &inputs, TICK).0;
+        game.end_tick(&level);
+        opened += (game.portals[0] != before) as u32;
+        before = game.portals[0];
+    }
+    assert_eq!((opened, game.fighters[0].portals_left), (2, 0));
+    assert!(game.fighters[0].portal_shots > 2, "tried more often");
+}
