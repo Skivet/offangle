@@ -35,7 +35,7 @@ static var _parts := {}
 ## the body, `head` looks around, `gun` carries both arms, and each leg swings
 ## from the hip and bends at a child called Shin.
 static func build(upper: Node3D, head: Node3D, legs: Array[Node3D], gun: Node3D, hip: float, look: Dictionary, team: Color) -> Array[ShaderMaterial]:
-	var materials := _materials(look, team)
+	var colors := materials(look, team)
 	var joints := {"Body": upper, "Head": head, "Arms": gun}
 	for i in 2:
 		var shin := Node3D.new()
@@ -49,13 +49,13 @@ static func build(upper: Node3D, head: Node3D, legs: Array[Node3D], gun: Node3D,
 		var model := MeshInstance3D.new()
 		model.mesh = meshes[part]
 		for surface in model.mesh.get_surface_count():
-			model.set_surface_override_material(surface, materials[model.mesh.surface_get_material(surface).resource_name])
+			model.set_surface_override_material(surface, colors[model.mesh.surface_get_material(surface).resource_name])
 		# The arms are modeled around the feet, like the body.
 		if part == "Arms":
 			model.position = -gun.position
 		joints[part].add_child(model)
 	var all: Array[ShaderMaterial] = []
-	all.assign(materials.values())
+	all.assign(colors.values())
 	return all
 
 
@@ -70,7 +70,8 @@ static func _meshes(character: String) -> Dictionary:
 	return _parts[character]
 
 
-static func _materials(look: Dictionary, team: Color) -> Dictionary:
+## The look of every part of someone's clothes and face, by its name.
+static func materials(look: Dictionary, team: Color) -> Dictionary:
 	var m := {}
 	for part: String in ["cloth", "plate", "dark", "gear"]:
 		m[part] = Style.toon(look[part], team, 0.7 if part == "plate" else 0.15 if part == "gear" else 0.0)

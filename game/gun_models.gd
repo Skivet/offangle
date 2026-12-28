@@ -10,8 +10,8 @@ const PORTAL := 4
 const SIGHT := 0.066
 const SCOPE_SIGHT := 0.088
 
-## The model with the nodes "Magazine", "Stock", "Slide" (pistol only) and
-## "Muzzle", and for the portal gun "Ring" and "Core". Style.dress_gun gives it
+## The model with the nodes "Magazine", "Stock", "Slide" (pistol only), "Bolt"
+## (what the others are loaded with) and "Muzzle", and for the portal gun "Ring" and "Core". Style.dress_gun gives it
 ## its materials.
 static func build(gun: int) -> Node3D:
 	var model := Node3D.new()
@@ -19,14 +19,15 @@ static func build(gun: int) -> Node3D:
 	var magazine := Builder.new()
 	var stock := Builder.new()
 	var slide := Builder.new()
+	var bolt := Builder.new()
 	var muzzle := 0.0
 	match gun:
 		RIFLE:
-			muzzle = _rifle(body, magazine, stock)
+			muzzle = _rifle(body, magazine, stock, bolt)
 		SMG:
-			muzzle = _smg(body, magazine, stock)
+			muzzle = _smg(body, magazine, stock, bolt)
 		MARKSMAN:
-			muzzle = _marksman(body, magazine)
+			muzzle = _marksman(body, magazine, bolt)
 		PORTAL:
 			muzzle = _portal_gun(body, model)
 		_:
@@ -35,6 +36,7 @@ static func build(gun: int) -> Node3D:
 	magazine.finish(model, "Magazine")
 	stock.finish(model, "Stock")
 	slide.finish(model, "Slide")
+	bolt.finish(model, "Bolt")
 	var end := Node3D.new()
 	end.name = "Muzzle"
 	end.position = Vector3(0, 0.008, muzzle)
@@ -45,7 +47,7 @@ static func build(gun: int) -> Node3D:
 # Each gun is a dark core under plates with gaps between them. The plates' ends
 # all lean the same way.
 
-static func _rifle(b: Builder, m: Builder, s: Builder) -> float:
+static func _rifle(b: Builder, m: Builder, s: Builder, bolt: Builder) -> float:
 	b.side("dark", [0.128, -0.028, 0.128, 0.032, -0.43, 0.032, -0.43, -0.012, -0.12, -0.026], 0.030, 0.004)
 	# Receiver: top, bottom, and a slanted plate over both.
 	b.side("steel", [0.136, 0.008, 0.130, 0.034, 0.114, 0.041, -0.180, 0.041, -0.196, 0.034, -0.181, 0.008], 0.044, 0.006)
@@ -87,13 +89,21 @@ static func _rifle(b: Builder, m: Builder, s: Builder) -> float:
 	_grip(b, "dark", 0.085, -0.030)
 	_trigger(b, 0.045, -0.034)
 	_posts(b, 0.05, -0.385, 0.048)
+	# The handle that loads the first round slides along the left side.
+	b.box("dark", Vector3(0.002, 0.006, 0.100), Vector3(-0.0225, 0.021, -0.130))
+	bolt.box("steel", Vector3(0.022, 0.009, 0.012), Vector3(-0.0330, 0.021, -0.166))
+	bolt.side("dark", [-0.156, 0.012, -0.159, 0.030, -0.173, 0.030, -0.176, 0.012], 0.012, 0.002, -0.0460)
+	# The empty well, and the magazine with a round on top.
+	b.box("dark", Vector3(0.028, 0.002, 0.050), Vector3(0, -0.0642, -0.067))
+	m.side("dark", [-0.030, -0.030, -0.082, -0.030, -0.096, -0.056, -0.036, -0.056], 0.024, 0.003)
+	m.side("steel", [-0.036, -0.030, -0.036, -0.023, -0.066, -0.023, -0.078, -0.027, -0.078, -0.030], 0.010, 0.002)
 	m.side("dark", [-0.034, -0.052, -0.094, -0.052, -0.104, -0.104, -0.128, -0.165, -0.146, -0.196, -0.092, -0.218, -0.070, -0.178, -0.048, -0.115], 0.025, 0.004)
 	m.pair("steel", [-0.056, -0.075, -0.083, -0.075, -0.095, -0.118, -0.118, -0.172, -0.096, -0.182, -0.071, -0.124], 0.0128, 0.002, 0.0006)
 	m.side("sand", [-0.090, -0.212, -0.150, -0.188, -0.158, -0.200, -0.096, -0.228], 0.031, 0.004)
 	return -0.665
 
 
-static func _smg(b: Builder, m: Builder, s: Builder) -> float:
+static func _smg(b: Builder, m: Builder, s: Builder, bolt: Builder) -> float:
 	b.side("dark", [0.095, -0.030, 0.100, 0.032, -0.205, 0.032, -0.205, -0.016, -0.09, -0.028], 0.030, 0.004)
 	# One long shell with a slanted nose, and a second over its back.
 	b.side("grey", [0.104, 0.008, 0.098, 0.032, 0.082, 0.040, -0.196, 0.040, -0.228, 0.020, -0.228, 0.008], 0.043, 0.007)
@@ -107,7 +117,9 @@ static func _smg(b: Builder, m: Builder, s: Builder) -> float:
 		b.pair("dark", [z, 0.014, z - 0.0095, 0.029, z - 0.0195, 0.029, z - 0.010, 0.014], 0.0213, 0.002, 0.0)
 	_rail(b, 0.075, -0.185, 0.039)
 	b.box("dark", Vector3(0.003, 0.015, 0.050), Vector3(0.0212, 0.020, -0.052))
-	b.box("accent", Vector3(0.014, 0.008, 0.018), Vector3(-0.026, 0.028, -0.080))
+	b.box("dark", Vector3(0.002, 0.006, 0.070), Vector3(-0.0215, 0.028, -0.055))
+	bolt.box("steel", Vector3(0.018, 0.008, 0.011), Vector3(-0.0300, 0.028, -0.080))
+	bolt.side("dark", [-0.071, 0.020, -0.074, 0.036, -0.086, 0.036, -0.089, 0.020], 0.010, 0.002, -0.0420)
 	# A thick shroud around the barrel.
 	b.side("dark", [-0.218, -0.008, -0.218, 0.026, -0.300, 0.026, -0.322, 0.016, -0.322, 0.000, -0.312, -0.008], 0.033, 0.008)
 	for i in 3:
@@ -124,13 +136,16 @@ static func _smg(b: Builder, m: Builder, s: Builder) -> float:
 	_grip(b, "dark", 0.075, -0.030)
 	_trigger(b, 0.035, -0.034)
 	_posts(b, 0.05, -0.17, 0.047)
+	b.box("dark", Vector3(0.026, 0.002, 0.042), Vector3(0, -0.0622, -0.063))
+	m.side("dark", [-0.038, -0.030, -0.078, -0.030, -0.083, -0.054, -0.041, -0.054], 0.022, 0.003)
+	m.side("steel", [-0.042, -0.030, -0.042, -0.024, -0.064, -0.024, -0.074, -0.028, -0.074, -0.030], 0.009, 0.002)
 	m.side("dark", [-0.040, -0.050, -0.082, -0.050, -0.096, -0.205, -0.054, -0.212], 0.024, 0.004)
 	m.pair("steel", [-0.052, -0.080, -0.075, -0.080, -0.084, -0.180, -0.062, -0.184], 0.0123, 0.002, 0.0006)
 	m.side("sand", [-0.050, -0.206, -0.098, -0.198, -0.102, -0.216, -0.054, -0.224], 0.029, 0.004)
 	return -0.34
 
 
-static func _marksman(b: Builder, m: Builder) -> float:
+static func _marksman(b: Builder, m: Builder, bolt: Builder) -> float:
 	b.side("dark", [0.120, -0.030, 0.120, 0.034, -0.46, 0.030, -0.46, -0.006, -0.12, -0.030], 0.030, 0.004)
 	b.side("steel", [0.134, 0.010, 0.128, 0.034, 0.112, 0.043, -0.190, 0.043, -0.214, 0.034, -0.198, 0.010], 0.043, 0.006)
 	# The long shell below runs from the grip to the slanted front.
@@ -159,8 +174,9 @@ static func _marksman(b: Builder, m: Builder) -> float:
 	b.side("dark", [0.374, 0.030, 0.392, 0.026, 0.394, -0.098, 0.376, -0.108], 0.036, 0.005)
 	_grip(b, "dark", 0.09, -0.032)
 	_trigger(b, 0.045, -0.034)
-	b.box("dark", Vector3(0.028, 0.008, 0.012), Vector3(0.030, 0.026, 0.050))
-	b.box("steel", Vector3(0.012, 0.012, 0.016), Vector3(0.046, 0.026, 0.050))
+	b.box("dark", Vector3(0.002, 0.007, 0.080), Vector3(0.0222, 0.026, 0.080))
+	bolt.box("steel", Vector3(0.028, 0.008, 0.012), Vector3(0.032, 0.026, 0.050))
+	bolt.box("steel", Vector3(0.014, 0.014, 0.018), Vector3(0.050, 0.026, 0.050))
 	# The scope: tube, both bells, turrets and mounts.
 	_rail(b, 0.1, -0.16, 0.042)
 	b.tube("dark", 0.0145, 0.1, -0.16, SCOPE_SIGHT)
@@ -174,6 +190,9 @@ static func _marksman(b: Builder, m: Builder) -> float:
 	b.box("steel", Vector3(0.012, 0.018, 0.020), Vector3(0.022, SCOPE_SIGHT, -0.031))
 	for z in [0.05, -0.11]:
 		b.side("steel", [z + 0.016, 0.044, z + 0.010, SCOPE_SIGHT - 0.008, z - 0.012, SCOPE_SIGHT - 0.008, z - 0.018, 0.044], 0.024, 0.004)
+	b.box("dark", Vector3(0.030, 0.002, 0.054), Vector3(0, -0.0562, -0.073))
+	m.side("dark", [-0.042, -0.030, -0.098, -0.030, -0.103, -0.054, -0.041, -0.054], 0.025, 0.003)
+	m.side("steel", [-0.048, -0.030, -0.048, -0.022, -0.078, -0.022, -0.092, -0.027, -0.092, -0.030], 0.012, 0.002)
 	m.side("dark", [-0.040, -0.050, -0.102, -0.050, -0.110, -0.104, -0.048, -0.112], 0.027, 0.004)
 	m.side("steel", [-0.046, -0.104, -0.112, -0.096, -0.114, -0.110, -0.050, -0.119], 0.031, 0.003)
 	return -0.82
@@ -189,6 +208,9 @@ static func _pistol(b: Builder, m: Builder, s: Builder) -> float:
 	for i in 3:
 		b.box("steel", Vector3(0.0275, 0.004, 0.006), Vector3(0, -0.0165, -0.052 - i * 0.014))
 	_trigger(b, 0.01, -0.014)
+	b.box("dark", Vector3(0.020, 0.002, 0.036), Vector3(0, -0.1236, 0.066))
+	m.side("dark", [0.059, -0.034, 0.030, -0.036, 0.047, -0.124, 0.082, -0.121], 0.018, 0.003)
+	m.side("steel", [0.054, -0.034, 0.054, -0.029, 0.040, -0.029, 0.032, -0.033, 0.032, -0.036], 0.008, 0.002)
 	m.side("steel", [0.040, -0.122, 0.095, -0.118, 0.100, -0.132, 0.040, -0.138], 0.030, 0.003)
 	# Slide: the steel is cut open on a slant to show the barrel.
 	s.side("dark", [0.070, 0.014, 0.070, 0.042, -0.112, 0.042, -0.112, 0.014], 0.021, 0.003)

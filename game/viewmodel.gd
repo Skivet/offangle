@@ -31,6 +31,7 @@ var grenades: Array[Node3D] = []
 var slot := 0
 var raise := 1.0
 var portal_shots := 0
+var hands := Hands.new()
 
 var kick := 0.0
 var sway := Vector2.ZERO
@@ -64,9 +65,14 @@ func _ready() -> void:
 		var grenade: Node3D = preload("res://grenades.gd").model(kind)
 		grenade.position = Vector3(0.0, -0.02, -0.16)
 		grenade.scale = Vector3.ONE * 0.9
+		for part: MeshInstance3D in grenade.find_children("*", "MeshInstance3D", true, false):
+			part.material_override.set_shader_parameter("clip_scale", CLIP_SCALE)
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(grenade)
 		grenades.append(grenade)
 	guns[0].get_node("Muzzle").add_child(muzzle)
+	add_child(hands)
+	hands.dress(People.LOOKS[0], Style.TEAMS[1], CLIP_SCALE)
 
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -108,15 +114,14 @@ func _process(delta: float) -> void:
 	var bob: Vector3 = Vector3(sin(bob_phase) * 0.005, -absf(cos(bob_phase)) * 0.005, 0) * bob_amount * Settings.values.view_bob
 
 	var progress := player.get_reload_progress()
-	var lowered := 0.0
-	if progress >= 0.0:
-		lowered = smoothstep(0.0, 0.12, progress) * (1.0 - smoothstep(0.88, 1.0, progress))
-	# Out with the old magazine, in with the new one.
-	guns[gun].get_node("Magazine").visible = not (progress > 0.15 and progress < 0.52)
+	# A reload turns the magazine towards you, and the gun feels each step.
+	var work := smoothstep(0.0, 0.12, progress) * (1.0 - smoothstep(0.88, 1.0, progress))
+	var pushed := _bump(progress, Hands.IN + 0.005)
+	var pulled := _bump(progress, Hands.BOLT)
 
 	visible = player.get_fighters()[0].alive
 	_show_slot(delta)
-	lowered = maxf(lowered, 1.0 - raise)
+	var lowered := 1.0 - raise
 	if player.is_pin_pulled():
 		# Arm back, ready to throw.
 		kick = lerpf(kick, 1.2, 1.0 - exp(-20.0 * delta))
@@ -133,8 +138,10 @@ func _process(delta: float) -> void:
 	var eye := Vector3(0, -(GunModels.SCOPE_SIGHT if gun == GunModels.MARKSMAN else GunModels.SIGHT), SIGHTS_AT[gun])
 	position = (HELD[gun] if slot in [0, 7] else REST).lerp(eye, sights) + bob * (1.0 - 0.85 * sights)
 	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.05 - carry * 0.04, kick * 0.055)
+	position += Hands.GUNS[gun].moved * work + Vector3(0, 0.010 * pushed, 0.014 * pulled)
 	# With the sights up the view shows all recoil already, so they stay put.
 	rotation = Vector3(kick * 0.045 * hip - lowered * 0.25 - carry * 0.15, sway.x * 0.8 * hip + carry * 0.6, lowered * 0.45)
+	rotation += Hands.GUNS[gun].turned * work + Vector3(0.030 * pushed - 0.020 * pulled, 0.0, 0.0)
 	# Held at an angle while sliding.
 	slide = move_toward(slide, 1.0 if player.is_sliding() else 0.0, delta / 0.14)
 	rotation.z += smoothstep(0.0, 1.0, slide) * 0.42 * hip
@@ -145,7 +152,7 @@ func _process(delta: float) -> void:
 	# The stock is at your shoulder then, below what you see.
 	guns[gun].get_node("Stock").visible = sights < 0.4
 	# A pistol's slide jumps back with each shot.
-	guns[GunModels.PISTOL].get_node("Slide").position.z = clampf(kick - 0.35, 0.0, 0.5) * 0.07
+	var blown_back := clampf(kick - 0.35, 0.0, 0.5) * 0.07
 
 	swing = maxf(swing - delta / (0.5 if stabbing else 0.28), 0.0)
 	var arc := sin(swing * PI)
@@ -156,9 +163,24 @@ func _process(delta: float) -> void:
 		knife.position = Vector3(lerpf(-0.3, 0.1, swing) * arc, 0.03 * arc, -0.1 * arc)
 		knife.rotation = Vector3(0.0, 0.9 * arc, 0.9 * arc)
 
+	if slot == 6:
+		hands.hold_one(false, knife.transform * knife.get_child(0).transform, transform)
+	elif slot >= 2 and slot <= 5:
+		hands.hold_one(true, grenades[slot - 2].transform.orthonormalized(), transform)
+	else:
+		var number := GunModels.PORTAL if slot == 1 else gun
+		hands.hold_gun(number, guns[number], progress if slot != 1 else -1.0, sights, transform, delta)
+		if number == GunModels.PISTOL and progress < 0.0:
+			guns[number].get_node("Slide").position.z = blown_back
+
 	flash_left -= delta
 	flash.visible = flash_left > 0.0
 	flash_light.visible = flash.visible
+
+
+## 1 at one moment of a reload, and 0 soon before and after it.
+func _bump(progress: float, moment: float) -> float:
+	return exp(-pow((progress - moment) / 0.022, 2.0)) if progress >= 0.0 else 0.0
 
 
 func _show_slot(delta: float) -> void:
