@@ -48,7 +48,7 @@ func _ready() -> void:
 		add_child(model)
 		guns.append(model)
 	portal_gun = guns[GunModels.PORTAL]
-	slide_sound.stream = load("res://sounds/slide.wav")
+	slide_sound.stream = Sound.streams.slide
 	slide_sound.volume_db = -9.0
 	add_child(slide_sound)
 	var held := GunModels.knife()

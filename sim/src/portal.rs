@@ -236,6 +236,31 @@ impl<'a> Space<'a> {
         }
     }
 
+    /// Where a sound from `source` seems to come from, and whether nothing
+    /// muffles it. A portal you could see lets it through: then it comes from
+    /// the opening, as far off as it really travelled.
+    pub fn hear(&self, ear: Vec3, source: Vec3) -> (Vec3, bool) {
+        // Walls make a way seem longer.
+        let effort = |far: f32, clear: bool| far * if clear { 1.0 } else { 1.6 };
+        let clear = self.world.is_clear(ear, source);
+        let mut best = (source, clear);
+        let mut least = effort(ear.distance(source), clear);
+        let front = |portal: &Portal| portal.center + portal.normal * 2.0;
+        for (entry, exit) in self.doors() {
+            let way = front(entry) - ear;
+            let far = way.length() + exit.center.distance(source);
+            if far >= least || !self.world.is_clear(ear, front(entry)) {
+                continue;
+            }
+            let clear = self.world.is_clear(front(exit), source);
+            if effort(far, clear) < least {
+                least = effort(far, clear);
+                best = (ear + way.normalize_or(-entry.normal) * far, clear);
+            }
+        }
+        best
+    }
+
     /// Where `point` appears to be from `eye`: at its real place, or behind a
     /// portal through which it can be seen. `None` if it is out of sight.
     pub fn sight(&self, eye: Vec3, point: Vec3) -> Option<Vec3> {

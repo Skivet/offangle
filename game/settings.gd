@@ -10,6 +10,7 @@ const DEFAULTS := {
 	"sights_sensitivity": 1.0,
 	"fov": 90.0,
 	"volume": 0.8,
+	"city_volume": 0.5,
 	"fullscreen": true,
 	"max_fps": 400,
 	"vsync": false,

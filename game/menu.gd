@@ -476,6 +476,7 @@ func _show_settings(tab := "Mouse") -> void:
 			_toggle(rows, "Show speed, spread and fps", "show_stats")
 		"Sound":
 			_number(rows, "Volume", "volume", 0.0, 1.0, 0.01, "%.2f")
+			_number(rows, "City in the background", "city_volume", 0.0, 1.0, 0.01, "%.2f")
 	_space(rows, 12)
 	rows.add_child(_button("Reset all settings", func() -> void:
 		Settings.reset()

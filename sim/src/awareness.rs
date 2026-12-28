@@ -11,6 +11,8 @@ use glam::{Vec3, vec3};
 /// Running can be heard from this far, and sprinting from further. The game
 /// fades the sound out there.
 pub const HEAR_STEPS: f32 = 1100.0;
+/// How far reloading can be heard, as a share of that.
+pub const RELOAD_LOUDNESS: f32 = 0.45;
 /// Allows for both sides moving on for this many seconds.
 const AHEAD: f32 = 0.25;
 /// And for stepping this far out of cover.
@@ -30,8 +32,14 @@ impl Game {
     /// Whether `who` could see or hear `other`, now or in a moment.
     pub fn could_notice(&self, world: &World, who: usize, other: usize) -> bool {
         let (you, them) = (&self.fighters[who].body, &self.fighters[other]);
-        if them.is_alive() && you.pos.distance(them.body.pos) < HEAR_STEPS * loudness(them) {
-            return true;
+        let reloading = them.gun().is_some_and(|gun| gun.reload_left > 0.0);
+        let noise = loudness(them).max(if reloading { RELOAD_LOUDNESS } else { 0.0 });
+        if them.is_alive() && noise > 0.0 {
+            let ear = you.eye();
+            let (at, _) = self.space(world).hear(ear, them.body.pos + Vec3::Y * 20.0);
+            if at.distance(ear) < HEAR_STEPS * noise {
+                return true;
+            }
         }
         let chest = them.body.pos + Vec3::Y * 40.0;
         let head = them.body.eye() + Vec3::Y * 6.0;

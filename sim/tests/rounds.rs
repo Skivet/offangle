@@ -555,3 +555,41 @@ fn a_mark_shows_up_on_your_own_screen() {
         assert_eq!(shown.len(), 1, "after {frames} frames");
     }
 }
+
+#[test]
+fn reloading_nearby_can_be_heard() {
+    let level = depot();
+    let world = &level.world;
+    let mut game = Game::bomb_rounds(&level, 1, 4, false);
+    let far_apart = game.fighters.iter().map(|f| f.body.pos).collect::<Vec<_>>();
+    // On the other side of the wall behind the attackers' base.
+    let you = far_apart[0];
+    let reload = |game: &mut Game| game.fighters[1].pistol.reload_left = 1.0;
+    game.fighters[1].slot = Slot::Pistol;
+    assert!(!game.could_notice(world, 0, 1));
+    reload(&mut game);
+    assert!(!game.could_notice(world, 0, 1), "too far away");
+    let hides = |pos: &Vec3| {
+        let mut quiet = game.clone();
+        quiet.fighters[1].pistol.reload_left = 0.0;
+        quiet.fighters[1].body.pos = *pos;
+        !quiet.could_notice(world, 0, 1)
+    };
+    let around =
+        (0..360).map(|i| you + Vec3::from_array([(i as f32).cos(), 0.0, (i as f32).sin()]) * 450.0);
+    let spot = around
+        .into_iter()
+        .find(hides)
+        .expect("a place out of sight");
+    game.fighters[1].body.pos = spot;
+    assert!(game.could_notice(world, 0, 1));
+
+    // Enemies learn that you reload, but not what is left.
+    game.fighters[1].pistol.ammo = 3;
+    let mut seen = game.fighters[1].clone();
+    seen.conceal(false);
+    let gun = seen.gun().unwrap();
+    assert_eq!((gun.reload_left, gun.ammo), (1.0, gun.gun.stats().magazine));
+    seen.conceal(true);
+    assert!(seen.gun().is_none_or(|gun| gun.reload_left == 0.0));
+}

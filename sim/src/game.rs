@@ -434,7 +434,14 @@ impl Fighter {
             self.body = known.body;
             self.aim = known.aim;
             self.slot = known.slot;
-            self.main = known.main.map(|main| Weapon::new(main.gun));
+            // Reloading can be heard.
+            let unloaded = |known: Weapon| {
+                let mut gun = Weapon::new(known.gun);
+                gun.reload_left = known.reload_left;
+                gun
+            };
+            self.main = known.main.map(unloaded);
+            self.pistol = unloaded(known.pistol);
             self.last_shot_at = known.last_shot_at;
             self.portal_shots = known.portal_shots;
             self.portal_shot = known.portal_shot;

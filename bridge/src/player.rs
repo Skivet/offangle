@@ -8,7 +8,7 @@ use godot::classes::{Camera3D, INode3D, Image, InputEvent, InputEventMouseMotion
 use godot::prelude::*;
 use net::protocol::Refusal;
 use net::{DEFAULT_PORT, Mode, Settings, Status};
-use sim::awareness::HEAR_STEPS;
+use sim::awareness::{HEAR_STEPS, RELOAD_LOUDNESS};
 use sim::game::{Cut, Hit, Slot, Victim, YOU};
 use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
 use sim::gun::Gun;
@@ -544,6 +544,15 @@ impl Player {
         spots.any(|spot| world.is_clear(eye, from_meters(*spot)))
     }
 
+    /// From where a sound reaches `ear`, by way of a portal if that is easier,
+    /// and whether nothing muffles it: `[position, clear]`.
+    #[func]
+    fn hear(&self, ear: Vector3, source: Vector3) -> VarArray {
+        let space = self.now.space(&self.client.level.world);
+        let (at, clear) = space.hear(from_meters(ear), from_meters(source));
+        varray![to_meters(at), clear]
+    }
+
     /// Points out what you look at to your team.
     #[func]
     fn mark(&mut self) {
@@ -696,6 +705,10 @@ impl Player {
                     "speed" => f.body.speed(),
                     "on_ground" => f.body.on_ground,
                     "loudness" => bot::loudness(f),
+                    // From 0 to 1, or -1 when not reloading.
+                    "reload" => f.gun().filter(|w| w.reload_left > 0.0).map_or(-1.0, |w| {
+                        1.0 - w.reload_left / w.gun.stats().reload_seconds
+                    }),
                     "sliding" => f.body.sliding,
                     "passages" => f.body.passages,
                     "gun" => gun_number(f.main.as_ref().map(|w| w.gun)),
@@ -1107,6 +1120,12 @@ impl Player {
     #[func]
     fn get_step_range() -> f32 {
         HEAR_STEPS * METERS_PER_UNIT
+    }
+
+    /// How far reloading can be heard, in meters.
+    #[func]
+    fn get_reload_range() -> f32 {
+        HEAR_STEPS * RELOAD_LOUDNESS * METERS_PER_UNIT
     }
 
     /// The hittable body boxes, as `[center, size]` in meters from the feet.

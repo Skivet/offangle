@@ -4,6 +4,10 @@ extends Node3D
 const MAX_HOLES := 1024
 const TRACER_SPEED := 450.0
 const TRACER_LENGTH := 4.0
+const METERS := 0.0254
+const STEP := preload("res://fighters.gd").STEP_DISTANCE
+## How loud your own rifle, SMG, marksman rifle and pistol are.
+const OWN_SHOTS: Array[float] = [-6.0, -7.0, -4.0, -6.0]
 
 @onready var player: Player = $"../Player"
 @onready var viewmodel: Node3D = $"../Player/Camera/Viewmodel"
@@ -15,20 +19,20 @@ var tracers: Array[MeshInstance3D] = []
 var next_tracer := 0
 var sparks: Array[CPUParticles3D] = []
 var next_spark := 0
+var metal: Array[AABB] = []
 
-## Rifle, SMG, marksman rifle, pistol.
-var shot_sounds: Array[AudioStreamPlayer] = [_sound("shot", -6.0, 8), _sound("shot_smg", -7.0, 8), _sound("shot_marksman", -4.0, 4), _sound("shot_pistol", -6.0, 6)]
-var hit_sound := _sound("hit", -8.0, 4)
-var headshot_sound := _sound("headshot", -5.0, 4)
-var kill_sound := _sound("kill", -8.0, 4)
-var slash_sound := _sound("slash", -8.0, 2)
-var knife_body_sound := _sound("knife_body", -4.0, 2)
-var knife_wall_sound := _sound("knife_wall", -10.0, 2)
-var reload_sound := _sound("reload", -8.0, 1)
-var was_reloading := false
+## Your own steps and gun handling, as they were a moment ago.
+var reload := -1.0
+var since_step := 0.0
+var falling := 0.0
+var on_ground := true
+var slot := -1
+var scoped := false
+var pin := false
 
 
 func _ready() -> void:
+	Sound.player = player
 	_build_holes()
 	_build_tracers()
 	_build_sparks()
@@ -36,14 +40,12 @@ func _ready() -> void:
 	player.hit.connect(_on_hit)
 	player.swung.connect(_on_swung)
 	player.game_started.connect(clear_holes)
+	player.game_started.connect(_find_metal)
+	_find_metal()
 
 
 func _process(delta: float) -> void:
-	var reloading := player.get_reload_progress() >= 0.0
-	if reloading and not was_reloading:
-		reload_sound.play()
-	was_reloading = reloading
-
+	_hear_yourself(delta)
 	for tracer in tracers:
 		if not tracer.visible:
 			continue
@@ -65,38 +67,108 @@ func clear_holes() -> void:
 func _on_shot(info: Dictionary) -> void:
 	var yours: bool = info.shooter == 0
 	if yours:
-		var sound := shot_sounds[info.gun]
-		sound.pitch_scale = randf_range(0.97, 1.03)
-		sound.play()
+		Sound.play(Sound.SHOTS[info.gun], OWN_SHOTS[info.gun], randf_range(0.98, 1.02))
 	for i in range(0, info.legs.size(), 2):
 		var start: Vector3 = info.legs[i]
 		if i == 0:
 			start = viewmodel.muzzle.global_position if yours else fighters.muzzle(info.shooter, info.from)
 		_fire_tracer(start, info.legs[i + 1])
+		if not yours:
+			_hear_bullet(info.legs[i], info.legs[i + 1])
 
 	if info.target >= 0 or info.fighter >= 0:
 		_spark(info.to, (info.legs[-2] - info.to).normalized(), Color(1.0, 0.45, 0.3))
 	elif info.normal != Vector3.ZERO:
 		_add_hole(info.to, info.normal)
 		_spark(info.to, info.normal, Color(1.0, 0.85, 0.6))
+		Sound.play_at("impact_metal" if _is_metal(info.to) else "impact", info.to, -6.0, 3.0, randf_range(0.92, 1.08), 30.0)
 
 
 func _on_swung(info: Dictionary) -> void:
 	if info.shooter != 0:
 		return
-	slash_sound.pitch_scale = 0.75 if info.stab else randf_range(0.95, 1.1)
-	slash_sound.play()
+	Sound.play("slash", -8.0, 0.75 if info.stab else randf_range(0.95, 1.1))
 	if info.body:
-		knife_body_sound.play()
+		Sound.play("knife_body", -4.0)
 	elif info.wall:
-		knife_wall_sound.play()
+		Sound.play("knife_wall", -9.0)
 
 
 func _on_hit(info: Dictionary) -> void:
 	if info.shooter == 0 and info.damage > 0.0:
-		(headshot_sound if info.part == "head" else hit_sound).play()
+		if info.part == "head":
+			Sound.play("headshot", -4.0)
+		else:
+			Sound.play("hit", -6.0)
 		if info.killed:
-			kill_sound.play()
+			Sound.play("kill", -9.0)
+
+
+## Steps you hear yourself make are steps others can hear.
+func _hear_yourself(delta: float) -> void:
+	var you: Dictionary = player.get_fighters()[0]
+	if player.paused or not you.alive:
+		reload = -1.0
+		slot = -1
+		on_ground = true
+		return
+	var now := player.get_reload_progress()
+	var part := Sound.reload_part(reload, now)
+	reload = now
+	if part:
+		Sound.play(part, -9.0, Sound.HANDLING_PITCH[maxi(player.get_gun(), 0)])
+
+	if you.loudness > 0.0 and not you.sliding:
+		since_step += you.speed * METERS * delta
+		if since_step > STEP:
+			since_step = 0.0
+			Sound.play("step", -15.0, randf_range(0.93, 1.07))
+	else:
+		since_step = STEP * 0.6
+	var grounded := player.is_on_ground()
+	if grounded and not on_ground and falling > 0.25:
+		Sound.play("land", -13.0, randf_range(0.95, 1.05))
+		since_step = 0.0
+	elif on_ground and not grounded and Input.is_action_pressed("jump"):
+		Sound.play("jump", -15.0)
+	falling = 0.0 if grounded else falling + delta
+	on_ground = grounded
+
+	if player.get_slot() != slot:
+		if slot >= 0:
+			Sound.play("draw", -10.0, randf_range(0.95, 1.05))
+		slot = player.get_slot()
+	var pulled := player.is_pin_pulled()
+	if pulled != pin:
+		Sound.play("pin" if pulled else "throw", -10.0)
+		pin = pulled
+	var through_scope := player.get_sights_zoom() > 2.0 and player.get_sights() > 0.5
+	if through_scope and not scoped:
+		Sound.play("scope", -6.0)
+	scoped = through_scope
+
+
+## A bullet that passes close by cracks.
+func _hear_bullet(from: Vector3, to: Vector3) -> void:
+	var ear := get_viewport().get_camera_3d().global_position
+	var nearest := Geometry3D.get_closest_point_to_segment(ear, from, to)
+	var passed := nearest.distance_to(from) > 3.0 and nearest.distance_to(to) > 0.5
+	if passed and nearest.distance_to(ear) < 2.5:
+		Sound.play_at("flyby", nearest, -4.0, 1.6, randf_range(0.93, 1.07))
+
+
+## Crates, containers and posts ring; streets and buildings don't.
+func _is_metal(at: Vector3) -> bool:
+	return metal.any(func(box: AABB) -> bool: return box.has_point(at))
+
+
+func _find_metal() -> void:
+	metal.clear()
+	var looks := player.get_box_looks()
+	var boxes := player.get_solid_boxes()
+	for i in boxes.size():
+		if looks[i].r > 0.4:
+			metal.append(boxes[i].grow(0.02))
 
 
 func _add_hole(at: Vector3, normal: Vector3) -> void:
@@ -208,12 +280,3 @@ func _build_sparks() -> void:
 		burst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(burst)
 		sparks.append(burst)
-
-
-func _sound(file: String, volume_db: float, voices: int) -> AudioStreamPlayer:
-	var sound := AudioStreamPlayer.new()
-	sound.stream = load("res://sounds/%s.wav" % file)
-	sound.volume_db = volume_db
-	sound.max_polyphony = voices
-	add_child(sound)
-	return sound

@@ -2,9 +2,6 @@ extends Node3D
 ## Draws everyone else, and plays the sounds they make.
 
 const STEP_DISTANCE := 2.1
-const SHOTS := [preload("res://sounds/shot.wav"), preload("res://sounds/shot_smg.wav"),
-	preload("res://sounds/shot_marksman.wav"), preload("res://sounds/shot_pistol.wav")]
-
 @onready var player: Player = $"../Player"
 @onready var eye: Camera3D = $"../Player/Camera"
 
@@ -38,6 +35,7 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 	var inside: bool = now.friend and index != player.get_watched() and eye.global_position.distance_to(now.position + Player.get_head_center() - Vector3(0, now.drop, 0)) < 0.45
 	if now.hidden or inside:
 		root.hide()
+		body.reload = -1.0
 		body.fallen = 0.0 if now.alive else 1.0
 		return
 	var appeared := not root.visible
@@ -101,9 +99,11 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 		leg.position = upper.transform * Vector3(leg.position.x, body.hip, 0)
 		leg.rotation.x = lerpf(hip_turn, [1.38, 1.75][side], body.slide)
 		leg.get_node("Shin").rotation.x = lerpf(knee_turn, [-0.10, -1.45][side], body.slide)
-	if now.sliding and not body.was_sliding:
-		body.slide_sound.play()
-	elif not now.sliding and body.was_sliding:
+	if now.sliding and index != 0:
+		Sound.place(body.slide_sound, now.position + Vector3.UP * 0.5)
+		if not body.was_sliding:
+			body.slide_sound.play()
+	elif body.was_sliding:
 		body.slide_sound.stop()
 	body.was_sliding = now.sliding
 
@@ -136,10 +136,19 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 		body.step_sound.unit_size = 5.0 * now.loudness
 		if body.since_step > STEP_DISTANCE and not now.sliding:
 			body.since_step = 0.0
-			body.step_sound.pitch_scale = randf_range(0.85, 1.1)
+			body.step_sound.pitch_scale = randf_range(0.93, 1.07)
+			Sound.place(body.step_sound, now.position + Vector3.UP * 0.5)
 			body.step_sound.play()
 	else:
 		body.since_step = STEP_DISTANCE * 0.6
+
+	if index == 0:
+		return
+	var part := Sound.reload_part(body.reload, now.reload)
+	body.reload = now.reload
+	if part:
+		var pitch: float = Sound.HANDLING_PITCH[maxi(model, 0) % 4]
+		Sound.play_at(part, now.position + Vector3.UP * 1.3, 0.0, 3.0, pitch, Player.get_reload_range())
 
 
 func _on_hit(info: Dictionary) -> void:
@@ -151,8 +160,7 @@ func _on_swung(info: Dictionary) -> void:
 	var body := bodies[info.shooter]
 	body.knife_swing = 1.0
 	if info.shooter != 0:
-		body.knife_sound.pitch_scale = randf_range(0.9, 1.1)
-		body.knife_sound.play()
+		Sound.play_at("slash", body.root.position + Vector3.UP * 1.3, -2.0, 4.0, randf_range(0.9, 1.1))
 
 
 func _on_shot(info: Dictionary) -> void:
@@ -161,8 +169,9 @@ func _on_shot(info: Dictionary) -> void:
 		if not body.root.visible:
 			# Out of sight, but shots are heard from afar.
 			body.root.position = info.from + Vector3.DOWN * 1.6
-		body.shot_sound.stream = SHOTS[info.gun]
-		body.shot_sound.pitch_scale = randf_range(0.95, 1.05)
+		body.shot_sound.stream = Sound.streams[Sound.SHOTS[info.gun]]
+		body.shot_sound.pitch_scale = randf_range(0.97, 1.03)
+		Sound.place(body.shot_sound, info.from)
 		body.shot_sound.play()
 		body.flash.show()
 		get_tree().create_timer(0.03).timeout.connect(body.flash.hide)
@@ -228,18 +237,16 @@ func _build(index: int) -> Dictionary:
 	var flash := _mesh(models[0].get_node("Muzzle"), ball_of_fire, glow, Vector3.ZERO)
 	flash.hide()
 
-	var shot_sound := _sound(upper, "shot", 0.0, 14.0, 6)
-	var knife_sound := _sound(upper, "slash", -2.0, 4.0, 2)
-	var step_sound := _sound(root, "step", -4.0, 5.0, 3)
-	step_sound.max_distance = Player.get_step_range()
-	var slide_sound := _sound(root, "slide", -4.0, 7.0, 1)
+	var shot_sound := Sound.emitter(root, "shot", 0.0, 14.0, 6)
+	var step_sound := Sound.emitter(root, "step", -2.0, 5.0, 3)
+	var slide_sound := Sound.emitter(root, "slide", -4.0, 7.0, 1)
 	slide_sound.max_distance = Player.get_step_range() * 1.6
 	add_child(root)
 	return {
 		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun, "guns": models, "model": 0, "skin": -1,
-		"knife": knife, "knife_swing": 0.0, "knife_sound": knife_sound,
+		"knife": knife, "knife_swing": 0.0,
 		"grenades": grenades, "flash": flash, "toon": toon, "shot_sound": shot_sound,
-		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "in_air": 0.0, "slide": 0.0, "was_sliding": false, "slide_sound": slide_sound, "since_step": 0.0, "glow": 0.0,
+		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "in_air": 0.0, "slide": 0.0, "was_sliding": false, "slide_sound": slide_sound, "since_step": 0.0, "reload": -1.0, "glow": 0.0,
 	}
 
 
@@ -250,14 +257,3 @@ func _mesh(parent: Node3D, mesh: Mesh, material: Material, at: Vector3) -> MeshI
 	part.position = at
 	parent.add_child(part)
 	return part
-
-
-func _sound(parent: Node3D, file: String, volume_db: float, reach: float, voices: int) -> AudioStreamPlayer3D:
-	var sound := AudioStreamPlayer3D.new()
-	sound.stream = load("res://sounds/%s.wav" % file)
-	sound.volume_db = volume_db
-	sound.unit_size = reach
-	sound.max_polyphony = voices
-	sound.position.y = 1.2 if parent.position.y == 0.0 else 0.0
-	parent.add_child(sound)
-	return sound

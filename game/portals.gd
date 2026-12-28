@@ -32,9 +32,6 @@ var shown := {}
 var cameras: Array[Dictionary] = []
 var last_shot := 0
 var last_passages := 0
-var shoot_sound: AudioStreamPlayer
-var fail_sound: AudioStreamPlayer
-var pass_sound: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -59,9 +56,6 @@ func _ready() -> void:
 	Settings.changed.connect(_share_air, CONNECT_DEFERRED)
 	camera.cull_mask = (1 << 10) - 1
 	camera.set_cull_mask_value(LIVE_LAYER, true)
-	shoot_sound = _sound("portal", -9.0)
-	fail_sound = _sound("portal_fail", -9.0)
-	pass_sound = _sound("portal_pass", -7.0)
 	player.game_started.connect(func() -> void:
 		last_shot = 0
 		last_passages = 0)
@@ -83,9 +77,14 @@ func _process(delta: float) -> void:
 		present[portal.key] = true
 		if not shown.has(portal.key):
 			shown[portal.key] = _build(COLORS[portal.end + (2 if portal.thrown else 0)])
+			# You hear your own already.
+			if portal.owner != 0 and not portal.thrown:
+				Sound.play_at("portal", portal.place.origin + portal.place.basis.z * 0.1, -2.0, 10.0)
 		_update(shown[portal.key], portal, delta)
 	for key: int in shown.keys():
 		if not present.has(key):
+			var place: Transform3D = shown[key].root.transform
+			Sound.play_at("portal_close", place.origin + place.basis.z * 0.1, -6.0, 6.0)
 			shown[key].root.queue_free()
 			shown.erase(key)
 
@@ -241,12 +240,11 @@ func _is_uncovered(place: Transform3D) -> bool:
 func _play_sounds() -> void:
 	var shot := player.get_portal_shot()
 	if shot[0] > last_shot:
-		(shoot_sound if shot[3] else fail_sound).play()
+		Sound.play("portal" if shot[3] else "portal_fail", -8.0)
 	last_shot = shot[0]
 	var passages := player.get_passages()
 	if passages > last_passages:
-		pass_sound.pitch_scale = randf_range(0.95, 1.05)
-		pass_sound.play()
+		Sound.play("portal_pass", -7.0, randf_range(0.95, 1.05))
 	last_passages = passages
 
 
@@ -282,6 +280,15 @@ func _build(color: Color) -> Dictionary:
 	var rim := _mesh(root, quad, rim_material, 1)
 	rim.position.z = 0.012
 
+	var hum := AudioStreamPlayer3D.new()
+	hum.stream = Sound.streams.hum
+	hum.volume_db = -16.0
+	hum.unit_size = 1.5
+	hum.max_distance = 7.0
+	hum.position.z = 0.1
+	hum.autoplay = true
+	root.add_child(hum)
+
 	add_child(root)
 	return {"root": root, "tube": tube, "tube_material": tube_material, "flat": flat,
 		"rim": rim, "rim_material": rim_material, "opened": 0.0}
@@ -296,12 +303,3 @@ func _mesh(parent: Node3D, mesh: Mesh, material: Material, layer: int) -> MeshIn
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(part)
 	return part
-
-
-func _sound(file: String, volume_db: float) -> AudioStreamPlayer:
-	var sound := AudioStreamPlayer.new()
-	sound.stream = load("res://sounds/%s.wav" % file)
-	sound.volume_db = volume_db
-	sound.max_polyphony = 3
-	add_child(sound)
-	return sound

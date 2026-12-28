@@ -35,7 +35,7 @@ func _run() -> void:
 
 	# Parts named on the command line, or all of them.
 	var parts := {"weapons": _weapons, "guns": _guns, "shop": _shop, "menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
-		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
+		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
 		await parts[part].call()
@@ -586,6 +586,86 @@ func _rounds() -> void:
 			await _save("round_after")
 			break
 	print("average fps in rounds: %d" % ((Engine.get_process_frames() - frames) / ((Time.get_ticks_msec() - started) / 1000.0)))
+
+
+func _sounds() -> void:
+	var sound := root.get_node("Sound")
+	var named := RegEx.create_from_string("Sound\\.play(_at)?\\(\"([a-z_]+)\"")
+	var missing := []
+	for file in DirAccess.get_files_at("res://"):
+		if file.ends_with(".gd"):
+			for found in named.search_all(FileAccess.get_file_as_string("res://" + file)):
+				if not sound.streams.has(found.get_string(2)):
+					missing.append(found.get_string(2))
+	_check("every sound exists %s" % [missing], missing.is_empty() and sound.streams.size() > 30)
+
+	var record := AudioEffectRecord.new()
+	AudioServer.add_bus_effect(0, record)
+	record.set_recording_active(true)
+	menu.play(player.start_practice)
+	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
+	await _seconds(0.5)
+	var heard := func(title: String) -> bool: return sound.flat.has(title) and sound.flat[title].playing
+	_key(KEY_C, true)
+	_key(KEY_S, true)
+	await _seconds(0.7)
+	_check("walking is silent", not heard.call("step"))
+	_key(KEY_C, false)
+	await _seconds(0.75)
+	_check("running is not", heard.call("step"))
+	_key(KEY_S, false)
+	_mouse(true)
+	await _seconds(0.1)
+	_check("shots are heard", heard.call("shot"))
+	await _seconds(0.4)
+	_mouse(false)
+	_tap(KEY_R)
+	var parts := []
+	var until := Time.get_ticks_msec() + 2600
+	while Time.get_ticks_msec() < until:
+		for part: String in ["mag_out", "mag_in", "bolt"]:
+			if heard.call(part) and part not in parts:
+				parts.append(part)
+		await process_frame
+	_check("a reload is heard in order %s" % [parts], parts == ["mag_out", "mag_in", "bolt"])
+
+	# Blue on the back wall, orange on the right-hand wall, as in `portals`.
+	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
+	_tap(KEY_4)
+	await _seconds(0.7)
+	_mouse(true)
+	_mouse(false)
+	await _seconds(0.4)
+	player.teleport(Vector3(1300, 1, 1000), -90.0, 0.0)
+	await _seconds(0.4)
+	_mouse(true, MOUSE_BUTTON_RIGHT)
+	_mouse(false, MOUSE_BUTTON_RIGHT)
+	await _seconds(0.5)
+	var place := func(source: Vector3) -> AudioStreamPlayer3D:
+		sound.place(sound.pool[0], source)
+		return sound.pool[0]
+	var portals := player.get_portals()
+	_check("two portals to listen through", portals.size() == 2 and portals[0].open)
+	player.teleport(Vector3(1450, 1, 1000), -90.0, 0.0)
+	await _seconds(0.2)
+	var ahead := -camera.global_basis.z
+	var ear := camera.global_position
+	_check("sounds ahead are clear", place.call(ear + ahead).bus == &"Clear")
+	_check("and duller from behind", place.call(ear - ahead * 2.0).bus == &"Behind")
+	_check("and muffled behind walls", place.call(ear + ahead * 12.0).bus == &"Walls")
+	if portals.size() == 2:
+		var other: Transform3D = portals[0].place if portals[0].place.origin.distance_to(ear) > portals[1].place.origin.distance_to(ear) else portals[1].place
+		var source := other.origin + other.basis.z * 1.0
+		var at: Vector3 = place.call(source).global_position - ear
+		_check("a sound at the far portal comes out of the near one (%.1f instead of %.1f m)" % [at.length(), source.distance_to(ear)],
+				at.length() < source.distance_to(ear) and at.normalized().dot(ahead) > 0.9)
+
+	menu.play(player.start_deathmatch.bind(9, 100.0))
+	await _seconds(12.0)
+	record.set_recording_active(false)
+	if not out.is_empty():
+		record.get_recording().save_to_wav(out.path_join("sounds.wav"))
+	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
 
 
 func _marks() -> void:

@@ -99,10 +99,10 @@ func _update_bomb(delta: float) -> void:
 	if now.phase != phase:
 		phase = now.phase
 		if phase == "live":
-			_play("round_start", Vector3.INF)
+			Sound.play("round_start", -6.0)
 	if now.bomb != was:
 		if now.bomb == "planted" or now.bomb == "defused":
-			_play(now.bomb, Vector3.INF)
+			Sound.play(now.bomb, -6.0)
 		elif now.bomb == "exploded":
 			_explode(now.bomb_at)
 		was = now.bomb
@@ -114,11 +114,11 @@ func _update_bomb(delta: float) -> void:
 			# Faster and faster.
 			beep_in = clampf(now.bomb_left / 32.0, 0.12, 1.0)
 			lamp.emission_energy_multiplier = 6.0
-			_play("beep", now.bomb_at)
+			Sound.play_at("beep", now.bomb_at + Vector3.UP * 0.4, -2.0, 12.0)
 
 
 func _explode(at: Vector3) -> void:
-	_play("explosion", Vector3.INF)
+	Sound.play("explosion", -3.0)
 	var ball := MeshInstance3D.new()
 	var sphere := SphereMesh.new()
 	ball.mesh = sphere
@@ -135,19 +135,6 @@ func _explode(at: Vector3) -> void:
 	grow.tween_property(ball, "scale", Vector3.ONE * 34.0, 0.7).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	grow.tween_property(glow, "albedo_color", Color(0.5, 0.2, 0.1, 0.0), 1.1)
 	grow.chain().tween_callback(ball.queue_free)
-
-
-func _play(file: String, at: Vector3) -> void:
-	var everywhere := at == Vector3.INF
-	var sound: Node = AudioStreamPlayer.new() if everywhere else AudioStreamPlayer3D.new()
-	sound.stream = load("res://sounds/%s.wav" % file)
-	sound.volume_db = -6.0
-	if not everywhere:
-		sound.position = at
-		sound.unit_size = 12.0
-	sound.finished.connect(sound.queue_free)
-	add_child(sound)
-	sound.play()
 
 
 ## A ring to stand in, and a dot to put the crosshair on.

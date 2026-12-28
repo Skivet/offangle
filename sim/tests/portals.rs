@@ -197,6 +197,45 @@ fn bullets_and_sight_go_through() {
     assert!(nearest.distance(enemy) < 0.5);
 }
 
+#[test]
+fn sound_comes_out_of_portals() {
+    let mut w = room();
+    w.brushes
+        .push(cuboid([-500.0, 0.0, -10.0], [500.0, 600.0, 10.0]));
+    let here = shoot(&w, [0.0, 60.0, 300.0], [1.0, 0.0, 0.0]);
+    let there = shoot(&w, [0.0, 60.0, -300.0], [1.0, 0.0, 0.0]);
+    let pairs = [[Some(here), Some(there)]];
+    let space = Space {
+        world: &w,
+        portals: &pairs,
+    };
+
+    let ear = Vec3::new(440.0, 60.0, 300.0);
+    let steps = Vec3::new(440.0, 40.0, -300.0);
+    let (at, clear) = Space::from(&w).hear(ear, steps);
+    assert!(at == steps && !clear, "a wall muffles");
+    let (at, clear) = space.hear(ear, steps);
+    let from_portal = (at - ear).normalize().dot((here.center - ear).normalize());
+    assert!(
+        clear && from_portal > 0.99,
+        "{at} should be behind {here:?}"
+    );
+    let far = here.center.distance(ear) + there.center.distance(steps);
+    assert!((at.distance(ear) - far).abs() < 4.0);
+    // Not from a portal behind a wall.
+    let elsewhere = Vec3::new(-400.0, 60.0, 300.0);
+    w.brushes
+        .push(cuboid([200.0, 0.0, 10.0], [220.0, 600.0, 500.0]));
+    let space = Space {
+        world: &w,
+        portals: &pairs,
+    };
+    assert_eq!(space.hear(elsewhere, steps), (steps, false));
+    // In the same room the portal is a detour.
+    let near = Vec3::new(400.0, 40.0, 250.0);
+    assert_eq!(space.hear(ear, near), (near, true));
+}
+
 /// Running, jumping and falling at random through random portals.
 #[test]
 fn random_portal_play_never_gets_stuck_or_escapes() {

@@ -20,8 +20,8 @@ It is an early version, and everything may still change.
 ## Download
 
 Ready-made versions for Linux and Windows are under *Releases* on GitHub, with
-instructions. Mac needs to be built from source for now, as below. A release can
-only join servers of the same version.
+instructions. The one for Mac can follow hours later; until then, build it from
+source as below. A release can only join servers of the same version.
 
 ## Play
 
@@ -88,6 +88,22 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 - **Tab** shows kills, deaths, your team's points and, online, everyone's ping.
 - To hide the small numbers at the top left, turn off *Show speed, spread and
   fps* under Settings, Video.
+
+## What you hear
+
+- **Steps**: running carries 28 meters, sprinting and sliding 45. Walking and
+  ducking are silent. If you hear your own steps, others can, too.
+- **Reloading** carries 13 meters: the magazine comes out, a new one goes in,
+  and the bolt closes. Each gun has its own shot, and the smaller the gun, the
+  higher the clicks.
+- **Walls** muffle sounds, and what is behind you sounds a little duller.
+- **Portals** let sound through. It comes out of the opening, as far away as it
+  really travelled, so an open portal can give you away. One within a few steps
+  hums.
+- A **crack** close to your ear is a bullet that missed you.
+
+Settings, Sound has the volume, and a separate one for the city in the
+background.
 
 ## Find your way
 
@@ -174,7 +190,8 @@ RX 5700 XT:
 
 ## Known limits
 
-- Bots don't use the portal gun, and don't chat.
+- Bots don't use the portal gun, don't chat, and only hear you directly, not
+  through portals.
 - Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
   quality* under Settings, Video helps on slower machines.
@@ -236,8 +253,10 @@ docker compose up -d --build
   no sockets except in `socket`, so tests can simulate bad connections.
 - `server/`: the dedicated server program.
 - `bridge/`: connects `sim` to Godot.
-- `game/`: the Godot project. The sounds are placeholders written by
-  `game/tools/make_sounds.py`.
+- `game/`: the Godot project.
+  - `sounds/`: nothing is recorded, `tools/make_sounds.py` calculates it all. It
+    needs Python with numpy. `sound.gd` plays them and decides how they reach
+    you.
   - `style/`: the look of everything. `scenery` builds the city, the signs and
     the shops, `world.gdshader` paints walls and ground, `style` makes skins
     and grenades, and `gun_models.gd` the guns, all in code.
@@ -266,10 +285,11 @@ project. If a finished run doesn't close, kill the process.
 
 ## Release
 
-Set `config/version` in `game/project.godot`, commit, then tag it:
+Set `config/version` in `game/project.godot` and `version` in `Cargo.toml`, say
+what is new in `release/NOTES.md`, commit, then tag it:
 
 ```sh
-git tag v0.2.0 && git push origin v0.2.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
 
 `.github/workflows/build.yml` tests and packs the game, and starts each package

@@ -27,14 +27,12 @@ var prompt := VBoxContainer.new()
 var feed := VBoxContainer.new()
 var board := Scoreboard.new()
 var chat := Chat.new()
-var mark_sound := AudioStreamPlayer.new()
 ## When each fighter last marked something.
 var marked := {}
 var hurt_view := Control.new()
 var strip := VBoxContainer.new()
 var strip_rows := {}
 var blind := ColorRect.new()
-var ring_sound := AudioStreamPlayer.new()
 var was_blind := 0.0
 var radar := Control.new()
 var names := Control.new()
@@ -51,7 +49,6 @@ var hurt_at := -1.0
 var hurt_strength := 0.0
 var hurt_from := Vector3.ZERO
 var last_health := 100.0
-var hurt_sound := AudioStreamPlayer.new()
 
 
 func _ready() -> void:
@@ -112,20 +109,11 @@ func _ready() -> void:
 	board.setup(player)
 	_place(chat, Control.PRESET_BOTTOM_LEFT, Vector2(34, -560), Vector2(600, 380))
 	chat.setup(player)
-	mark_sound.stream = preload("res://sounds/mark.wav")
-	mark_sound.volume_db = -6.0
-	add_child(mark_sound)
 
 	shop.set_script(preload("res://shop.gd"))
 	root.add_child(shop)
 	shop.setup(player)
 
-	ring_sound.stream = load("res://sounds/ring.wav")
-	ring_sound.volume_db = -12.0
-	add_child(ring_sound)
-	hurt_sound.stream = load("res://sounds/hurt.wav")
-	hurt_sound.volume_db = -6.0
-	add_child(hurt_sound)
 	player.hit.connect(_on_hit)
 	player.game_started.connect(_on_game_started)
 
@@ -189,7 +177,7 @@ func _process(delta: float) -> void:
 	var blindness := player.get_blindness()
 	blind.color = Color(1, 1, 1, blindness)
 	if blindness > was_blind + 0.3:
-		ring_sound.play()
+		Sound.play("ring", -12.0)
 	was_blind = blindness
 
 	var now := player.get_round()
@@ -345,7 +333,7 @@ func _draw_names() -> void:
 		mark.call(now.bomb_at + Vector3.UP * 0.5, "BOMB", GOLD)
 	for spot in player.get_marks():
 		if spot.at > marked.get(spot.by, -1.0) + 0.3 or spot.at < marked.get(spot.by, -1.0) - 1.0:
-			mark_sound.play()
+			Sound.play("mark", -6.0)
 			marked[spot.by] = spot.at
 		_draw_mark(spot, fighters[spot.by].name, scale_to_layer)
 
@@ -463,7 +451,7 @@ func _track_damage(you: Dictionary, delta: float) -> void:
 		hurt_at = hurt.at
 		hurt_from = hurt.from
 		hurt_strength = clampf((last_health - you.health) / 60.0, 0.35, 1.0)
-		hurt_sound.play()
+		Sound.play("hurt", -6.0)
 	last_health = you.health
 	if hurt_strength > 0.0:
 		hurt_strength = maxf(hurt_strength - delta * 1.1, 0.0)

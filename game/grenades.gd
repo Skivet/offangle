@@ -52,7 +52,7 @@ func _process(delta: float) -> void:
 		if not heard_bangs.has(bang[0]):
 			heard_bangs[bang[0]] = true
 			if KINDS[bang[1]] == "portal":
-				_play("portal" if bang[3] else "portal_fail", bang[2], 2.0, 14.0)
+				Sound.play_at("portal" if bang[3] else "portal_fail", bang[2], 2.0, 14.0)
 			else:
 				_go_off(KINDS[bang[1]], bang[2])
 	_update_preview()
@@ -72,7 +72,7 @@ func _update_flying(delta: float) -> void:
 		body.rotate_object_local(Vector3(0.6, 0.2, 0.77).normalized(), grenade[3] * delta * 0.03)
 		# A sudden loss of speed is a bounce.
 		if grenade[3] < body.get_meta("speed") * 0.8:
-			_play("bounce", body.position, -10.0, 4.0)
+			Sound.play_at("bounce", body.position, -6.0, 4.0)
 		body.set_meta("speed", grenade[3])
 	for id: int in flying.keys():
 		if not present.has(id):
@@ -132,7 +132,7 @@ func _build_smoke(id: int) -> MeshInstance3D:
 	body.position = volume.corner + volume.size / 2.0
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(body)
-	_play("smoke", body.position, -4.0, 10.0)
+	Sound.play_at("smoke", body.position, -4.0, 10.0)
 	return body
 
 
@@ -148,7 +148,7 @@ func _on_shot(info: Dictionary) -> void:
 
 
 func _go_off(kind: String, at: Vector3) -> void:
-	_play("explosion" if kind == "blast" else "flashbang", at, 6.0, 25.0)
+	Sound.play_at("explosion" if kind == "blast" else "flashbang", at, 6.0, 25.0)
 	var light := OmniLight3D.new()
 	light.position = at
 	light.omni_range = 16.0
@@ -227,14 +227,3 @@ func _update_preview() -> void:
 				preview_mesh.surface_set_color(Color(0.4, 1.0, 0.6, fade))
 				preview_mesh.surface_add_vertex(point)
 	preview_mesh.surface_end()
-
-
-func _play(file: String, at: Vector3, volume_db: float, unit_size: float) -> void:
-	var sound := AudioStreamPlayer3D.new()
-	sound.stream = load("res://sounds/%s.wav" % file)
-	sound.volume_db = volume_db
-	sound.unit_size = unit_size
-	sound.position = at
-	sound.finished.connect(sound.queue_free)
-	add_child(sound)
-	sound.play()
