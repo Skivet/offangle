@@ -8,6 +8,8 @@ const HIP_TURN := 0.70
 @onready var eye: Camera3D = $"../Player/Camera"
 
 var bodies: Array[Dictionary] = []
+## Whether the view is that of someone who was killed.
+var down := false
 
 
 func _ready() -> void:
@@ -27,6 +29,7 @@ func _rebuild() -> void:
 
 func _process(delta: float) -> void:
 	var fighters := player.get_fighters()
+	down = not fighters.is_empty() and not fighters[player.get_watched()].alive
 	for i in mini(bodies.size(), fighters.size()):
 		_update(bodies[i], fighters[i], i, delta)
 
@@ -35,7 +38,7 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 	var root: Node3D = body.root
 	# People can walk through teammates. Don't show one from the inside.
 	var inside: bool = now.friend and index != player.get_watched() and eye.global_position.distance_to(now.position + Player.get_head_center() - Vector3(0, now.drop, 0)) < 0.45
-	if now.hidden or inside:
+	if now.hidden or inside or _fills_view(body, now, index):
 		root.hide()
 		body.reload = -1.0
 		_get_up(body)
@@ -112,6 +115,21 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 	if part:
 		var pitch: float = Sound.HANDLING_PITCH[maxi(body.model, 0) % 4]
 		Sound.play_at(part, now.position + Vector3.UP * 1.3, 0.0, 3.0, pitch, Player.get_reload_range())
+
+
+## When you go down, your view ends up just above the ground. Someone who fell on
+## the same spot would cover most of it.
+func _fills_view(body: Dictionary, now: Dictionary, index: int) -> bool:
+	if now.alive or not down or index == player.get_watched():
+		return false
+	var at := eye.global_position
+	var head: Vector3 = body.head.global_position
+	var hips: Vector3 = body.upper.global_transform * Vector3(0, body.hip, 0)
+	var feet: Vector3 = body.legs[0].get_node("Shin").global_position
+	for bone: Array in [[head, hips], [hips, feet]]:
+		if at.distance_to(Geometry3D.get_closest_point_to_segment(at, bone[0], bone[1])) < 0.9:
+			return true
+	return false
 
 
 ## Moves someone who is alive: `step` is where they went, `moved` how far.
