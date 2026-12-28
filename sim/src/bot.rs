@@ -19,7 +19,13 @@ const SENSE_DISTANCE: f32 = 90.0;
 const HEAR_SHOTS: f32 = 1800.0;
 /// Running can be heard from here; walking and ducking are silent.
 const HEAR_STEPS: f32 = 500.0;
-pub const LOUD_SPEED: f32 = 0.6;
+pub const LOUD_SPEED: f32 = 0.65;
+const SPRINT_SPEED: f32 = 1.2;
+const SPRINT_LOUDNESS: f32 = 1.6;
+/// From here on they use their sights.
+const SIGHTS_DISTANCE: f32 = 700.0;
+/// They sprint if there is at least this much way left.
+const SPRINT_DISTANCE: f32 = 500.0;
 /// How long to hunt someone who went out of sight.
 const MEMORY_SECONDS: f32 = 4.0;
 /// Aim trails a target that changes direction by this long.
@@ -151,7 +157,11 @@ impl Bot {
             input.presses.push(press(Act::Switch(Slot::Rifle)));
         }
         let (wish, duck, fire) = if fighting {
-            self.fight(my, level, tuning, skill, game.time)
+            let moves = self.fight(my, level, tuning, skill, game.time);
+            let far = |c: &Contact| c.pos.distance(my.body.pos) > SIGHTS_DISTANCE;
+            input.movement.aim = matches!(self.phase, Phase::Burst { .. })
+                && self.contact.as_ref().is_some_and(far);
+            moves
         } else if let Some(order) = order {
             let wish = self.obey(my, order, level, nav, skill, game.time, &mut input);
             (wish, input.using, false)
@@ -287,7 +297,7 @@ impl Bot {
         let heard = heard.filter_map(|(_, f)| {
             let distance = f.body.pos.distance(my_pos);
             let shot = game.time - f.last_shot_at < 0.1 && distance < HEAR_SHOTS;
-            (shot || (is_loud(f) && distance < HEAR_STEPS)).then_some((distance, f.body.pos))
+            (shot || distance < HEAR_STEPS * loudness(f)).then_some((distance, f.body.pos))
         });
         let Some((distance, pos)) = heard.min_by(|a, b| a.0.total_cmp(&b.0)) else {
             return;
@@ -534,6 +544,9 @@ impl Bot {
             let wanted = Aim::towards(look_at - my.body.eye());
             self.turn_towards(wanted, skill.bot_turn_speed * calm);
         }
+        let calm = self.contact.is_none() && self.glance.is_none();
+        let goal = self.route.last().copied().unwrap_or(pos);
+        input.movement.sprint = calm && goal.distance(pos) > SPRINT_DISTANCE;
         to_point.normalize_or_zero()
     }
 
@@ -559,7 +572,12 @@ impl Bot {
     }
 }
 
-/// Whether someone's footsteps can be heard.
-pub fn is_loud(fighter: &Fighter) -> bool {
-    fighter.body.on_ground && fighter.body.speed() > crate::Tuning::default().max_speed * LOUD_SPEED
+/// How far someone's footsteps carry, as a share of normal running.
+pub fn loudness(fighter: &Fighter) -> f32 {
+    let speed = fighter.body.speed() / crate::Tuning::default().max_speed;
+    match speed {
+        _ if !fighter.body.on_ground || speed <= LOUD_SPEED => 0.0,
+        _ if speed > SPRINT_SPEED => SPRINT_LOUDNESS,
+        _ => 1.0,
+    }
 }

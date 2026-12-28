@@ -12,7 +12,7 @@
 use crate::arena::{Level, Map};
 use crate::crew::{Crew, Intel};
 use crate::game::{
-    Act, Game, Input, MAX_AIMS, MAX_PRESSES, Press, Shot, Slot, Trigger, YOU, step_with,
+    Act, Cut, Game, Input, MAX_AIMS, MAX_PRESSES, Press, Shot, Slot, Trigger, YOU, step_with,
 };
 use crate::grenade::Grenade;
 use crate::movement::{self, wish_dir};
@@ -33,6 +33,9 @@ pub struct Keys {
     pub jump: bool,
     pub duck: bool,
     pub walk: bool,
+    pub sprint: bool,
+    /// Looks down the sights while the rifle is in hand.
+    pub aim: bool,
     /// Plants and defuses.
     pub using: bool,
 }
@@ -194,6 +197,7 @@ impl Client {
     pub fn press_trigger(&mut self) {
         match self.slot {
             Slot::PortalGun => return self.act(Act::Portal(0)),
+            Slot::Knife => return self.act(Act::Swing(Cut::Slash)),
             Slot::Grenade(_) => return self.pull_pin(0),
             Slot::Rifle => {}
         }
@@ -216,10 +220,11 @@ impl Client {
         self.let_go(0);
     }
 
-    /// The other button: the second portal, or a soft throw.
+    /// The other button: the second portal, a stab, or a soft throw.
     pub fn press_alternate(&mut self) {
         match self.slot {
             Slot::PortalGun => self.act(Act::Portal(1)),
+            Slot::Knife => self.act(Act::Swing(Cut::Stab)),
             Slot::Grenade(_) => self.pull_pin(1),
             Slot::Rifle => {}
         }
@@ -237,6 +242,29 @@ impl Client {
     pub fn switch_to(&mut self, slot: Slot) {
         self.pin = [false; 2];
         if slot != self.slot {
+            self.act(Act::Switch(slot));
+        }
+    }
+
+    /// Takes the next or previous thing in hand, skipping used up grenades.
+    /// Several steps within one frame add up.
+    pub fn cycle(&mut self, forward: bool) {
+        let pending = self.presses.iter().rev().find_map(|press| match press.act {
+            Act::Switch(slot) => Some(slot),
+            _ => None,
+        });
+        let held = pending.unwrap_or(self.slot);
+        let left = self.game.fighters[YOU].grenades;
+        let has = |slot: &Slot| match slot {
+            Slot::Grenade(kind) => left[*kind as usize] > 0,
+            _ => true,
+        };
+        let at = Slot::ORDER.iter().position(|s| *s == held).unwrap_or(0);
+        let count = Slot::ORDER.len();
+        let step = if forward { 1 } else { count - 1 };
+        let next = (1..count).map(|i| Slot::ORDER[(at + i * step) % count]);
+        if let Some(slot) = next.into_iter().find(has) {
+            self.pin = [false; 2];
             self.act(Act::Switch(slot));
         }
     }
@@ -465,6 +493,9 @@ impl Client {
                 jump_held: keys.jump,
                 duck: keys.duck,
                 walk: keys.walk,
+                sprint: keys.sprint,
+                aim: keys.aim,
+                pace: 1.0,
             },
             trigger: self.trigger,
             reload: self.reload_pressed,
@@ -495,6 +526,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grenade::Kind;
 
     /// Shots shown early must be exactly the shots that later count: same
     /// aim, same bullet, none missing and none invented.
@@ -547,6 +579,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn scrolling_goes_through_everything_you_have() {
+        let mut client = Client::deathmatch(1, 1e9, 1);
+        client.game.fighters[YOU].grenades = [1, 0, 0, 1];
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            client.cycle(true);
+            client.advance(TICK * 1.5, Keys::default());
+            seen.push(client.game.fighters[YOU].slot);
+        }
+        let expected = [
+            Slot::PortalGun,
+            Slot::Knife,
+            Slot::Grenade(Kind::Smoke),
+            Slot::Grenade(Kind::Portal),
+            Slot::Rifle,
+        ];
+        assert_eq!(seen, expected);
+        // Two notches in one frame, then back again.
+        client.cycle(true);
+        client.cycle(true);
+        client.advance(TICK * 1.5, Keys::default());
+        assert_eq!(client.game.fighters[YOU].slot, Slot::Knife);
+        client.cycle(false);
+        client.cycle(false);
+        client.cycle(false);
+        client.advance(TICK * 1.5, Keys::default());
+        assert_eq!(
+            client.game.fighters[YOU].slot,
+            Slot::Grenade(Kind::Portal)
+        );
     }
 
     #[test]

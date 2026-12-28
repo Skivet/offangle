@@ -9,7 +9,7 @@ use godot::prelude::*;
 use net::protocol::Refusal;
 use net::{DEFAULT_PORT, Mode, Settings, Status};
 use sim::awareness::HEAR_STEPS;
-use sim::game::{Hit, Slot, Victim, YOU};
+use sim::game::{Cut, Hit, Slot, Victim, YOU};
 use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
 use sim::portal::Portal;
 use sim::rifle::RELOAD_SECONDS;
@@ -22,13 +22,14 @@ const DEGREES_PER_COUNT: f32 = 0.022;
 const STAIR_SMOOTHING: f32 = 18.0;
 /// How quickly the view levels out after a portal turned it, per second.
 const LEVEL_OUT: f32 = 9.0;
-const SLOTS: [Slot; 6] = [
+const SLOTS: [Slot; 7] = [
     Slot::Rifle,
     Slot::PortalGun,
     Slot::Grenade(Kind::Smoke),
     Slot::Grenade(Kind::Flash),
     Slot::Grenade(Kind::Blast),
     Slot::Grenade(Kind::Portal),
+    Slot::Knife,
 ];
 const NAMES: [&str; 12] = [
     "You", "Moss", "Pixel", "Juno", "Brick", "Otter", "Vex", "Nacho", "Fern", "Turbo", "Echo",
@@ -43,6 +44,10 @@ struct Player {
     #[export]
     #[init(val = 1.5)]
     sensitivity: f32,
+    /// Share of the sensitivity left with the sights fully up.
+    #[var]
+    #[init(val = 1.0)]
+    sights_sensitivity: f32,
     /// While paused, input is ignored, and time stands still unless others are
     /// playing too.
     #[var]
@@ -53,6 +58,8 @@ struct Player {
     /// The game at the instant of the current frame.
     #[init(val = Client::practice().game)]
     now: Game,
+    /// Whose last knife hit was already reported.
+    knife_hits: u32,
 
     /// Which network an own server listens on: all, unless a test says otherwise.
     #[var]
@@ -112,7 +119,8 @@ impl INode3D for Player {
             return;
         }
         if let Ok(motion) = event.clone().try_cast::<InputEventMouseMotion>() {
-            let turn = motion.get_screen_relative() * self.sensitivity * DEGREES_PER_COUNT;
+            let zoom = 1.0 + (self.sights_sensitivity - 1.0) * self.get_sights();
+            let turn = motion.get_screen_relative() * self.sensitivity * zoom * DEGREES_PER_COUNT;
             self.client.look(turn.x, -turn.y);
         } else if event.is_action_pressed("fire") {
             self.client.press_trigger();
@@ -122,6 +130,10 @@ impl INode3D for Player {
             self.client.quick_portal(0);
         } else if event.is_action_pressed("portal_b") {
             self.client.quick_portal(1);
+        } else if event.is_action_pressed("next_weapon") {
+            self.client.cycle(true);
+        } else if event.is_action_pressed("previous_weapon") {
+            self.client.cycle(false);
         } else if event.is_action_pressed("last_weapon") {
             self.client.switch_back();
         } else if let Some(i) =
@@ -165,6 +177,7 @@ impl INode3D for Player {
         if respawned {
             self.last_drawn = None;
         }
+        let swings = self.new_swings(&now);
         self.now = now;
         self.choose_watched();
         self.place_camera(delta as f32);
@@ -174,6 +187,18 @@ impl INode3D for Player {
         }
         for (shooter, hit) in hits {
             let mut info = vdict! { "shooter" => shooter as i64 };
+            add_hit(&mut info, Some(hit));
+            self.signals().hit().emit(&info);
+        }
+        for info in &swings {
+            self.signals().swung().emit(info);
+        }
+        // Online the damage is known only once the server confirmed it.
+        let you = &self.now.fighters[YOU];
+        let hit = you.swing.and_then(|s| s.hit).filter(|h| h.damage > 0.0);
+        if let Some(hit) = hit.filter(|_| you.swings != self.knife_hits) {
+            self.knife_hits = you.swings;
+            let mut info = vdict! { "shooter" => YOU as i64 };
             add_hit(&mut info, Some(hit));
             self.signals().hit().emit(&info);
         }
@@ -190,6 +215,10 @@ impl Player {
     /// server confirmed it.
     #[signal]
     fn hit(info: VarDictionary);
+
+    /// Someone swung a knife.
+    #[signal]
+    fn swung(info: VarDictionary);
 
     /// A new game began, possibly on another level.
     #[signal]
@@ -398,6 +427,17 @@ impl Player {
         self.now.fighters[YOU].body.speed()
     }
 
+    /// How far the sights are up, from 0 to 1, for whoever is on screen.
+    #[func]
+    fn get_sights(&self) -> f32 {
+        self.now.fighters[self.watched].body.sights
+    }
+
+    #[func]
+    fn is_sprinting(&self) -> bool {
+        bot::loudness(&self.now.fighters[YOU]) > 1.0
+    }
+
     #[func]
     fn is_on_ground(&self) -> bool {
         self.now.fighters[YOU].body.on_ground
@@ -464,7 +504,7 @@ impl Player {
                     "drop" => pose.drop * METERS_PER_UNIT,
                     "speed" => f.body.speed(),
                     "on_ground" => f.body.on_ground,
-                    "loud" => bot::is_loud(f),
+                    "loudness" => bot::loudness(f),
                     "passages" => f.body.passages,
                     "holding" => SLOTS.iter().position(|s| *s == f.slot).unwrap_or(0) as i64,
                 }
@@ -911,6 +951,23 @@ impl Player {
     }
 
     /// After death in a round, look on through a living teammate.
+    /// Swings between the last frame and `now`, of everyone in sight.
+    fn new_swings(&self, now: &Game) -> Vec<VarDictionary> {
+        let pairs = self.now.fighters.iter().zip(&now.fighters).enumerate();
+        pairs
+            .filter(|(_, (old, new))| !old.hidden && !new.hidden && new.swings > old.swings)
+            .filter_map(|(i, (_, new))| Some((i, new.swing?)))
+            .map(|(i, swing)| {
+                vdict! {
+                    "shooter" => i as i64,
+                    "stab" => swing.cut == Cut::Stab,
+                    "body" => swing.hit.is_some(),
+                    "wall" => swing.wall,
+                }
+            })
+            .collect()
+    }
+
     fn choose_watched(&mut self) {
         let you = &self.now.fighters[YOU];
         let just_died = you.last_hurt.is_some_and(|h| self.now.time - h.at < 1.5);
@@ -964,7 +1021,10 @@ impl Player {
         } else {
             you.aim
         };
-        let view = aim.offset(you.rifle.punch * self.client.tuning.camera_recoil);
+        // With the sights up, bullets go where the view points.
+        let shown = self.client.tuning.camera_recoil;
+        let shown = shown + (1.0 - shown) * body.sights;
+        let view = aim.offset(you.rifle.punch * shown);
         let mut roll = 0.0;
         if !you.is_alive() {
             // Slump to the floor.
@@ -1032,6 +1092,8 @@ fn read_keys() -> Keys {
         jump: down("jump"),
         duck: down("duck"),
         walk: down("walk"),
+        sprint: down("sprint"),
+        aim: down("alt_fire"),
         using: down("use"),
     }
 }

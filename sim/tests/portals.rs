@@ -41,6 +41,9 @@ const FORWARD: Input = Input {
     jump_held: false,
     duck: false,
     walk: false,
+    sprint: false,
+    aim: false,
+    pace: 1.0,
 };
 
 #[test]

@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -116,6 +116,19 @@ func _menus() -> void:
 	for tab: String in ["Controls", "Crosshair", "Video"]:
 		menu._show_settings(tab)
 		await _save("settings_" + tab.to_lower())
+	menu._show_online()
+	await _save("menu_online")
+	for line: String in ["play.example.org#ab-c#d", " <https://play.example.org/#ab-c#d>\n", "`play.example.org#ab-c#d`"]:
+		var invite := Invite.read(line)
+		_check("reads the invite %s" % line.strip_edges(), invite == {"address": "play.example.org", "password": "ab-c#d"})
+	_check("reads an invite without password", Invite.read("192.0.2.1:27128") == {"address": "192.0.2.1:27128", "password": ""})
+	_check("invites survive the trip", Invite.read(Invite.write("192.0.2.1", "x y")) == {"address": "192.0.2.1", "password": "x y"})
+	for line: String in ["", "hello", "see you at 8. ok?", "#secret", "a.b c#d", "-\nplay.example.org#x"]:
+		_check("no invite in '%s'" % line.c_escape(), Invite.read(line).is_empty())
+	DisplayServer.clipboard_set("nothing useful")
+	menu._join_invite()
+	_check("stays in the menu without an invite", not menu.connecting and menu.page.visible)
+	await _save("menu_no_invite")
 	var updates: Node = menu.updates
 	for bad: Variant in [null, {"message": "Not Found"}, [1, {}, {"tag_name": "v0.0.9"}, {"tag_name": "v99.x.1"}]]:
 		updates.compare(bad)
@@ -126,12 +139,114 @@ func _menus() -> void:
 	await _save("menu_update")
 
 
+func _weapons() -> void:
+	menu.play(player.start_practice)
+	var camera: Camera3D = player.get_node("Camera")
+	await _seconds(0.5)
+	var wide := camera.fov
+	await _save("weapon_rifle")
+	_mouse(true, MOUSE_BUTTON_RIGHT)
+	await _seconds(0.4)
+	_check("sights come up and zoom in", player.get_sights() == 1.0 and camera.fov < wide * 0.85)
+	await _save("weapon_sights")
+	_key(KEY_W, true)
+	await _seconds(0.6)
+	_check("slow with sights up (%.0f)" % player.get_speed(), absf(player.get_speed() - 107.5) < 2.0)
+	_mouse(true)
+	await _seconds(0.45)
+	await _save("weapon_sights_firing")
+	_mouse(false)
+	_mouse(false, MOUSE_BUTTON_RIGHT)
+	_key(KEY_W, false)
+	await _seconds(0.5)
+	_check("sights go down again", player.get_sights() == 0.0 and is_equal_approx(camera.fov, wide))
+
+	player.teleport(Vector3(0, 1, 1300), 0.0, 0.0)
+	_key(KEY_W, true)
+	_key(KEY_SHIFT, true)
+	await _seconds(0.8)
+	_check("sprints (%.0f)" % player.get_speed(), absf(player.get_speed() - 279.5) < 2.0)
+	await _save("weapon_sprint")
+	shots.clear()
+	_mouse(true)
+	await _frames(2)
+	_check("shoots at once while sprinting", shots.size() == 1)
+	_mouse(false)
+	_key(KEY_SHIFT, false)
+	_key(KEY_W, false)
+	await _seconds(0.4)
+
+	var seen := []
+	for i in 7:
+		_mouse(true, MOUSE_BUTTON_WHEEL_DOWN)
+		_mouse(false, MOUSE_BUTTON_WHEEL_DOWN)
+		await _frames(4)
+		seen.append(player.get_slot())
+	_check("scrolling goes through everything %s" % [seen], seen == [1, 6, 2, 3, 4, 5, 0])
+	_tap(KEY_F)
+	await _seconds(0.5)
+	_check("knife in hand", player.get_slot() == 6)
+	await _save("weapon_knife")
+	var swings := []
+	var note := func(info: Dictionary) -> void: swings.append(info.stab)
+	player.swung.connect(note)
+	_mouse(true)
+	_mouse(false)
+	await _seconds(0.12)
+	await _save("weapon_slash")
+	await _seconds(0.5)
+	_mouse(true, MOUSE_BUTTON_RIGHT)
+	_mouse(false, MOUSE_BUTTON_RIGHT)
+	await _seconds(0.2)
+	await _save("weapon_stab")
+	_check("slashes and stabs %s" % [swings], swings == [false, true])
+	_key(KEY_W, true)
+	await _seconds(0.8)
+	_check("faster with the knife (%.0f)" % player.get_speed(), absf(player.get_speed() - 250.0) < 2.0)
+	_key(KEY_W, false)
+	player.swung.disconnect(note)
+	_old_keys()
+
+
+## Keys chosen in an older version keep working.
+func _old_keys() -> void:
+	var settings := root.get_node("Settings")
+	var file := ConfigFile.new()
+	file.set_value("binds", "walk", [KEY_SHIFT])
+	file.set_value("binds", "clear_holes", [KEY_C])
+	file.set_value("binds", "jump", [KEY_SPACE, -MOUSE_BUTTON_WHEEL_DOWN])
+	file.set_value("binds", "reload", [KEY_F])
+	var before: Dictionary = settings.binds.duplicate()
+	for action: String in ["walk", "clear_holes", "jump", "reload"]:
+		settings.binds[action] = file.get_value("binds", action)
+	settings._make_room(file)
+	var b: Dictionary = settings.binds
+	_check("Shift sprints, C walks", b.sprint == [KEY_SHIFT] and b.walk == [KEY_C] and b.clear_holes == [KEY_V])
+	_check("the wheel switches, Space jumps", b.next_weapon == [-MOUSE_BUTTON_WHEEL_DOWN] and b.jump == [KEY_SPACE])
+	_check("a key chosen for something else stays there", b.reload == [KEY_F] and b.slot_7 == [])
+	settings.binds = before
+	for action: String in before:
+		settings._apply_bind(action)
+
+
 func _deathmatch() -> void:
 	menu.play(func() -> void: player.start_deathmatch(7, 60.0))
 	await _seconds(0.5)
 	_check("deathmatch has everyone", player.get_fighters().size() == 8)
-	var frames := Engine.get_process_frames()
 	_key(KEY_TAB, true)
+	await _frames(3)
+	_check("shows the scoreboard", root.get_node("Main/Hud").board.is_visible_in_tree())
+	var before: float = player.get_node("Camera").global_rotation.y
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(root.size) / 2.0
+	motion.global_position = motion.position
+	motion.relative = Vector2(30.0 / (0.022 * player.sensitivity), 0)
+	motion.screen_relative = motion.relative
+	Input.parse_input_event(motion)
+	await _frames(3)
+	var turned := rad_to_deg(angle_difference(before, player.get_node("Camera").global_rotation.y))
+	_check("can look around behind the scoreboard (%.1f deg)" % turned, absf(turned + 30.0) < 0.5)
+	var frames := Engine.get_process_frames()
 	for i in 6:
 		await _seconds(1.0)
 		await _save("deathmatch_%d" % i)

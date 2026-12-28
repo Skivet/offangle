@@ -15,6 +15,7 @@ func _ready() -> void:
 	player.game_started.connect(_rebuild)
 	player.shot.connect(_on_shot)
 	player.hit.connect(_on_hit)
+	player.swung.connect(_on_swung)
 
 
 func _rebuild() -> void:
@@ -80,8 +81,14 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 		material.albedo_color.a = 0.45 if now.protected else 1.0
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if now.protected else BaseMaterial3D.TRANSPARENCY_DISABLED
 
-	if now.loud and index != 0:
+	body.gun.visible = now.holding != 6
+	body.knife.visible = not body.gun.visible
+	body.knife_swing = maxf(body.knife_swing - delta / 0.25, 0.0)
+	body.knife.rotation.x = now.pitch - sin(body.knife_swing * PI) * 1.2
+	if now.loudness > 0.0 and index != 0:
 		body.since_step += moved
+		body.step_sound.max_distance = Player.get_step_range() * now.loudness
+		body.step_sound.unit_size = 5.0 * now.loudness
 		if body.since_step > STEP_DISTANCE:
 			body.since_step = 0.0
 			body.step_sound.pitch_scale = randf_range(0.85, 1.1)
@@ -93,6 +100,14 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 func _on_hit(info: Dictionary) -> void:
 	if info.fighter >= 0 and info.damage > 0.0:
 		bodies[info.fighter].glow = 1.0
+
+
+func _on_swung(info: Dictionary) -> void:
+	var body := bodies[info.shooter]
+	body.knife_swing = 1.0
+	if info.shooter != 0:
+		body.knife_sound.pitch_scale = randf_range(0.9, 1.1)
+		body.knife_sound.play()
 
 
 func _on_shot(info: Dictionary) -> void:
@@ -154,6 +169,12 @@ func _build(index: int) -> Dictionary:
 	_box(gun, Vector3(0.025, 0.025, 0.35), dark, Vector3(0, 0.01, -0.55))
 	_box(gun, Vector3(0.035, 0.18, 0.07), dark, Vector3(0, -0.12, -0.18))
 
+	var knife := Node3D.new()
+	knife.position = Vector3(0.2, 1.3, -0.25)
+	upper.add_child(knife)
+	_box(knife, Vector3(0.035, 0.04, 0.12), dark, Vector3.ZERO)
+	_box(knife, Vector3(0.012, 0.045, 0.24), _material(Color(0.75, 0.78, 0.82)), Vector3(0, 0, -0.17))
+
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow.albedo_color = Color(1.0, 0.8, 0.4)
@@ -164,11 +185,13 @@ func _build(index: int) -> Dictionary:
 	flash.hide()
 
 	var shot_sound := _sound(upper, "shot", 0.0, 14.0, 6)
+	var knife_sound := _sound(upper, "slash", -2.0, 4.0, 2)
 	var step_sound := _sound(root, "step", -4.0, 5.0, 3)
 	step_sound.max_distance = Player.get_step_range()
 	add_child(root)
 	return {
 		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun,
+		"knife": knife, "knife_swing": 0.0, "knife_sound": knife_sound,
 		"flash": flash, "materials": [cloth, skin], "shot_sound": shot_sound,
 		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "since_step": 0.0, "glow": 0.0,
 	}

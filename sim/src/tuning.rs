@@ -61,22 +61,38 @@ adjustable! {
     /// Launch speed; sqrt(2 * 800 * 57) clears 57 units.
     jump_speed = 301.99338, 100.0, 600.0;
     walk_scale = 0.52, 0.1, 1.0;
+    sprint_scale = 1.3, 1.0, 2.0;
     duck_scale = 0.34, 0.1, 1.0;
     /// How fast the eyes move between standing and ducking.
     duck_eye_speed = 180.0, 50.0, 1000.0;
     /// Shots per minute.
     fire_rate = 600.0, 60.0, 1200.0;
     recoil_scale = 1.0, 0.0, 2.0;
+    /// How far each shot of a spray can push the gun sideways, in degrees.
+    recoil_drift = 0.8, 0.0, 3.0;
     /// How quickly recoil settles after you stop firing, per second.
-    recoil_recovery = 8.0, 1.0, 30.0;
+    recoil_recovery = 13.0, 1.0, 40.0;
     /// How much of the recoil the camera shows. Bullets always get all of it.
     camera_recoil = 0.45, 0.0, 1.0;
     /// Spread values are the largest random angle, in degrees.
     spread_still = 0.15, 0.0, 3.0;
     spread_moving = 9.0, 0.0, 20.0;
     spread_air = 15.0, 0.0, 30.0;
-    spread_per_shot = 0.25, 0.0, 2.0;
-    spread_recovery = 6.6, 1.0, 30.0;
+    /// The second shot of a spray adds this much, and every further one more.
+    spread_per_shot = 0.2, 0.0, 2.0;
+    /// How much more, as a share of the first. This is what makes tapping
+    /// better than spraying.
+    spread_growth = 0.4, 0.0, 2.0;
+    spread_recovery = 7.0, 1.0, 30.0;
+    /// Seconds to raise the sights. Shots don't wait for them.
+    sights_seconds = 0.15, 0.01, 1.0;
+    /// Speed while looking down the sights.
+    sights_speed = 0.5, 0.1, 1.0;
+    /// Share of recoil and spread left with the sights up.
+    sights_recoil = 0.7, 0.0, 1.0;
+    sights_spread = 0.4, 0.0, 1.0;
+    /// Share of the penalty for moving that is left at the speed above.
+    sights_moving = 0.1, 0.0, 1.0;
 }
 
 adjustable! {

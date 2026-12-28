@@ -7,6 +7,7 @@ const PATH := "user://settings.cfg"
 
 const DEFAULTS := {
 	"sensitivity": 1.5,
+	"sights_sensitivity": 1.0,
 	"fov": 90.0,
 	"volume": 0.8,
 	"fullscreen": true,
@@ -40,11 +41,12 @@ const ACTIONS := [
 	["back", "Back", [KEY_S]],
 	["left", "Left", [KEY_A]],
 	["right", "Right", [KEY_D]],
-	["jump", "Jump", [KEY_SPACE, -MOUSE_BUTTON_WHEEL_DOWN]],
+	["jump", "Jump", [KEY_SPACE]],
 	["duck", "Duck", [KEY_CTRL]],
-	["walk", "Walk", [KEY_SHIFT]],
+	["sprint", "Sprint", [KEY_SHIFT]],
+	["walk", "Walk silently", [KEY_C]],
 	["fire", "Fire", [-MOUSE_BUTTON_LEFT]],
-	["alt_fire", "Other portal / soft throw", [-MOUSE_BUTTON_RIGHT]],
+	["alt_fire", "Aim / 2nd portal / soft throw", [-MOUSE_BUTTON_RIGHT]],
 	["reload", "Reload", [KEY_R]],
 	["slot_1", "Rifle", [KEY_1]],
 	["slot_2", "Portal gun", [KEY_2]],
@@ -52,16 +54,19 @@ const ACTIONS := [
 	["slot_4", "Flash", [KEY_4]],
 	["slot_5", "Blast", [KEY_5]],
 	["slot_6", "Portal grenade", [KEY_6]],
+	["slot_7", "Knife", [KEY_F]],
 	["use", "Plant / defuse", [KEY_E]],
 	["drop_bomb", "Drop bomb", [KEY_G]],
 	["call_a", "Tell team: go to A", [KEY_Z]],
 	["call_b", "Tell team: go to B", [KEY_X]],
+	["next_weapon", "Next weapon", [-MOUSE_BUTTON_WHEEL_DOWN]],
+	["previous_weapon", "Previous weapon", [-MOUSE_BUTTON_WHEEL_UP]],
 	["last_weapon", "Last weapon", [KEY_Q]],
 	["portal_a", "Quick blue portal", [-MOUSE_BUTTON_XBUTTON1]],
 	["portal_b", "Quick orange portal", [-MOUSE_BUTTON_XBUTTON2]],
 	["scoreboard", "Scoreboard", [KEY_TAB]],
 	["return_to_spawn", "Back to start (practice)", [KEY_T]],
-	["clear_holes", "Clear bullet holes", [KEY_C]],
+	["clear_holes", "Clear bullet holes", [KEY_V]],
 	["tuning", "Tuning panel", [KEY_F1]],
 ]
 
@@ -80,7 +85,33 @@ func _ready() -> void:
 		InputMap.add_action(action[0])
 		binds[action[0]] = file.get_value("binds", action[0], action[2]) if loaded else action[2]
 		_apply_bind(action[0])
+	if loaded and not file.has_section_key("binds", "sprint"):
+		_make_room(file)
 	apply()
+
+
+## Settings from before there was sprinting and scrolling through weapons: Shift
+## was for walking, and scrolling down jumped.
+func _make_room(file: ConfigFile) -> void:
+	for action: Array in ACTIONS:
+		if file.has_section_key("binds", action[0]):
+			continue
+		# A new action gets its key, unless that leaves an old one without.
+		var code: int = action[2][0]
+		for other: Array in ACTIONS:
+			if other[0] == action[0] or not code in binds[other[0]]:
+				continue
+			var rest: Array = binds[other[0]].filter(func(c: int) -> bool: return c != code)
+			if rest:
+				binds[other[0]] = rest
+			elif other[0] == "walk":
+				binds.walk = [KEY_C]
+			else:
+				binds[action[0]] = []
+	if binds.walk == binds.clear_holes:
+		binds.clear_holes = [KEY_V]
+	for action: Array in ACTIONS:
+		_apply_bind(action[0])
 
 
 func put(key: String, value: Variant) -> void:
@@ -136,6 +167,16 @@ func apply() -> void:
 ## Counter-Strike quotes the horizontal field of view of a 4:3 screen.
 func vertical_fov() -> float:
 	return rad_to_deg(2.0 * atan(tan(deg_to_rad(values.fov) / 2.0) * 3.0 / 4.0))
+
+
+## How much smaller the view gets with the sights up.
+const SIGHTS_ZOOM := 1.35
+
+
+## The field of view with the sights raised that far, from 0 to 1.
+func zoomed_fov(sights: float) -> float:
+	var zoom := lerpf(1.0, SIGHTS_ZOOM, sights)
+	return rad_to_deg(2.0 * atan(tan(deg_to_rad(vertical_fov()) / 2.0) / zoom))
 
 
 func bind_name(action: String) -> String:

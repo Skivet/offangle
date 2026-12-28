@@ -3,6 +3,8 @@ extends Node3D
 
 const REST := Vector3(0.15, -0.17, -0.42)
 const FLASH_SECONDS := 0.03
+## Puts the tip of the front sight in the middle of the screen.
+const SIGHTS := Vector3(0.0, -0.0625, -0.3)
 
 @onready var player: Player = $"../.."
 @onready var camera: Camera3D = $".."
@@ -13,6 +15,11 @@ var flash_light := OmniLight3D.new()
 var magazine: MeshInstance3D
 var rifle := Node3D.new()
 var portal_gun := Node3D.new()
+var knife := Node3D.new()
+var crosshair: Control
+var swing := 0.0
+var stabbing := false
+var sprint := 0.0
 var portal_light: StandardMaterial3D
 var grenades: Array[Node3D] = []
 var slot := 0
@@ -30,6 +37,9 @@ var last_view := Vector3.ZERO
 func _ready() -> void:
 	add_child(rifle)
 	_build_portal_gun()
+	_build_knife()
+	crosshair = get_tree().root.find_child("Crosshair", true, false)
+	player.swung.connect(_on_swung)
 	for kind in 4:
 		var grenade: Node3D = preload("res://grenades.gd").model(kind)
 		grenade.position = Vector3(0.0, -0.02, -0.16)
@@ -46,6 +56,8 @@ func _ready() -> void:
 	_box(metal, Vector3(0.024, 0.024, 0.05), Vector3(0, 0.012, -0.585))
 	_box(wood, Vector3(0.04, 0.075, 0.2), Vector3(0, -0.02, 0.24))
 	_box(wood, Vector3(0.036, 0.1, 0.045), Vector3(0, -0.075, 0.1), 20.0)
+	for side in [-1.0, 1.0]:
+		_box(metal, Vector3(0.005, 0.016, 0.01), Vector3(side * 0.0085, 0.056, -0.07))
 	magazine = _box(metal, Vector3(0.03, 0.17, 0.065), Vector3(0, -0.1, -0.07), -18.0)
 
 	muzzle.position = Vector3(0, 0.012, -0.62)
@@ -103,8 +115,25 @@ func _process(delta: float) -> void:
 	if player.is_pin_pulled():
 		# Arm back, ready to throw.
 		kick = lerpf(kick, 1.2, 1.0 - exp(-20.0 * delta))
-	position = REST + bob + Vector3(sway.x, -sway.y - lowered * 0.05, kick * 0.055)
-	rotation = Vector3(kick * 0.045 - lowered * 0.25, sway.x * 0.8, lowered * 0.45)
+	var sights := smoothstep(0.0, 1.0, player.get_sights())
+	camera.fov = Settings.zoomed_fov(sights)
+	crosshair.sights = sights
+	var hip := 1.0 - sights
+	sprint = move_toward(sprint, 1.0 if player.is_sprinting() and slot != 6 else 0.0, delta / 0.15)
+	var carry := smoothstep(0.0, 1.0, sprint) * hip
+	position = REST.lerp(SIGHTS, sights) + bob * (1.0 - 0.85 * sights)
+	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.05 - carry * 0.04, kick * 0.055)
+	# With the sights up the view shows all recoil already, so they stay put.
+	rotation = Vector3(kick * 0.045 * hip - lowered * 0.25 - carry * 0.15, sway.x * 0.8 * hip + carry * 0.6, lowered * 0.45)
+
+	swing = maxf(swing - delta / (0.5 if stabbing else 0.28), 0.0)
+	var arc := sin(swing * PI)
+	if stabbing:
+		knife.position = Vector3(-0.08 * arc, 0.05 * arc, -0.22 * arc)
+		knife.rotation = Vector3(0.1 * arc, 0.15 * arc, 0.0)
+	else:
+		knife.position = Vector3(lerpf(-0.3, 0.1, swing) * arc, 0.03 * arc, -0.1 * arc)
+		knife.rotation = Vector3(0.0, 0.9 * arc, 0.9 * arc)
 
 	flash_left -= delta
 	flash.visible = flash_left > 0.0
@@ -119,6 +148,7 @@ func _show_slot(delta: float) -> void:
 	raise = minf(raise + delta / 0.22, 1.0)
 	rifle.visible = slot == 0
 	portal_gun.visible = slot == 1
+	knife.visible = slot == 6
 	for kind in 4:
 		grenades[kind].visible = slot == kind + 2
 	var shot := player.get_portal_shot()
@@ -129,6 +159,26 @@ func _show_slot(delta: float) -> void:
 			portal_light.emission = portal_light.albedo_color
 			if slot == 1:
 				kick = 1.1
+
+
+func _on_swung(info: Dictionary) -> void:
+	if info.shooter == 0:
+		swing = 1.0
+		stabbing = info.stab
+
+
+func _build_knife() -> void:
+	add_child(knife)
+	var steel := _material(Color(0.78, 0.8, 0.84), 0.25)
+	steel.metallic = 0.6
+	var grip := _material(Color(0.12, 0.12, 0.13), 0.8)
+	var hand := Node3D.new()
+	hand.rotation = Vector3(0.35, 0.35, -0.2)
+	knife.add_child(hand)
+	_box(grip, Vector3(0.03, 0.036, 0.13), Vector3(0, 0, 0.05), 0.0, hand)
+	_box(grip, Vector3(0.045, 0.06, 0.012), Vector3(0, 0, -0.02), 0.0, hand)
+	_box(steel, Vector3(0.007, 0.036, 0.2), Vector3(0, 0, -0.125), 0.0, hand)
+	_box(steel, Vector3(0.006, 0.026, 0.05), Vector3(0, 0.004, -0.24), 14.0, hand)
 
 
 func _build_portal_gun() -> void:

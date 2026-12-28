@@ -1,5 +1,12 @@
 extends Control
-## The crosshair. It stays still on purpose, so aim never has to chase it.
+## The crosshair. It stays still on purpose, so aim never has to chase it. With
+## the sights up, only a dot is left.
+
+var sights := 0.0:
+	set(value):
+		if value != sights:
+			sights = value
+			queue_redraw()
 
 
 func _ready() -> void:
@@ -8,6 +15,11 @@ func _ready() -> void:
 
 func _draw() -> void:
 	var s: Dictionary = Settings.values
+	if sights > 0.5:
+		var center := (size / 2.0).floor()
+		draw_circle(center, 3.0, Color(0, 0, 0, 0.6))
+		draw_circle(center, 2.0, s.crosshair_color)
+		return
 	if s.crosshair_outline:
 		_draw_lines(s, 1.0, Color(0, 0, 0, 0.75))
 	_draw_lines(s, 0.0, s.crosshair_color)

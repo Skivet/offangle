@@ -2,7 +2,7 @@ use sim::arena::{Level, Spawn};
 use sim::body::Part;
 use sim::game::{Input, Trigger, step};
 use sim::movement;
-use sim::rifle::{Aim, MAGAZINE, pattern};
+use sim::rifle::{Aim, MAGAZINE, climb};
 use sim::target::Target;
 use sim::{Brush, Game, Shot, TICK, Tuning, Vec3, World};
 
@@ -103,31 +103,118 @@ fn a_magazine_lasts_three_seconds_and_then_reloads() {
 }
 
 #[test]
-fn a_spray_follows_the_pattern_and_then_settles() {
+fn a_spray_climbs_the_same_way_and_drifts_sideways() {
     let w = world(vec![]);
     let t = no_spread();
     let (mut game, aim) = facing(&w, vec![], Vec3::new(0.0, 64.0, -100.0));
-    let spray = run(&w, &t, &mut game, &input(HELD, aim), 2.95);
-    for (i, shot) in spray.iter().enumerate() {
-        let (right, up) = deviation(shot);
-        let expected = pattern(i as f32);
-        assert!(
-            (right - expected.x).abs() < 0.12,
-            "shot {i}: right {right}, not {}",
-            expected.x
-        );
-        assert!(
-            (up - expected.y).abs() < 0.12,
-            "shot {i}: up {up}, not {}",
-            expected.y
-        );
+    let mut sprays = Vec::new();
+    for _ in 0..8 {
+        let spray = run(&w, &t, &mut game, &input(HELD, aim), 2.95);
+        assert_eq!(spray.len(), MAGAZINE as usize);
+        for (i, shot) in spray.iter().enumerate() {
+            let (right, up) = deviation(shot);
+            let expected = climb(i as f32);
+            assert!((up - expected).abs() < 0.15, "shot {i}: {up}, not {expected}");
+            let most = if i < 3 { 0.4 } else { 4.0 };
+            assert!(right.abs() < most, "shot {i}: {right} to the side");
+        }
+        sprays.push(deviation(&spray[20]).0);
+        run(&w, &t, &mut game, &input(None, aim), 3.0);
+        assert!(game.fighters[0].rifle.punch.length() < 0.1);
+        game.fighters[0].rifle.ammo = MAGAZINE;
     }
-    run(&w, &t, &mut game, &input(None, aim), 0.6);
-    assert!(
-        game.fighters[0].rifle.punch.length() < 0.3,
-        "{}",
-        game.fighters[0].rifle.punch
-    );
+    let mean = sprays.iter().sum::<f32>() / 8.0;
+    let varies = sprays.iter().map(|x| (x - mean).abs()).sum::<f32>() / 8.0;
+    assert!(varies > 0.2, "not the same every time: {sprays:?}");
+}
+
+/// Shots per kill-sized circle: tapping has to beat spraying from afar.
+#[test]
+fn tapping_beats_spraying_at_a_distance() {
+    let w = world(vec![]);
+    let t = Tuning::default();
+    // The largest typical miss of 12 bullets, in degrees, without any pulling
+    // down, and with a player who pulls down perfectly.
+    let measure = |pause: Option<f32>| {
+        let (mut game, aim) = facing(&w, vec![], Vec3::new(0.0, 64.0, -100.0));
+        let (mut raw, mut held, mut count) = (0.0, 0.0, 0.0);
+        for _ in 0..40 {
+            for i in 0..12 {
+                let punch = game.fighters[0].rifle.punch;
+                let shots = run(&w, &t, &mut game, &input(HELD, aim), TICK);
+                let shots = if shots.is_empty() {
+                    run(&w, &t, &mut game, &input(HELD, aim), TICK)
+                } else {
+                    shots
+                };
+                let (right, up) = deviation(&shots[0]);
+                raw += right.hypot(up);
+                let climbed = if pause.is_none() { climb(i as f32) } else { punch.y };
+                held += right.hypot(up - climbed);
+                count += 1.0;
+                run(&w, &t, &mut game, &input(None, aim), pause.unwrap_or(0.1) - TICK);
+            }
+            run(&w, &t, &mut game, &input(None, aim), 3.0);
+            game.fighters[0].rifle.ammo = MAGAZINE;
+        }
+        (raw / count, held / count)
+    };
+    let (spray, tap, slow) = (measure(None), measure(Some(0.25)), measure(Some(0.4)));
+    println!("average miss in degrees, as is and pulled down: spray {spray:.2?}, 4 taps a second {tap:.2?}, 2.5 taps {slow:.2?}");
+    assert!(tap.0 < 0.8 && tap.1 < spray.1 * 0.5);
+    assert!(slow.0 < 0.25);
+}
+
+#[test]
+fn sights_steady_the_gun_but_cost_speed() {
+    let w = world(vec![]);
+    let t = Tuning::default();
+    let (mut game, _) = facing(&w, vec![], Vec3::NEG_Z);
+    let go = |forward, aim, sprint| Input {
+        movement: movement::Input {
+            forward,
+            aim,
+            sprint,
+            ..Default::default()
+        },
+        ..Input::default()
+    };
+    let state = |game: &Game| {
+        let f = &game.fighters[0];
+        (f.body.speed(), f.rifle.spread(&t, &f.body), f.body.sights)
+    };
+    let hip = state(&game).1;
+    run(&w, &t, &mut game, &go(0.0, true, false), 0.2);
+    let (_, still, sights) = state(&game);
+    assert_eq!(sights, 1.0);
+    assert!(still < hip * 0.5, "{still}");
+
+    run(&w, &t, &mut game, &go(1.0, true, true), 1.0);
+    let (slow, creeping, _) = state(&game);
+    assert!((slow - 107.5).abs() < 1.0, "{slow}");
+    run(&w, &t, &mut game, &go(1.0, false, false), 1.0);
+    let (normal, running, _) = state(&game);
+    assert!((normal - 215.0).abs() < 1.0, "{normal}");
+    run(&w, &t, &mut game, &go(1.0, false, true), 1.0);
+    let (fast, ..) = state(&game);
+    assert!((fast - 279.5).abs() < 1.0, "{fast}");
+    println!("spread: {hip:.2} still, {still:.2} with sights, {creeping:.2} moving with sights, {running:.2} running");
+    assert!(creeping < 1.5 && running > 8.0);
+
+    // Raising the sights at full speed doesn't make running shots accurate.
+    run(&w, &t, &mut game, &go(1.0, false, false), 1.0);
+    run(&w, &t, &mut game, &go(1.0, true, false), 0.05);
+    assert!(state(&game).1 > 5.0, "{}", state(&game).1);
+    // Shooting ends a sprint; reloading and other things in hand lower the gun.
+    run(&w, &t, &mut game, &go(1.0, false, true), 1.0);
+    let shooting = Input {
+        trigger: HELD,
+        ..go(1.0, true, true)
+    };
+    run(&w, &t, &mut game, &shooting, 0.5);
+    assert!(state(&game).0 < 110.0);
+    run(&w, &t, &mut game, &Input { reload: true, ..go(0.0, true, false) }, 0.3);
+    assert_eq!(state(&game).2, 0.0);
 }
 
 #[test]

@@ -205,20 +205,36 @@ func _show_deathmatch() -> void:
 
 
 func _show_online(trouble := "") -> void:
-	var rows := _new_page("Play online", "Everyone needs the same version of the game. Bots fill empty places.")
+	var rows := _new_page("Play online", "Got an invite? Copy it, then press the button. The game remembers it.")
 	if trouble:
 		var text := label(21, Color(1.0, 0.45, 0.35))
 		text.text = trouble
 		rows.add_child(text)
+	var known: bool = Settings.values.address != ""
 	_text(rows, "Your name", "name", "Player", 16)
+	rows.add_child(_button("Paste invite and join", _join_invite, not known))
+	_space(rows, 10)
 	_text(rows, "Server address", "address", "name or number", 100)
 	_text(rows, "Password", "password", "if it has one", 64, true)
-	rows.add_child(_button("Join", func() -> void:
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 10)
+	buttons.add_child(_button("Join", func() -> void:
 		if Settings.values.address:
 			player.leave()
 			_join(Settings.values.address, Settings.values.password)
 		else:
-			_show_online("Enter the address of a server first."), true))
+			_show_online("Paste an invite or enter the address of a server first."), known))
+	var copy := _button("Copy invite for friends", func() -> void: pass)
+	copy.pressed.connect(func() -> void:
+		if Settings.values.address:
+			DisplayServer.clipboard_set(Invite.write(Settings.values.address, Settings.values.password))
+			copy.text = "Copied. Send it to your friends!"
+		else:
+			copy.text = "Enter the address first")
+	buttons.add_child(copy)
+	for button: Button in buttons.get_children():
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_child(buttons)
 	_space(rows, 18)
 	var heading := label(26)
 	heading.text = "Or open a server on this computer"
@@ -230,6 +246,17 @@ func _show_online(trouble := "") -> void:
 	note.text = "Uses the sizes set under Bomb rounds and Deathmatch, and closes when you leave.\nFriends on your network join at: %s" % ", ".join(_own_addresses())
 	rows.add_child(note)
 	rows.add_child(_button("Open and join", _host))
+
+
+func _join_invite() -> void:
+	var invite := Invite.read(DisplayServer.clipboard_get())
+	if invite.is_empty():
+		_show_online("There is no invite to paste. Copy the whole line your friend sent you, then try again.")
+		return
+	Settings.put("address", invite.address)
+	Settings.put("password", invite.password)
+	player.leave()
+	_join(invite.address, invite.password)
 
 
 func _host() -> void:
@@ -266,6 +293,7 @@ func _show_settings(tab := "Controls") -> void:
 	match tab:
 		"Controls":
 			_number(rows, "Mouse sensitivity (same as CS)", "sensitivity", 0.1, 8.0, 0.01, "%.2f")
+			_number(rows, "Sensitivity with sights up", "sights_sensitivity", 0.3, 2.0, 0.01, "%.2f")
 			_space(rows, 4)
 			var keys := GridContainer.new()
 			keys.columns = 2
@@ -309,7 +337,8 @@ func _show_settings(tab := "Controls") -> void:
 
 func _apply_settings() -> void:
 	player.sensitivity = Settings.values.sensitivity
-	player.get_node("Camera").fov = Settings.vertical_fov()
+	# The same hand movement covers the same part of the screen.
+	player.sights_sensitivity = Settings.values.sights_sensitivity / Settings.SIGHTS_ZOOM
 
 
 func _take_bind(event: InputEvent) -> void:

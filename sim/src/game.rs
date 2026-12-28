@@ -12,7 +12,7 @@ use crate::rifle::{Aim, Rifle, damage_at};
 use crate::rounds::{Bomb, Phase, Rounds};
 use crate::target::Target;
 use crate::{TICK, Tuning, World};
-use glam::Vec3;
+use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 /// The most a single tick of input may contain.
@@ -43,6 +43,59 @@ pub enum Slot {
     Rifle,
     PortalGun,
     Grenade(Kind),
+    Knife,
+}
+
+impl Slot {
+    /// The order in which scrolling goes through them.
+    pub const ORDER: [Self; 7] = [
+        Self::Rifle,
+        Self::PortalGun,
+        Self::Knife,
+        Self::Grenade(Kind::Smoke),
+        Self::Grenade(Kind::Flash),
+        Self::Grenade(Kind::Blast),
+        Self::Grenade(Kind::Portal),
+    ];
+
+    /// Running speed with this in hand, as a share of the speed with the
+    /// rifle. Like in Counter-Strike: 250 with a knife, 215 with the rifle.
+    pub fn pace(self) -> f32 {
+        match self {
+            Slot::Rifle => 1.0,
+            Slot::PortalGun => 235.0 / 215.0,
+            Slot::Grenade(_) => 245.0 / 215.0,
+            Slot::Knife => 250.0 / 215.0,
+        }
+    }
+}
+
+/// The two ways to use a knife. Both hurt far more from behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cut {
+    /// Quick, for 3 hits or 2 from behind.
+    Slash,
+    /// Slow, for 2 hits or 1 from behind.
+    Stab,
+}
+
+impl Cut {
+    /// Seconds until the next one, reach, damage, and damage from behind.
+    fn stats(self) -> (f64, f32, f32, f32) {
+        match self {
+            Cut::Slash => (0.45, 66.0, 40.0, 90.0),
+            Cut::Stab => (1.0, 58.0, 65.0, 180.0),
+        }
+    }
+}
+
+/// The last swing of someone's knife.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Swing {
+    pub cut: Cut,
+    pub hit: Option<Hit>,
+    /// It scraped along a wall instead.
+    pub wall: bool,
 }
 
 /// Something done at one instant, unlike holding the trigger.
@@ -54,6 +107,8 @@ pub enum Act {
     /// Throws the grenade in hand; the strength is from 0 to 1.
     Throw(f32),
     DropBomb,
+    /// Uses the knife in hand.
+    Swing(Cut),
     /// Tells the bots of the team which site to go to.
     Call(usize),
 }
@@ -102,7 +157,7 @@ impl Input {
             let act = match p.act {
                 Act::Portal(end) | Act::Call(end) => end < 2,
                 Act::Throw(strength) => (0.0..=1.0).contains(&strength),
-                Act::Switch(_) | Act::DropBomb => true,
+                Act::Switch(_) | Act::DropBomb | Act::Swing(_) => true,
             };
             time(p.at) && aim(&p.aim) && act
         };
@@ -223,6 +278,8 @@ pub struct Fighter {
     pub portal_shots: u32,
     /// Where the last portal shot went, and whether a portal opened.
     pub portal_shot: Option<(usize, Vec3, bool)>,
+    pub swings: u32,
+    pub swing: Option<Swing>,
     /// Sight comes back at this time; `blind_since` tells how bad it was.
     pub blind_until: f64,
     pub blind_since: f64,
@@ -233,6 +290,7 @@ pub struct Fighter {
     pub(crate) protected_until: f64,
     ready_at: f64,
     portal_ready_at: f64,
+    knife_ready_at: f64,
 }
 
 impl Fighter {
@@ -255,12 +313,15 @@ impl Fighter {
             portals_left: 0,
             portal_shots: 0,
             portal_shot: None,
+            swings: 0,
+            swing: None,
             blind_until: 0.0,
             blind_since: 0.0,
             hidden: false,
             protected_until: 0.0,
             ready_at: 0.0,
             portal_ready_at: 0.0,
+            knife_ready_at: 0.0,
         }
     }
 
@@ -297,6 +358,8 @@ impl Fighter {
             self.last_shot_at = known.last_shot_at;
             self.portal_shots = known.portal_shots;
             self.portal_shot = known.portal_shot;
+            self.swings = known.swings;
+            self.swing = known.swing.map(|swing| Swing { hit: None, ..swing });
             self.work = known.work;
             self.protected_until = known.protected_until;
         }
@@ -475,6 +538,17 @@ impl Game {
         for fighter in &mut game.fighters {
             if let Some(hurt) = &mut fighter.last_hurt {
                 swap(&mut hurt.by);
+            }
+            if let Some(Swing {
+                hit:
+                    Some(Hit {
+                        victim: Victim::Fighter(i),
+                        ..
+                    }),
+                ..
+            }) = &mut fighter.swing
+            {
+                swap(i);
             }
         }
         let other_team = self.fighters[who].team == Some(1);
@@ -718,6 +792,7 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
                 yaw: input.movement.yaw,
                 pitch: input.movement.pitch,
                 duck: input.movement.duck,
+                aim: input.movement.aim,
                 ..Default::default()
             };
             input.trigger = None;
@@ -725,6 +800,11 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
                 .presses
                 .retain(|p| matches!(p.act, Act::Switch(_) | Act::Call(_)));
         }
+        let rifle_ready = fighter.slot == Slot::Rifle && fighter.rifle.reload_left == 0.0;
+        input.movement.aim &= rifle_ready;
+        // Shooting comes first, without any delay.
+        input.movement.sprint &= input.trigger.is_none();
+        input.movement.pace = fighter.slot.pace();
     }
     inputs
 }
@@ -762,7 +842,11 @@ pub fn step_with(
     // Fire in the order the shots happen, so whoever shoots first wins.
     while let Some((at, who)) = next_shot(&next, inputs, &advanced, dt) {
         let rifle = &mut next.fighters[who].rifle;
-        rifle.advance(tuning, at - advanced[who]);
+        rifle.advance(
+            tuning,
+            game.fighters[who].body.sights,
+            at - advanced[who],
+        );
         advanced[who] = at;
         if rifle.ammo == 0 {
             rifle.start_reload();
@@ -776,7 +860,8 @@ pub fn step_with(
         grenade.advance(space, dt);
     }
     for (i, fighter) in next.fighters.iter_mut().enumerate() {
-        fighter.rifle.advance(tuning, dt - advanced[i]);
+        let sights = game.fighters[i].body.sights;
+        fighter.rifle.advance(tuning, sights, dt - advanced[i]);
         // After the shots, so pressing reload can't cancel one already fired.
         if inputs[i].reload && fighter.is_alive() && fighter.slot == Slot::Rifle {
             fighter.rifle.start_reload();
@@ -797,7 +882,7 @@ pub fn step_with(
     for who in 0..next.fighters.len() {
         for press in inputs[who].presses.iter().filter(|p| p.at < dt) {
             if next.fighters[who].is_alive() {
-                act(world, tuning, game, &mut next, inputs, who, press, dt);
+                act(world, tuning, game, &mut next, inputs, past, who, press, dt);
             }
         }
     }
@@ -860,6 +945,7 @@ fn act(
     game: &Game,
     next: &mut Game,
     inputs: &[Input],
+    past: &Past,
     who: usize,
     press: &Press,
     dt: f32,
@@ -892,6 +978,71 @@ fn act(
                 fighter.ready_at = time + DRAW_SECONDS;
                 fighter.rifle.cancel_reload();
             }
+        }
+        Act::Swing(cut) => {
+            let (pause, reach, front, back) = cut.stats();
+            let fighter = &mut next.fighters[who];
+            let ready = fighter.ready_at.max(fighter.knife_ready_at);
+            if fighter.slot != Slot::Knife || time < ready {
+                return;
+            }
+            fighter.knife_ready_at = time + pause;
+            fighter.protected_until = 0.0;
+            let bodies = everyone(world, tuning, game, next, inputs, past, who, press.at);
+            let space = game.space(world);
+            // The blade is wide: straight ahead first, then to the sides.
+            let cuts = [0.0, 8.0, -8.0, 16.0, -16.0].into_iter();
+            let cuts = cuts.flat_map(|x| [0.0, -12.0, 12.0].map(|y| aim.offset(vec2(x, y))));
+            let found = cuts.into_iter().find_map(|aim| {
+                let mut reached = 0.0;
+                for (n, leg) in space.ray(body.eye(), aim.dir(), reach).legs.iter().enumerate() {
+                    let dir = (leg.to - leg.from).normalize_or(aim.dir());
+                    let length = leg.from.distance(leg.to);
+                    let near = bodies
+                        .iter()
+                        .filter(|(victim, _)| *victim != Victim::Fighter(who) || n > 0)
+                        .filter_map(|(v, pose)| {
+                            body::hit(*pose, leg.from, dir).map(|(d, part)| (d, part, *v, *pose))
+                        })
+                        .filter(|(d, ..)| *d < length && reached + *d < reach)
+                        .min_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((_, part, victim, pose)) = near {
+                        return Some((part, victim, pose, dir, leg.from));
+                    }
+                    reached += length;
+                }
+                None
+            });
+            let ahead = space.ray(body.eye(), aim.dir(), reach);
+            let hit = found.map(|(part, victim, pose, dir, from)| {
+                let facing = Aim {
+                    yaw: pose.yaw,
+                    pitch: 0.0,
+                };
+                let behind = facing.dir().dot(dir.with_y(0.0).normalize_or_zero()) > 0.5;
+                let damage = if behind { back } else { front };
+                let (damage, killed) = match victim {
+                    _ if past.harmless => (0.0, false),
+                    Victim::Target(i) => {
+                        next.targets[i].hurt_by(damage, time);
+                        (damage, !next.targets[i].is_up())
+                    }
+                    Victim::Fighter(i) => hurt(next, who, i, damage, from, time),
+                };
+                Hit {
+                    victim,
+                    part,
+                    damage,
+                    killed,
+                }
+            });
+            let fighter = &mut next.fighters[who];
+            fighter.swings += 1;
+            fighter.swing = Some(Swing {
+                cut,
+                hit,
+                wall: ahead.normal != Vec3::ZERO,
+            });
         }
         Act::Portal(end) => {
             if time < next.fighters[who].portal_ready_at {
@@ -973,34 +1124,19 @@ fn open_portal(
     safe
 }
 
+/// Everyone `who` could hit, where they are at this moment of the tick.
 #[allow(clippy::too_many_arguments)]
-fn shoot(
+fn everyone(
     world: &World,
     tuning: &Tuning,
     game: &Game,
-    next: &mut Game,
+    next: &Game,
     inputs: &[Input],
     past: &Past,
     who: usize,
     at: f32,
-) -> Shot {
+) -> Vec<(Victim, Pose)> {
     let time = game.time + at as f64;
-    let body = body_at(world, tuning, game, inputs, who, at);
-    let aim = inputs[who]
-        .trigger
-        .filter(|t| t.from == at)
-        .and_then(|t| t.click_aim)
-        .or(inputs[who].aim_at(at))
-        .map_or(next.fighters[who].aim, |aim| aim.turned(body.turn));
-
-    let shooter = &mut next.fighters[who];
-    let number = shooter.rifle.shots_fired;
-    let from = body.eye();
-    let dir = shooter.rifle.fire(tuning, &body, aim);
-    shooter.last_shot_at = time;
-    shooter.protected_until = 0.0;
-
-    // Everyone the bullet could hit, where they are at this moment.
     let targets = next
         .targets
         .iter()
@@ -1035,8 +1171,37 @@ fn shoot(
                 .map_or(game.fighters[i].aim, |a| a.turned(body.turn));
             (Victim::Fighter(i), pose(&body, aim))
         });
-    let bodies: Vec<(Victim, Pose)> = targets.chain(fighters).collect();
+    targets.chain(fighters).collect()
+}
 
+#[allow(clippy::too_many_arguments)]
+fn shoot(
+    world: &World,
+    tuning: &Tuning,
+    game: &Game,
+    next: &mut Game,
+    inputs: &[Input],
+    past: &Past,
+    who: usize,
+    at: f32,
+) -> Shot {
+    let time = game.time + at as f64;
+    let body = body_at(world, tuning, game, inputs, who, at);
+    let aim = inputs[who]
+        .trigger
+        .filter(|t| t.from == at)
+        .and_then(|t| t.click_aim)
+        .or(inputs[who].aim_at(at))
+        .map_or(next.fighters[who].aim, |aim| aim.turned(body.turn));
+
+    let shooter = &mut next.fighters[who];
+    let number = shooter.rifle.shots_fired;
+    let from = body.eye();
+    let dir = shooter.rifle.fire(tuning, &body, aim);
+    shooter.last_shot_at = time;
+    shooter.protected_until = 0.0;
+
+    let bodies = everyone(world, tuning, game, next, inputs, past, who, at);
     let path = game.space(world).ray(from, dir, MAX_RANGE);
     let mut legs = Vec::new();
     let mut travelled = 0.0;

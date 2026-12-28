@@ -35,17 +35,21 @@ All keys can be changed under Settings.
 
 | Key | Action |
 |---|---|
-| WASD, mouse, Space or wheel down | Move, look, jump |
-| Ctrl / Shift | Duck / walk quietly |
+| WASD, mouse, Space | Move, look, jump |
+| Shift | Sprint: faster and louder, and only forward |
+| Ctrl / C | Duck / walk silently |
 | Left click / R | Fire / reload |
-| 1–6, Q | Rifle, portal gun, smoke, flash, blast, portal grenade; previous one |
+| 1–6, F | Rifle, portal gun, smoke, flash, blast, portal grenade; knife |
+| Wheel, Q | Next weapon, previous one |
+| Rifle: right click | Aim down the sights: steadier, but slower |
+| Knife: left / right click | Slash / stab, deadly from behind |
 | Portal gun: left / right click | Blue / orange portal |
 | Mouse back / forward | Blue / orange portal without switching |
 | Grenade: left / both / right click | Throw far / medium / soft, on release |
 | E / G | Plant or defuse / drop the bomb |
 | Z / X | Send your team to A / B |
 | Tab | Scoreboard |
-| T / C | Practice: back to the start / clear bullet holes |
+| T / V | Practice: back to the start / clear bullet holes |
 | F1 | Live tuning panel |
 
 ## Good to know

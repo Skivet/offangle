@@ -132,6 +132,23 @@ def notes(pitches, each):
     return sample
 
 
+def swish(seed, seconds):
+    air = noise(seed, 5200)
+
+    def sample(t):
+        return air() * math.sin(math.pi * min(t / seconds, 1.0)) ** 2
+
+    return sample
+
+
+def stab(seed):
+    flesh, low = noise(seed, 1800), thud(seed + 1, 150, 30)
+    return lambda t: 1.2 * flesh() * math.exp(-t * 45) + low(t)
+
+
+render("slash", 0.2, swish(40, 0.2), 0.4)
+render("knife_body", 0.16, stab(41), 0.7)
+render("knife_wall", 0.14, ring([(3150, 1.0), (4700, 0.6), (1900, 0.5)], 40), 0.4)
 render("planted", 0.7, notes([523, 523, 392], 0.14), 0.4)
 render("defused", 0.8, notes([523, 659, 784], 0.12), 0.4)
 render("round_start", 0.5, notes([392, 523], 0.12), 0.35)

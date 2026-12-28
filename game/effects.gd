@@ -20,6 +20,9 @@ var shot_sound := _sound("shot", -6.0, 8)
 var hit_sound := _sound("hit", -8.0, 4)
 var headshot_sound := _sound("headshot", -5.0, 4)
 var kill_sound := _sound("kill", -8.0, 4)
+var slash_sound := _sound("slash", -8.0, 2)
+var knife_body_sound := _sound("knife_body", -4.0, 2)
+var knife_wall_sound := _sound("knife_wall", -10.0, 2)
 var reload_sound := _sound("reload", -8.0, 1)
 var was_reloading := false
 
@@ -30,6 +33,7 @@ func _ready() -> void:
 	_build_sparks()
 	player.shot.connect(_on_shot)
 	player.hit.connect(_on_hit)
+	player.swung.connect(_on_swung)
 	player.game_started.connect(clear_holes)
 
 
@@ -73,6 +77,17 @@ func _on_shot(info: Dictionary) -> void:
 	elif info.normal != Vector3.ZERO:
 		_add_hole(info.to, info.normal)
 		_spark(info.to, info.normal, Color(1.0, 0.85, 0.6))
+
+
+func _on_swung(info: Dictionary) -> void:
+	if info.shooter != 0:
+		return
+	slash_sound.pitch_scale = 0.75 if info.stab else randf_range(0.95, 1.1)
+	slash_sound.play()
+	if info.body:
+		knife_body_sound.play()
+	elif info.wall:
+		knife_wall_sound.play()
 
 
 func _on_hit(info: Dictionary) -> void:

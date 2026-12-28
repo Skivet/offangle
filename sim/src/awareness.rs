@@ -3,12 +3,13 @@
 //! This is generous on purpose: news takes time to arrive, and nobody should
 //! pop up out of thin air. Smoke doesn't count as cover here.
 
-use crate::bot::is_loud;
+use crate::bot::loudness;
 use crate::game::Game;
 use crate::{Hull, World};
 use glam::{Vec3, vec3};
 
-/// Running can be heard from this far. The game fades the sound out there.
+/// Running can be heard from this far, and sprinting from further. The game
+/// fades the sound out there.
 pub const HEAR_STEPS: f32 = 1100.0;
 /// Allows for both sides moving on for this many seconds.
 const AHEAD: f32 = 0.25;
@@ -28,7 +29,7 @@ impl Game {
     /// Whether `who` could see or hear `other`, now or in a moment.
     pub fn could_notice(&self, world: &World, who: usize, other: usize) -> bool {
         let (you, them) = (&self.fighters[who].body, &self.fighters[other]);
-        if them.is_alive() && is_loud(them) && you.pos.distance(them.body.pos) < HEAR_STEPS {
+        if them.is_alive() && you.pos.distance(them.body.pos) < HEAR_STEPS * loudness(them) {
             return true;
         }
         let aside = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|side| side * ASIDE);

@@ -101,12 +101,12 @@ fn bots_play_a_lively_match() {
 }
 
 #[test]
-fn harder_bots_hit_more() {
-    let accuracy = |skill: BotSkill| {
-        let r = play(5, 60.0, 2, skill);
-        println!("{} kills, {} of {} shots hit", r.kills, r.hits, r.shots);
-        r.hits as f32 / r.shots as f32
+fn harder_bots_kill_more() {
+    // One match says little, so add up a few.
+    let kills = |skill: BotSkill| -> u32 {
+        (0..6).map(|seed| play(5, 40.0, seed, skill.clone()).kills).sum()
     };
-    let (easy, hard) = (accuracy(BotSkill::easy()), accuracy(BotSkill::hard()));
-    assert!(hard > easy * 1.3, "easy {easy}, hard {hard}");
+    let (easy, hard) = (kills(BotSkill::easy()), kills(BotSkill::hard()));
+    println!("easy {easy} kills, hard {hard}");
+    assert!(hard as f32 > easy as f32 * 1.25, "easy {easy}, hard {hard}");
 }

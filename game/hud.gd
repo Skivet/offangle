@@ -35,6 +35,8 @@ var hurt_sound := AudioStreamPlayer.new()
 
 
 func _ready() -> void:
+	# Anything here under the hidden cursor would catch aiming and shooting.
+	root.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
 	blind.set_anchors_preset(Control.PRESET_FULL_RECT)
 	blind.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	blind.color = Color.TRANSPARENT
@@ -59,7 +61,7 @@ func _ready() -> void:
 	_place(health, Control.PRESET_BOTTOM_LEFT, Vector2(32, -84))
 	_place(ammo, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -84), Vector2(300, 60))
 	ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -280), Vector2(300, 180))
+	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -310), Vector2(300, 210))
 	slots.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_place(clock, Control.PRESET_CENTER_TOP, Vector2(-150, 14), Vector2(300, 40))
 	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -223,12 +225,13 @@ func _draw_names() -> void:
 func _show_slots() -> void:
 	var grenades := player.get_grenades()
 	var lines := PackedStringArray()
-	for i in 6:
-		var left: int = -1 if i == 0 else player.get_portals_left() if i == 1 else grenades[i - 2]
+	for i: int in [0, 1, 6, 2, 3, 4, 5]:
+		var grenade := i >= 2 and i < 6
+		var left: int = grenades[i - 2] if grenade else player.get_portals_left() if i == 1 else -1
 		var count := "" if left < 0 else "  ×%d" % left
-		if i < 2 or grenades[i - 2] != 0:
+		if not grenade or grenades[i - 2] != 0:
 			var held := "▸ " if player.get_slot() == i else ""
-			lines.append("%s%s%s   %s" % [held, ["Rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal grenade"][i], count,
+			lines.append("%s%s%s   %s" % [held, ["Rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal grenade", "Knife"][i], count,
 				Settings.bind_name("slot_%d" % (i + 1))])
 	slots.text = "\n".join(lines)
 	var playing: bool = player.get_watched() == 0 and player.get_fighters()[0].alive

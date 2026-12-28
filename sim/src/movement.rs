@@ -28,7 +28,7 @@ const MIN_ACCEL_SPEED: f32 = 250.0;
 const FLOOR_EXIT_SPEED: f32 = 270.0;
 
 /// Everything the player asked for during one tick.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Input {
     /// -1 to 1.
     pub forward: f32,
@@ -42,7 +42,33 @@ pub struct Input {
     pub jump_pressed: bool,
     pub jump_held: bool,
     pub duck: bool,
+    /// Slow and silent.
     pub walk: bool,
+    /// Faster, louder, and only forward.
+    pub sprint: bool,
+    /// Looking down the sights: accurate, but slow.
+    pub aim: bool,
+    /// Speed with what is in hand, as a share of the speed with the rifle. The
+    /// game sets this itself.
+    pub pace: f32,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            forward: 0.0,
+            side: 0.0,
+            yaw: 0.0,
+            pitch: 0.0,
+            jump_pressed: false,
+            jump_held: false,
+            duck: false,
+            walk: false,
+            sprint: false,
+            aim: false,
+            pace: 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,6 +79,8 @@ pub struct State {
     pub on_ground: bool,
     pub ducked: bool,
     pub eye_height: f32,
+    /// How far the sights are up, from 0 to 1.
+    pub sights: f32,
     /// How portals turned the view since the start of the tick, to be added
     /// to the aim.
     pub turn: Aim,
@@ -69,6 +97,7 @@ impl State {
             on_ground: false,
             ducked: false,
             eye_height: STAND_EYE,
+            sights: 0.0,
             turn: Aim::default(),
             passages: 0,
             last_door: None,
@@ -134,6 +163,9 @@ struct Mover<'a> {
 impl Mover<'_> {
     fn run(&mut self, input: &Input) {
         self.duck(input.duck);
+        let raise = self.dt / self.tuning.sights_seconds.max(0.01);
+        let raise = if input.aim { raise } else { -raise };
+        self.s.sights = (self.s.sights + raise).clamp(0.0, 1.0);
 
         // Half of gravity before the move and half after makes jump height
         // independent of the tick rate.
@@ -218,12 +250,16 @@ impl Mover<'_> {
     fn ground_speed(&self, input: &Input) -> f32 {
         let scale = if self.s.ducked {
             self.tuning.duck_scale
+        } else if input.aim {
+            self.tuning.sights_speed
         } else if input.walk {
             self.tuning.walk_scale
+        } else if input.sprint && input.forward > 0.5 {
+            self.tuning.sprint_scale
         } else {
             1.0
         };
-        self.tuning.max_speed * scale
+        self.tuning.max_speed * input.pace * scale
     }
 
     fn duck(&mut self, want: bool) {

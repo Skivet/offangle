@@ -1,7 +1,8 @@
 //! The rifle: fire rate, ammo, recoil and spread.
 //!
-//! Recoil is a fixed pattern that can be learned. Spread is the random part,
-//! and it mostly punishes moving, jumping and long sprays.
+//! Recoil always climbs the same way, and drifts sideways at random the longer
+//! a spray goes on. Spread is how far bullets stray from there. Both settle
+//! quickly, so tapping and short bursts beat spraying, except up close.
 
 use crate::Tuning;
 use crate::movement::State;
@@ -19,46 +20,24 @@ pub const ACCURATE_SPEED: f32 = 0.34;
 /// How fast the gun moves to the next point of the pattern, per second.
 const KICK_RATE: f32 = 45.0;
 
-/// Where each bullet of a full spray lands relative to the first, in degrees
-/// right and up: a climb, then a sweep right, left, and back to the middle.
-const PATTERN: [Vec2; MAGAZINE as usize] = [
-    vec2(0.0, 0.0),
-    vec2(0.0, 0.5),
-    vec2(-0.1, 1.5),
-    vec2(0.1, 2.9),
-    vec2(0.1, 4.4),
-    vec2(-0.2, 5.9),
-    vec2(-0.5, 7.2),
-    vec2(-0.2, 8.2),
-    vec2(0.6, 8.9),
-    vec2(1.6, 9.3),
-    vec2(2.4, 9.5),
-    vec2(2.9, 9.5),
-    vec2(2.7, 9.7),
-    vec2(1.6, 9.9),
-    vec2(0.2, 10.0),
-    vec2(-1.2, 10.0),
-    vec2(-2.4, 9.9),
-    vec2(-3.2, 9.9),
-    vec2(-3.6, 10.0),
-    vec2(-3.7, 10.2),
-    vec2(-3.5, 10.2),
-    vec2(-3.1, 10.3),
-    vec2(-2.0, 10.3),
-    vec2(-0.6, 10.4),
-    vec2(0.7, 10.4),
-    vec2(1.6, 10.3),
-    vec2(2.1, 10.4),
-    vec2(1.8, 10.5),
-    vec2(0.9, 10.5),
-    vec2(0.0, 10.5),
+/// How far each bullet of a full spray lands above the first, in degrees.
+const CLIMB: [f32; MAGAZINE as usize] = [
+    0.0, 0.5, 1.5, 2.9, 4.3, 5.6, 6.7, 7.5, 8.0, 8.3, 8.5, 8.6, 8.7, 8.8, 8.9, 9.0, 9.0, 9.0, 9.0,
+    9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0,
 ];
+/// Shots until the gun drifts sideways as much as it can.
+const FULL_DRIFT_AFTER: f32 = 8.0;
+/// How much of the sideways drift each shot keeps, so it never runs away.
+const DRIFT_KEPT: f32 = 0.85;
+/// Shots until each further one stops adding more spread than the last.
+const FULL_GROWTH_AFTER: f32 = 12.0;
 
-/// The pattern at a possibly fractional position.
-pub fn pattern(position: f32) -> Vec2 {
-    let last = PATTERN.len() - 1;
+/// The climb at a possibly fractional position.
+pub fn climb(position: f32) -> f32 {
+    let last = CLIMB.len() - 1;
     let i = (position.max(0.0) as usize).min(last);
-    PATTERN[i].lerp(PATTERN[(i + 1).min(last)], position.max(0.0).fract())
+    let next = CLIMB[(i + 1).min(last)];
+    CLIMB[i] + (next - CLIMB[i]) * position.max(0.0).fract()
 }
 
 /// View angles in radians: yaw grows to the left, pitch grows upward.
@@ -122,8 +101,10 @@ pub struct Rifle {
     seed: u64,
     cooldown: f32,
     since_shot: f32,
-    /// Position in the recoil pattern.
+    /// Position in the climb: shots fired lately.
     heat: f32,
+    /// How far the spray has drifted to the right, in degrees.
+    drift: f32,
     /// Extra spread from recent shots, in degrees.
     bloom: f32,
 }
@@ -139,6 +120,7 @@ impl Default for Rifle {
             cooldown: 0.0,
             since_shot: f32::INFINITY,
             heat: 0.0,
+            drift: 0.0,
             bloom: 0.0,
         }
     }
@@ -179,7 +161,8 @@ impl Rifle {
 
     /// Lets time pass. Splitting `dt` into smaller parts gives the same
     /// result, which is what lets shots happen at any moment within a tick.
-    pub(crate) fn advance(&mut self, tuning: &Tuning, dt: f32) {
+    /// `sights` is how far they are up.
+    pub(crate) fn advance(&mut self, tuning: &Tuning, sights: f32, dt: f32) {
         self.cooldown = (self.cooldown - dt).max(0.0);
         if self.reload_left > 0.0 {
             self.reload_left = (self.reload_left - dt).max(0.0);
@@ -189,14 +172,16 @@ impl Rifle {
         }
         self.bloom *= (-tuning.spread_recovery * dt).exp();
 
-        // Stay on the pattern while firing continues, then settle back.
+        // Keep climbing while firing continues, then settle back.
         let hold = shot_interval(tuning) * 1.15;
         let kicking = (hold - self.since_shot).clamp(0.0, dt);
-        let target = pattern(self.heat) * tuning.recoil_scale;
+        let steady = 1.0 + (tuning.sights_recoil - 1.0) * sights;
+        let target = vec2(self.drift, climb(self.heat)) * tuning.recoil_scale * steady;
         self.punch = target + (self.punch - target) * (-KICK_RATE * kicking).exp();
         let settle = (-tuning.recoil_recovery * (dt - kicking)).exp();
         self.punch *= settle;
         self.heat *= settle;
+        self.drift *= settle;
         self.since_shot += dt;
     }
 
@@ -204,7 +189,8 @@ impl Rifle {
     pub(crate) fn fire(&mut self, tuning: &Tuning, body: &State, aim: Aim) -> Vec3 {
         // Depends only on who fired and which shot it is, so a client and a
         // server agree on every bullet.
-        let [distance, angle] = random::pair((self.seed << 32) | self.shots_fired as u64);
+        let number = self.shots_fired;
+        let [distance, angle] = random::pair((self.seed << 32) | number as u64);
         let spread = self.spread(tuning, body) * distance;
         let (sin, cos) = (angle * std::f32::consts::TAU).sin_cos();
 
@@ -216,24 +202,34 @@ impl Rifle {
         self.shots_fired += 1;
         self.cooldown = shot_interval(tuning);
         self.since_shot = 0.0;
-        self.heat = (self.heat + 1.0).min((PATTERN.len() - 1) as f32);
-        self.bloom += tuning.spread_per_shot;
+        let growth = tuning.spread_growth * self.heat.min(FULL_GROWTH_AFTER);
+        self.bloom += tuning.spread_per_shot * (1.0 + growth);
+        let [push, _] = random::pair(!((self.seed << 32) | number as u64));
+        let push = (push * 2.0 - 1.0) * tuning.recoil_drift;
+        let share = (self.heat / FULL_DRIFT_AFTER).min(1.0);
+        self.drift = self.drift * DRIFT_KEPT + push * share;
+        self.heat = (self.heat + 1.0).min((CLIMB.len() - 1) as f32);
         (dir + sideways * spread.to_radians().tan()).normalize()
     }
 
-    /// The largest angle, in degrees, a bullet can stray from the pattern.
+    /// The largest angle, in degrees, a bullet can stray from the recoil.
     pub fn spread(&self, tuning: &Tuning, body: &State) -> f32 {
         let still = tuning.spread_still * if body.ducked { 0.75 } else { 1.0 };
         let share = body.speed() / tuning.max_speed.max(1.0);
         let moving = ((share - ACCURATE_SPEED) / (0.95 - ACCURATE_SPEED)).clamp(0.0, 1.0);
         // The low power makes accuracy fall off sharply just past the limit.
         let moving = tuning.spread_moving * moving.powf(0.25);
+        // Sights help at the speed they allow, but not while still running.
+        let slow = tuning.sights_speed.min(0.99);
+        let steady = body.sights * (1.0 - ((share - slow - 0.02) / (1.0 - slow)).clamp(0.0, 1.0));
+        let moving = moving * (1.0 + (tuning.sights_moving - 1.0) * steady);
         let air = if body.on_ground {
             0.0
         } else {
             tuning.spread_air
         };
-        still + moving + air + self.bloom
+        let tight = 1.0 + (tuning.sights_spread - 1.0) * body.sights;
+        (still + self.bloom) * tight + moving + air
     }
 }
 
