@@ -803,7 +803,8 @@ fn unseen_enemies_stay_secret_but_never_pop_up() {
                     continue;
                 };
                 let space = screen.space(&world);
-                let seen = [40.0, 66.0]
+                // Ducking lowers the head, and sliding too.
+                let seen = [40.0, there.eye_height + 2.0]
                     .iter()
                     .any(|h| space.sight(eye, there.pos + Vec3::Y * *h).is_some());
                 total += 1;

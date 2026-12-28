@@ -75,7 +75,7 @@ func _card(index: int) -> Dictionary:
 	hint.custom_minimum_size = Vector2(CARD.x - 24, 40)
 	column.add_child(hint)
 	grid.add_child(card)
-	return {"card": card, "key": key, "style": style, "price": price}
+	return {"card": card, "key": key, "style": style, "price": price, "picture": picture, "name": name, "hint": hint, "short": -1}
 
 
 func _process(_delta: float) -> void:
@@ -130,7 +130,7 @@ func _offered() -> int:
 func _fill() -> void:
 	var costs := player.is_competitive()
 	title.text = "Buy" if costs else "Pick your gun"
-	purse.text = "%d points" % player.get_points() if costs else ""
+	purse.text = "You have %d points" % player.get_points() if costs else ""
 	marked = mini(marked, _offered() - 1)
 	var close := Settings.bind_name("buy")
 	note.text = "Press a number to buy, and again to return it.   %s closes this." % close if costs \
@@ -144,14 +144,22 @@ func _fill() -> void:
 		var card: Dictionary = cards[i]
 		card.card.visible = i < _offered()
 		var owned: int = offer.owned
+		# Three looks: yours, within reach, and too expensive. The words say it
+		# too, for everyone who can't tell the colors apart.
+		var short: int = 0 if owned or not costs else offer.short
 		card.price.text = "%s bought" % owned if owned > 1 else "yours" if owned else str(offer.price) if costs else ""
-		card.price.modulate = ScaledLayer.ACCENT if owned else Color.WHITE
-		card.style.border_color = ScaledLayer.ACCENT if owned else Color.TRANSPARENT
+		card.price.modulate = ScaledLayer.RED if short else ScaledLayer.ACCENT if owned or costs else Color.WHITE
+		card.style.border_color = ScaledLayer.ACCENT if owned else Color(1, 1, 1, 0.30) if costs and not short else Color.TRANSPARENT
+		for part: CanvasItem in [card.picture, card.name, card.key]:
+			part.modulate.a = 0.28 if short else 1.0
+		if card.short != short:
+			card.short = short
+			card.hint.text = "%d points short" % short if short else HINTS[i]
+			card.hint.add_theme_color_override("font_color", ScaledLayer.RED if short else ScaledLayer.DIM)
 		if Pad.active and i == marked:
 			card.style.border_color = Color.WHITE
 		card.key.visible = not Pad.active
-		card.style.bg_color = Color(ScaledLayer.ACCENT, 0.10) if owned else Color(1, 1, 1, 0.06)
-		card.card.modulate.a = 1.0 if owned or offer.affordable or not costs else 0.55
+		card.style.bg_color = Color(ScaledLayer.ACCENT, 0.10) if owned else Color(0, 0, 0, 0.28) if short else Color(1, 1, 1, 0.10)
 	reset_size()
 	var area: Vector2 = get_parent().size
 	position = Vector2((area.x - size.x) / 2.0, 226.0)

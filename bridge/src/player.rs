@@ -587,7 +587,8 @@ impl Player {
                 vdict! {
                     "price" => item.price(),
                     "owned" => owned,
-                    "affordable" => you.points + back >= item.price(),
+                    // Points missing, if you return the gun you bought.
+                    "short" => item.price().saturating_sub(you.points + back),
                 }
             })
             .collect()

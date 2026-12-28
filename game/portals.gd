@@ -8,6 +8,8 @@ const MAX_HOLES := 40
 const COLORS := [Color(0.15, 0.55, 1.0), Color(1.0, 0.5, 0.08), Color(0.62, 0.30, 1.0), Color(0.22, 0.95, 0.50)]
 const HALF := Vector2(32, 56) * 0.0254
 const DEPTH := 0.3
+## Seconds that the burst lasts when a portal opens.
+const BURST := 0.95
 
 # Render layers. The main camera sees LIVE, portal cameras see FLAT and SELF.
 const SELF_LAYER := 11
@@ -99,12 +101,27 @@ func _update(view: Dictionary, portal: Dictionary, delta: float) -> void:
 	if not root.transform.is_equal_approx(place):
 		root.transform = place
 		view.opened = 0.0
+		_burst(view)
+	# And once more when its partner appears.
+	if portal.open and not view.linked:
+		_burst(view)
+	view.linked = portal.open
+	if view.burst.visible:
+		view.age += delta / BURST
+		view.burst.visible = view.age < 1.0
+		view.burst_material.set_shader_parameter("age", view.age)
 	view.opened = minf(view.opened + delta / 0.18, 1.0)
 	view.rim_material.set_shader_parameter("opened", view.opened)
 	view.rim.scale = Vector3.ONE * lerpf(0.5, 1.0, ease(view.opened, 0.3))
 	view.tube.visible = portal.open
 	# A closed portal is the same flat swirl for everyone.
 	view.flat.set_layer_mask_value(LIVE_LAYER, not portal.open)
+
+
+func _burst(view: Dictionary) -> void:
+	view.age = 0.0
+	view.burst.show()
+	view.burst_material.set_shader_parameter("turn", randf() * TAU)
 
 
 func _cut_holes(portals: Array) -> void:
@@ -280,6 +297,15 @@ func _build(color: Color) -> Dictionary:
 	var rim := _mesh(root, quad, rim_material, 1)
 	rim.position.z = 0.012
 
+	var burst_material := ShaderMaterial.new()
+	burst_material.shader = preload("res://portal_burst.gdshader")
+	burst_material.set_shader_parameter("color", color)
+	var star := QuadMesh.new()
+	star.size = HALF * 2.0 * 1.9
+	var burst := _mesh(root, star, burst_material, 1)
+	burst.position.z = 0.010
+	burst.hide()
+
 	var hum := AudioStreamPlayer3D.new()
 	hum.stream = Sound.streams.hum
 	hum.volume_db = -16.0
@@ -291,7 +317,8 @@ func _build(color: Color) -> Dictionary:
 
 	add_child(root)
 	return {"root": root, "tube": tube, "tube_material": tube_material, "flat": flat,
-		"rim": rim, "rim_material": rim_material, "opened": 0.0}
+		"rim": rim, "rim_material": rim_material, "opened": 0.0,
+		"burst": burst, "burst_material": burst_material, "age": 1.0, "linked": false}
 
 
 func _mesh(parent: Node3D, mesh: Mesh, material: Material, layer: int) -> MeshInstance3D:

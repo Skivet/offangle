@@ -190,9 +190,10 @@ RX 5700 XT:
   where a portal fits, also where the gun can't see, and bounce for 0.4 seconds
   before that. Where nothing fits, the half comes back to your hand.
 - The same throw always lands in the same place.
-- A slide starts with a push and slows down from there. It goes further
-  downhill. Holding it to the very end costs time, because you still have to get
-  up. The next one is ready after two seconds on foot.
+- A slide starts with a push and slows down from there, over about ten meters. It
+  goes further downhill. Holding it to the very end costs time, because you still
+  have to get up. The next push is ready after two seconds on foot. Before that,
+  you slide with the speed you have, also when you land ducked.
 - Hopping pays off if you strafe in the air and time your jumps: a good run is
   about a sixth faster than sprinting. Hopping straight ahead gains nothing, and
   each landing takes half of the speed above a sprint. A jump pressed up to

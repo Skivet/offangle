@@ -383,7 +383,9 @@ fn ducking_out_of_a_sprint_slides() {
     let (speeds, after) = slide(&w, true);
     assert!((360.0..367.0).contains(&speeds[0]), "{}", speeds[0]);
     let seconds = speeds.len() as f32 * TICK;
-    assert!((0.9..1.6).contains(&seconds), "{seconds} s");
+    assert!((1.5..1.9).contains(&seconds), "{seconds} s");
+    let units = speeds.iter().sum::<f32>() * TICK;
+    println!("LAB slide: {seconds:.2} s, {units:.0} units");
     assert!(speeds.windows(2).all(|w| w[1] < w[0]), "only slows down");
     assert!(after.ducked && after.speed() < 130.0);
     assert!(slide(&w, false).0.is_empty(), "not from a normal run");
@@ -432,7 +434,7 @@ fn jumping_from_slide_to_slide_barely_beats_sprinting() {
         for _ in 0..128 * 20 {
             slid = if s.sliding { slid + 1 } else { 0 };
             let input = Input {
-                duck: s.sliding || s.slide_wait == 0.0 || stay_low && !s.on_ground,
+                duck: s.sliding || s.slide_wait == 0.0 || stay_low,
                 jump_pressed: slid > slide_ticks,
                 ..sprint
             };
@@ -447,6 +449,36 @@ fn jumping_from_slide_to_slide_barely_beats_sprinting() {
             assert!(share < 1.1, "slides of {ticks} ticks: {share}");
         }
     }
+}
+
+/// Landing ducked right after a slide must not stop you dead.
+#[test]
+fn landing_ducked_soon_after_a_slide_keeps_the_speed() {
+    let w = world(vec![]);
+    let t = Tuning::default();
+    let low = Input {
+        forward: 1.0,
+        sprint: true,
+        duck: true,
+        ..Input::default()
+    };
+    let sprint = Input { duck: false, ..low };
+    let start = run(&w, &t, standing(&w), sprint, 64);
+    let mut s = run(&w, &t, start, low, 24);
+    let before = s.speed();
+    let jump = Input {
+        jump_pressed: true,
+        ..low
+    };
+    s = step(&w, &t, &s, &jump, TICK);
+    while !s.on_ground {
+        s = step(&w, &t, &s, &low, TICK);
+    }
+    s = step(&w, &t, &s, &low, TICK);
+    assert!(s.sliding && s.slide_wait > 0.0, "{s:?}");
+    assert!(s.speed() < before, "no second push");
+    let later = run(&w, &t, s, low, 32);
+    assert!(later.sliding && later.speed() > before - 60.0, "{later:?}");
 }
 
 #[test]

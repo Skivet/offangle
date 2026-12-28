@@ -88,7 +88,7 @@ pub struct State {
     pub ducked: bool,
     pub eye_height: f32,
     pub sliding: bool,
-    /// Seconds on foot until the next slide.
+    /// Seconds on foot until a slide starts with a push again.
     pub slide_wait: f32,
     /// Seconds for which a jump pressed in the air still counts on landing.
     pub jump_wait: f32,
@@ -236,19 +236,23 @@ impl Mover<'_> {
     }
 
     /// Every hop loses a share of what is above sprinting speed, so chaining
-    /// them only pays off with good strafing. Jumping out of a slide is free.
+    /// them only pays off with good strafing. Jumping out of a slide that began
+    /// with a push is free.
     fn limit_hop(&mut self, input: &Input) {
         let sprint = self.tuning.max_speed * input.pace * self.tuning.sprint_scale;
         let speed = self.s.speed();
-        if speed > sprint && !self.s.sliding {
+        // The wait only starts to run down after the slide.
+        let pushed = self.s.sliding && self.s.slide_wait == self.tuning.slide_wait;
+        if speed > sprint && !pushed {
             let kept = (sprint + (speed - sprint) * self.tuning.hop_keep) / speed;
             self.s.vel.x *= kept;
             self.s.vel.z *= kept;
         }
     }
 
-    /// Ducking out of a sprint starts a slide with a push, and so does landing
-    /// ducked with that much speed, but only some time after the last one.
+    /// Ducking with more than running speed starts a slide, and so does landing
+    /// ducked. Out of a sprint it gets a push, but only some time after the last
+    /// one. Without the push it carries on with the speed you have.
     fn update_slide(&mut self, input: &Input) {
         let running = self.tuning.max_speed * input.pace;
         let speed = self.s.vel.length();
@@ -256,14 +260,15 @@ impl Mover<'_> {
             self.s.sliding = self.s.ducked && input.duck && speed > running * SLIDE_UNTIL;
             return;
         }
-        let sprinting = input.sprint && input.forward > 0.5 && !input.aim;
-        let fast = sprinting && speed > running * SLIDE_FROM;
-        if !(self.s.ducked && input.duck && fast && self.s.slide_wait == 0.0) {
+        let fast = speed > running * SLIDE_FROM && !input.aim;
+        if !(self.s.ducked && input.duck && fast) {
             return;
         }
         self.s.sliding = true;
-        self.s.slide_wait = self.tuning.slide_wait;
-        self.s.vel *= (running * self.tuning.slide_scale / speed).max(1.0);
+        if input.sprint && input.forward > 0.5 && self.s.slide_wait == 0.0 {
+            self.s.slide_wait = self.tuning.slide_wait;
+            self.s.vel *= (running * self.tuning.slide_scale / speed).max(1.0);
+        }
     }
 
     fn slide(&mut self, dir: Vec3) {
