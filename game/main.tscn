@@ -6,6 +6,13 @@
 [ext_resource type="Script" path="res://effects.gd" id="4"]
 [ext_resource type="Script" path="res://targets.gd" id="5"]
 [ext_resource type="Script" path="res://hitmarker.gd" id="6"]
+[ext_resource type="Script" path="res://crosshair.gd" id="7"]
+[ext_resource type="Script" path="res://fighters.gd" id="8"]
+[ext_resource type="Script" path="res://tuning_panel.gd" id="9"]
+[ext_resource type="Script" path="res://menu.gd" id="10"]
+[ext_resource type="Script" path="res://portals.gd" id="11"]
+[ext_resource type="Script" path="res://grenades.gd" id="12"]
+[ext_resource type="Script" path="res://objective.gd" id="13"]
 
 [sub_resource type="ShaderMaterial" id="grid"]
 shader = ExtResource("1")
@@ -20,11 +27,6 @@ ambient_light_energy = 0.7
 [sub_resource type="LabelSettings" id="text"]
 font_size = 22
 outline_size = 5
-outline_color = Color(0, 0, 0, 0.7)
-
-[sub_resource type="LabelSettings" id="ammo"]
-font_size = 34
-outline_size = 6
 outline_color = Color(0, 0, 0, 0.7)
 
 [node name="Main" type="Node3D"]
@@ -54,60 +56,30 @@ script = ExtResource("3")
 [node name="Targets" type="Node3D" parent="."]
 script = ExtResource("5")
 
+[node name="Fighters" type="Node3D" parent="."]
+script = ExtResource("8")
+
 [node name="Effects" type="Node3D" parent="."]
 script = ExtResource("4")
 
-[node name="Hud" type="CanvasLayer" parent="."]
-script = ExtResource("2")
+[node name="Portals" type="Node3D" parent="."]
+script = ExtResource("11")
 
-[node name="CrosshairH" type="ColorRect" parent="Hud"]
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -8.0
-offset_top = -1.0
-offset_right = 8.0
-offset_bottom = 1.0
-mouse_filter = 2
-color = Color(0.2, 1, 0.4, 1)
+[node name="Grenades" type="Node3D" parent="."]
+script = ExtResource("12")
 
-[node name="CrosshairV" type="ColorRect" parent="Hud"]
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -1.0
-offset_top = -8.0
-offset_right = 1.0
-offset_bottom = 8.0
-mouse_filter = 2
-color = Color(0.2, 1, 0.4, 1)
+[node name="Objective" type="Node3D" parent="."]
+script = ExtResource("13")
 
-[node name="Readout" type="Label" parent="Hud"]
-anchor_top = 1.0
-anchor_bottom = 1.0
-offset_left = 24.0
-offset_top = -152.0
-offset_right = 400.0
-offset_bottom = -24.0
-label_settings = SubResource("text")
+[node name="Sight" type="CanvasLayer" parent="."]
 
-[node name="Ammo" type="Label" parent="Hud"]
-anchor_left = 1.0
-anchor_top = 1.0
+[node name="Crosshair" type="Control" parent="Sight"]
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -260.0
-offset_top = -72.0
-offset_right = -24.0
-offset_bottom = -24.0
-label_settings = SubResource("ammo")
-horizontal_alignment = 2
+mouse_filter = 2
+script = ExtResource("7")
 
-[node name="HitDetails" type="Label" parent="Hud"]
+[node name="HitDetails" type="Label" parent="Sight"]
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
@@ -118,12 +90,19 @@ offset_right = 260.0
 offset_bottom = 54.0
 label_settings = SubResource("text")
 
-[node name="Hitmarker" type="Control" parent="Hud"]
+[node name="Hitmarker" type="Control" parent="Sight"]
 anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 script = ExtResource("6")
 
-[node name="Tuning" type="PanelContainer" parent="Hud"]
-offset_left = 24.0
-offset_top = 24.0
+[node name="Hud" type="CanvasLayer" parent="."]
+script = ExtResource("2")
+
+[node name="Tuning" type="CanvasLayer" parent="."]
+layer = 2
+script = ExtResource("9")
+
+[node name="Menu" type="CanvasLayer" parent="."]
+layer = 10
+script = ExtResource("10")

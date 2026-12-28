@@ -1,7 +1,9 @@
+use sim::arena::{Level, Spawn};
+use sim::body::Part;
 use sim::game::{Input, Trigger, step};
 use sim::movement;
 use sim::rifle::{Aim, MAGAZINE, pattern};
-use sim::target::{Part, Target};
+use sim::target::Target;
 use sim::{Brush, Game, Shot, TICK, Tuning, Vec3, World};
 
 const HELD: Option<Trigger> = Some(Trigger {
@@ -10,13 +12,22 @@ const HELD: Option<Trigger> = Some(Trigger {
     click_aim: None,
 });
 
-fn world(extra: Vec<Brush>) -> World {
+fn world(extra: Vec<Brush>) -> Level {
     let mut brushes = vec![Brush::cuboid(
         [-9e3, -64.0, -9e3].into(),
         [9e3, 0.0, 9e3].into(),
     )];
     brushes.extend(extra);
-    World { brushes }
+    Level {
+        world: World { brushes },
+        spawns: vec![Spawn {
+            pos: Vec3::Y,
+            yaw: 0.0,
+        }],
+        targets: Vec::new(),
+        half_size: 1000.0,
+        objective: None,
+    }
 }
 
 fn input(trigger: Option<Trigger>, aim: Aim) -> Input {
@@ -28,10 +39,10 @@ fn input(trigger: Option<Trigger>, aim: Aim) -> Input {
 }
 
 /// Runs for some seconds and returns the shots with the tick they fell in.
-fn run(w: &World, t: &Tuning, game: &mut Game, input: &Input, seconds: f32) -> Vec<Shot> {
+fn run(w: &Level, t: &Tuning, game: &mut Game, input: &Input, seconds: f32) -> Vec<Shot> {
     let mut all = Vec::new();
     for _ in 0..(seconds / TICK).round() as usize {
-        let (next, shots) = step(w, t, game, input, TICK);
+        let (next, shots) = step(w, t, game, std::slice::from_ref(input), TICK);
         *game = next;
         all.extend(shots);
     }
@@ -39,10 +50,14 @@ fn run(w: &World, t: &Tuning, game: &mut Game, input: &Input, seconds: f32) -> V
 }
 
 /// A settled player at the origin facing -Z, and the aim that hits `at`.
-fn facing(w: &World, targets: Vec<Target>, at: Vec3) -> (Game, Aim) {
-    let mut game = Game::new(Vec3::Y, targets);
+fn facing(w: &Level, targets: Vec<Target>, at: Vec3) -> (Game, Aim) {
+    let level = Level {
+        targets,
+        ..w.clone()
+    };
+    let mut game = Game::practice(&level);
     run(w, &Tuning::default(), &mut game, &Input::default(), 0.25);
-    let to = (at - game.player.eye()).normalize();
+    let to = (at - game.fighters[0].body.eye()).normalize();
     (
         game,
         Aim {
@@ -64,7 +79,7 @@ fn no_spread() -> Tuning {
 
 /// Degrees right and up between the aim and where a bullet went.
 fn deviation(shot: &Shot) -> (f32, f32) {
-    let dir = (shot.to - shot.from).normalize();
+    let dir = (shot.to() - shot.from()).normalize();
     let yaw = (-dir.x).atan2(-dir.z);
     (
         (shot.aim.yaw - yaw).to_degrees(),
@@ -108,14 +123,18 @@ fn a_spray_follows_the_pattern_and_then_settles() {
         );
     }
     run(&w, &t, &mut game, &input(None, aim), 0.6);
-    assert!(game.rifle.punch.length() < 0.3, "{}", game.rifle.punch);
+    assert!(
+        game.fighters[0].rifle.punch.length() < 0.3,
+        "{}",
+        game.fighters[0].rifle.punch
+    );
 }
 
 #[test]
 fn accuracy_depends_on_standing_still() {
     let (w, t) = (world(vec![]), Tuning::default());
     let (mut game, _) = facing(&w, vec![], Vec3::NEG_Z);
-    let spread = |game: &Game| game.rifle.spread(&t, &game.player);
+    let spread = |game: &Game| game.fighters[0].rifle.spread(&t, &game.fighters[0].body);
     assert!(spread(&game) <= 0.15);
 
     let go = |forward| Input {
@@ -178,7 +197,7 @@ fn walls_stop_bullets() {
     let shots = run(&w, &t, &mut game, &input(HELD, aim), 0.05);
     assert!(shots[0].hit.is_none());
     assert_eq!(shots[0].normal, Vec3::Z);
-    assert!((shots[0].to.z + 400.0).abs() < 0.1);
+    assert!((shots[0].to().z + 400.0).abs() < 0.1);
 }
 
 #[test]

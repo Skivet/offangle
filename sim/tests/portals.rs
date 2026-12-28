@@ -1,0 +1,257 @@
+use sim::portal::{Portal, Space, place};
+use sim::{Brush, Input, State, TICK, Tuning, Vec3, World, step};
+
+fn cuboid(a: [f32; 3], b: [f32; 3]) -> Brush {
+    Brush::cuboid(a.into(), b.into())
+}
+
+/// A closed room, 1000 wide and 600 high.
+fn room() -> World {
+    World {
+        brushes: vec![
+            cuboid([-600.0, -100.0, -600.0], [600.0, 0.0, 600.0]),
+            cuboid([-600.0, 600.0, -600.0], [600.0, 700.0, 600.0]),
+            cuboid([-600.0, 0.0, -600.0], [-500.0, 600.0, 600.0]),
+            cuboid([500.0, 0.0, -600.0], [600.0, 600.0, 600.0]),
+            cuboid([-500.0, 0.0, -600.0], [500.0, 600.0, -500.0]),
+            cuboid([-500.0, 0.0, 500.0], [500.0, 600.0, 600.0]),
+        ],
+    }
+}
+
+fn shoot(world: &World, from: [f32; 3], dir: [f32; 3]) -> Portal {
+    let dir = Vec3::from(dir).normalize();
+    place(world, from.into(), dir, std::iter::empty()).expect("portal fits")
+}
+
+fn run(space: Space, mut s: State, input: Input, ticks: usize) -> State {
+    for _ in 0..ticks {
+        s = step(space, &Tuning::default(), &s, &input, TICK);
+        assert!(space.is_free(s.pos, s.hull()), "stuck at {}", s.pos);
+    }
+    s
+}
+
+const FORWARD: Input = Input {
+    forward: 1.0,
+    side: 0.0,
+    yaw: 0.0,
+    pitch: 0.0,
+    jump_pressed: false,
+    jump_held: false,
+    duck: false,
+    walk: false,
+};
+
+#[test]
+fn portals_stand_on_the_floor_and_stay_on_their_wall() {
+    let w = room();
+    let low = shoot(&w, [0.0, 30.0, 0.0], [0.0, 0.0, -1.0]);
+    assert!(
+        (low.center - Vec3::new(0.0, 56.0, -500.0)).length() < 0.2,
+        "{low:?}"
+    );
+    // Aimed into the corner: pushed out until it fits.
+    let corner = shoot(&w, [0.0, 100.0, 0.0], [499.0, 0.0, -500.0]);
+    assert!(
+        corner.center.x.abs() <= 468.6 || corner.center.z.abs() <= 468.6,
+        "{corner:?}"
+    );
+}
+
+#[test]
+fn portals_need_a_flat_surface_that_is_big_enough() {
+    let mut w = room();
+    w.brushes
+        .push(cuboid([-20.0, 0.0, -120.0], [20.0, 90.0, -100.0]));
+    assert!(place(&w, Vec3::Y * 50.0, Vec3::NEG_Z, std::iter::empty()).is_none());
+    let first = shoot(&room(), [0.0, 60.0, 0.0], [1.0, 0.0, 0.0]);
+    let beside = place(&room(), Vec3::Y * 60.0, Vec3::X, std::iter::once(first)).unwrap();
+    assert!(
+        (beside.center - first.center).length() >= 63.9,
+        "portals overlap"
+    );
+}
+
+#[test]
+fn walking_through_is_seamless() {
+    let w = room();
+    // In through the north wall, out of the east wall.
+    let entry = shoot(&w, [0.0, 50.0, 0.0], [0.0, 0.0, -1.0]);
+    let exit = shoot(&w, [0.0, 50.0, 100.0], [1.0, 0.0, 0.0]);
+    let pairs = [[Some(entry), Some(exit)]];
+    let space = Space {
+        world: &w,
+        portals: &pairs,
+    };
+
+    let mut s = run(
+        space,
+        State::at(Vec3::new(8.0, 1.0, -200.0)),
+        Input::default(),
+        32,
+    );
+    let mut travelled = 0.0;
+    loop {
+        let next = step(space, &Tuning::default(), &s, &FORWARD, TICK);
+        if next.passages == 1 {
+            // Undo the portal: the path must continue as if it weren't there.
+            let unfolded = exit.carry_point(&entry, next.eye());
+            let moved = unfolded - s.eye();
+            assert!(
+                (moved.length() - s.speed() * TICK).abs() < 0.05,
+                "jumped by {moved}"
+            );
+            assert!(
+                (next.speed() - s.speed()).abs() < 0.5,
+                "speed {}",
+                next.speed()
+            );
+            assert!((next.turn.yaw.to_degrees().rem_euclid(360.0) - 90.0).abs() < 0.01);
+            assert_eq!(next.turn.pitch, 0.0);
+            assert!(next.on_ground);
+            s = next;
+            break;
+        }
+        travelled += next.pos.distance(s.pos);
+        assert!(travelled < 400.0, "never went through: {next:?}");
+        s = next;
+    }
+    // Keep walking with the turned view: away from the east wall.
+    let s = run(space, s, FORWARD, 128);
+    assert!(
+        s.pos.x < 350.0 && (s.pos.z - 100.0).abs() < 20.0,
+        "{}",
+        s.pos
+    );
+}
+
+#[test]
+fn falling_speed_turns_into_a_launch() {
+    let w = room();
+    let floor = shoot(&w, [0.0, 100.0, 0.0], [0.01, -1.0, 0.0]);
+    let wall = shoot(&w, [0.0, 300.0, 200.0], [-1.0, 0.0, 0.0]);
+    let pairs = [[Some(floor), Some(wall)]];
+    let space = Space {
+        world: &w,
+        portals: &pairs,
+    };
+    let mut s = State::at(Vec3::new(floor.center.x, 500.0, floor.center.z));
+    while s.passages == 0 {
+        s = run(space, s, Input::default(), 1);
+        assert!(!s.on_ground, "landed on the portal");
+    }
+    println!("flung out at {:.0} u/s", s.speed());
+    assert!(s.speed() > 850.0 && s.vel.x > 850.0, "{:?}", s.vel);
+}
+
+#[test]
+fn coming_out_of_the_floor_clears_the_rim() {
+    let w = room();
+    let wall = shoot(&w, [0.0, 50.0, 0.0], [0.0, 0.0, -1.0]);
+    let floor = shoot(&w, [200.0, 100.0, 200.0], [0.0, -1.0, 0.01]);
+    let pairs = [[Some(wall), Some(floor)]];
+    let space = Space {
+        world: &w,
+        portals: &pairs,
+    };
+    let mut s = State::at(Vec3::new(0.0, 1.0, -300.0));
+    for _ in 0..512 {
+        if s.passages == 0 {
+            s = run(space, s, FORWARD, 1);
+        }
+    }
+    assert_eq!(s.passages, 1);
+    let up = run(space, s, Input::default(), 30);
+    assert!(up.pos.y > 0.0, "fell back: {}", up.pos);
+}
+
+#[test]
+fn bullets_and_sight_go_through() {
+    let mut w = room();
+    // A wall across the middle, so nothing is visible directly.
+    w.brushes
+        .push(cuboid([-500.0, 0.0, -10.0], [500.0, 600.0, 10.0]));
+    let here = shoot(&w, [0.0, 60.0, 300.0], [1.0, 0.0, 0.0]);
+    let there = shoot(&w, [0.0, 60.0, -300.0], [1.0, 0.0, 0.0]);
+    let pairs = [[Some(here), Some(there)]];
+    let space = Space {
+        world: &w,
+        portals: &pairs,
+    };
+
+    let eye = Vec3::new(100.0, 60.0, 300.0);
+    let enemy = Vec3::new(0.0, 60.0, -300.0);
+    assert!(Space::from(&w).sight(eye, enemy).is_none());
+    let image = space.sight(eye, enemy).expect("visible through the portal");
+    let path = space.ray(eye, (image - eye).normalize(), 2000.0);
+    assert_eq!(path.legs.len(), 2);
+    let last = path.legs[1];
+    let dir = (last.to - last.from).normalize();
+    let nearest = last.from + dir * (enemy - last.from).dot(dir);
+    assert!(nearest.distance(enemy) < 0.5);
+}
+
+/// Running, jumping and falling at random through random portals.
+#[test]
+fn random_portal_play_never_gets_stuck_or_escapes() {
+    let level = sim::arena::yard();
+    let w = &level.world;
+    let mut rng = sim::random::Rng::new(5);
+    let mut passages = 0;
+    let tuning = Tuning {
+        auto_bhop: true,
+        ..Tuning::default()
+    };
+    for _ in 0..400 {
+        let mut pairs = [[None, None]];
+        let mut s = State::at(level.spawns[rng.index(level.spawns.len())].pos);
+        let mut input = Input::default();
+        for tick in 0..128 * 20 {
+            if tick % 40 == 0 {
+                input = Input {
+                    forward: 1.0,
+                    side: (rng.unit() * 3.0).floor() - 1.0,
+                    yaw: input.yaw + rng.range(-1.5, 1.5),
+                    pitch: rng.range(-1.5, 1.5),
+                    jump_held: rng.chance(0.4),
+                    duck: rng.chance(0.2),
+                    ..Input::default()
+                };
+            }
+            if tick % 64 == 0 {
+                let aim = sim::rifle::Aim {
+                    yaw: rng.range(0.0, std::f32::consts::TAU),
+                    pitch: rng.range(-1.5, 1.0),
+                };
+                let slot = rng.index(2);
+                let other = pairs[0][1 - slot];
+                let mut changed = pairs;
+                changed[0][slot] =
+                    place(w, s.eye(), aim.dir(), other.into_iter()).or(pairs[0][slot]);
+                // The game never closes a hole around someone.
+                if (Space {
+                    world: w,
+                    portals: &changed,
+                })
+                .is_free(s.pos, s.hull())
+                {
+                    pairs = changed;
+                }
+            }
+            let space = Space {
+                world: w,
+                portals: &pairs,
+            };
+            s = step(space, &tuning, &s, &input, TICK);
+            input.yaw += s.turn.yaw;
+            s.turn = Default::default();
+            assert!(space.is_free(s.pos, s.hull()), "stuck: {s:?}");
+            let inside = s.pos.x.abs() < 1041.0 && s.pos.z.abs() < 1041.0 && s.pos.y > -40.0;
+            assert!(inside, "escaped: {s:?}");
+        }
+        passages += s.passages;
+    }
+    println!("{passages} passages");
+    assert!(passages > 20);
+}

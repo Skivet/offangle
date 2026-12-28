@@ -8,16 +8,32 @@ var bodies: Array[Node3D] = []
 var materials: Array[StandardMaterial3D] = []
 var fallen: Array[float] = []
 var glow: Array[float] = []
+var rings: Array[Node3D] = []
 
 
 func _ready() -> void:
+	player.shot.connect(_on_shot)
+	player.game_started.connect(_rebuild)
+
+
+func _rebuild() -> void:
+	for child in get_children():
+		child.queue_free()
+	for list: Array in [rings, bodies, materials, fallen, glow]:
+		list.clear()
 	for i in player.get_target_count():
 		_build_dummy()
-	_build_bullseye()
-	player.shot.connect(_on_shot)
+	if not bodies.is_empty():
+		_build_bullseye()
 
 
 func _process(delta: float) -> void:
+	# It is painted on the wall, so a portal there replaces it.
+	if not bodies.is_empty():
+		var covered := player.get_portals().any(func(portal: Dictionary) -> bool:
+			return portal.place.origin.distance_to(Vector3(0, 64, 1600) * 0.0254) < 2.0)
+		for ring in rings:
+			ring.visible = not covered
 	for i in bodies.size():
 		var up := player.is_target_up(i)
 		if up:
@@ -46,14 +62,14 @@ func _build_dummy() -> void:
 	head_material.albedo_color = Color(0.95, 0.75, 0.3)
 
 	var body := Node3D.new()
-	for shape in Player.get_target_boxes():
+	for shape in Player.get_body_boxes():
 		var mesh := BoxMesh.new()
 		mesh.size = shape[1]
 		_add_part(body, mesh, material, shape[0])
 	var head := SphereMesh.new()
-	head.radius = Player.get_target_head_radius()
+	head.radius = Player.get_head_radius()
 	head.height = head.radius * 2.0
-	_add_part(body, head, head_material, Player.get_target_head_center())
+	_add_part(body, head, head_material, Player.get_head_center())
 	add_child(body)
 
 	bodies.append(body)
@@ -71,6 +87,7 @@ func _build_bullseye() -> void:
 		ring.inner_radius = radius - 0.03
 		# Eye height on the wall behind the spawn, lying flat against it.
 		_add_part(self, ring, paint, Vector3(0, 64, 1600) * 0.0254, Vector3(PI / 2, 0, 0))
+		rings.append(get_child(-1))
 
 
 func _add_part(parent: Node3D, mesh: Mesh, material: Material, at: Vector3, turn := Vector3.ZERO) -> void:

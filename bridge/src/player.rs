@@ -1,22 +1,35 @@
-use crate::to_meters;
+use crate::arena_mesh::ArenaMesh;
+use crate::{METERS_PER_UNIT, to_godot, to_meters};
+use godot::classes::image::Format;
 use godot::classes::input::MouseMode;
 use godot::classes::notify::Node3DNotification;
-use godot::classes::{
-    Camera3D, INode3D, InputEvent, InputEventKey, InputEventMouseButton, InputEventMouseMotion,
-};
-use godot::global::{Key, MouseButton};
+use godot::classes::{Camera3D, INode3D, Image, InputEvent, InputEventMouseMotion};
 use godot::prelude::*;
+use sim::game::{Slot, Victim, YOU};
+use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
+use sim::portal::Portal;
 use sim::rifle::RELOAD_SECONDS;
-use sim::{Client, Game, Keys, Shot, State, Tuning, arena, target};
+use sim::rounds::{BOMB_SECONDS, Bomb, Phase, Reason};
+use sim::tactics::Style;
+use sim::{BotSkill, Client, Game, Keys, Shot, State, Tuning, body, bot};
 
 /// Degrees turned per mouse count at sensitivity 1, as in Counter-Strike.
 const DEGREES_PER_COUNT: f32 = 0.022;
 /// How quickly the camera catches up after a stair, per second.
 const STAIR_SMOOTHING: f32 = 18.0;
-
-fn new_game() -> Game {
-    Game::new(arena::SPAWN, arena::targets())
-}
+/// How quickly the view levels out after a portal turned it, per second.
+const LEVEL_OUT: f32 = 9.0;
+const SLOTS: [Slot; 5] = [
+    Slot::Rifle,
+    Slot::PortalGun,
+    Slot::Grenade(Kind::Smoke),
+    Slot::Grenade(Kind::Flash),
+    Slot::Grenade(Kind::Blast),
+];
+const NAMES: [&str; 12] = [
+    "You", "Moss", "Pixel", "Juno", "Brick", "Otter", "Vex", "Nacho", "Fern", "Turbo", "Echo",
+    "Waffle",
+];
 
 /// Feeds input to the simulation and shows the result.
 #[derive(GodotClass)]
@@ -26,15 +39,26 @@ struct Player {
     #[export]
     #[init(val = 1.5)]
     sensitivity: f32,
+    /// While paused, time stands still and input is ignored.
+    #[var]
+    paused: bool,
 
-    #[init(val = Client::new(arena::gray_room(), new_game()))]
+    #[init(val = Client::practice())]
     client: Client,
     /// The game at the instant of the current frame.
-    #[init(val = new_game())]
+    #[init(val = Client::practice().game)]
     now: Game,
 
+    /// Whose eyes you look through.
+    watched: usize,
     last_drawn: Option<State>,
     stair_offset: f32,
+    /// What is left of the difference between how the view came out of a
+    /// portal and standing upright.
+    tilt: Quaternion,
+    slide: sim::Vec3,
+    last_eye: sim::Vec3,
+    last_basis: Basis,
 
     base: Base<Node3D>,
 }
@@ -42,55 +66,75 @@ struct Player {
 #[godot_api]
 impl INode3D for Player {
     fn ready(&mut self) {
-        let mut input = godot::classes::Input::singleton();
         // Deliver every mouse report instead of one merged event per frame.
-        input.set_use_accumulated_input(false);
-        input.set_mouse_mode(MouseMode::CAPTURED);
+        godot::classes::Input::singleton().set_use_accumulated_input(false);
     }
 
     fn on_notification(&mut self, what: Node3DNotification) {
         if what == Node3DNotification::WM_WINDOW_FOCUS_OUT {
             self.client.release_trigger();
+            self.client.release_alternate();
         }
     }
 
     fn unhandled_input(&mut self, event: Gd<InputEvent>) {
-        let mut input = godot::classes::Input::singleton();
-        let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
-
+        // Letting go always counts, or the trigger could stick.
+        if event.is_action_released("fire") {
+            self.client.release_trigger();
+        }
+        if event.is_action_released("alt_fire") {
+            self.client.release_alternate();
+        }
+        let captured = godot::classes::Input::singleton().get_mouse_mode() == MouseMode::CAPTURED;
+        if self.paused || !captured {
+            return;
+        }
+        let watching = self.now.rounds.is_some() && !self.now.fighters[YOU].is_alive();
+        if watching && event.is_action_pressed("fire") {
+            self.watch_next();
+            return;
+        }
         if let Ok(motion) = event.clone().try_cast::<InputEventMouseMotion>() {
-            if captured {
-                let turn = motion.get_screen_relative() * self.sensitivity * DEGREES_PER_COUNT;
-                self.client.look(turn.x, -turn.y);
-            }
-        } else if let Ok(button) = event.clone().try_cast::<InputEventMouseButton>() {
-            match (button.get_button_index(), button.is_pressed()) {
-                (MouseButton::LEFT, true) if captured => self.client.press_trigger(),
-                (MouseButton::LEFT, true) => input.set_mouse_mode(MouseMode::CAPTURED),
-                (MouseButton::LEFT, false) => self.client.release_trigger(),
-                (MouseButton::WHEEL_DOWN, true) if captured => self.client.press_jump(),
-                _ => {}
-            }
-        } else if let Ok(key) = event.try_cast::<InputEventKey>()
-            && key.is_pressed()
-            && !key.is_echo()
+            let turn = motion.get_screen_relative() * self.sensitivity * DEGREES_PER_COUNT;
+            self.client.look(turn.x, -turn.y);
+        } else if event.is_action_pressed("fire") {
+            self.client.press_trigger();
+        } else if event.is_action_pressed("alt_fire") {
+            self.client.press_alternate();
+        } else if event.is_action_pressed("portal_a") {
+            self.client.quick_portal(0);
+        } else if event.is_action_pressed("portal_b") {
+            self.client.quick_portal(1);
+        } else if event.is_action_pressed("last_weapon") {
+            self.client.switch_back();
+        } else if let Some(i) =
+            (0..SLOTS.len()).find(|i| event.is_action_pressed(&format!("slot_{}", i + 1)))
         {
-            match key.get_physical_keycode() {
-                Key::SPACE => self.client.press_jump(),
-                Key::R => self.client.press_reload(),
-                Key::T => self.respawn(),
-                Key::ESCAPE => {
-                    self.client.release_trigger();
-                    input.set_mouse_mode(MouseMode::VISIBLE);
-                }
-                _ => {}
-            }
+            self.client.switch_to(SLOTS[i]);
+        } else if event.is_action_pressed("drop_bomb") {
+            self.client.drop_bomb();
+        } else if event.is_action_pressed("call_a") {
+            self.client.call_site(0);
+        } else if event.is_action_pressed("call_b") {
+            self.client.call_site(1);
+        } else if event.is_action_pressed("jump") {
+            self.client.press_jump();
+        } else if event.is_action_pressed("reload") {
+            self.client.press_reload();
         }
     }
 
     fn process(&mut self, delta: f64) {
+        if self.paused {
+            return;
+        }
         let (now, shots) = self.client.advance(delta as f32, read_keys());
+        let respawned = !self.now.fighters[YOU].is_alive() && now.fighters[YOU].is_alive();
+        if respawned {
+            self.last_drawn = None;
+        }
         self.now = now;
+        self.choose_watched();
         self.place_camera(delta as f32);
         for shot in &shots {
             let info = describe(shot);
@@ -105,33 +149,81 @@ impl Player {
     #[signal]
     fn shot(info: VarDictionary);
 
+    /// A new game began, possibly on another level.
+    #[signal]
+    fn game_started();
+
     #[func]
-    fn respawn(&mut self) {
-        self.teleport(
-            Vector3::new(arena::SPAWN.x, arena::SPAWN.y, arena::SPAWN.z),
-            0.0,
-            0.0,
-        );
+    fn start_practice(&mut self) {
+        self.start(Client::practice());
     }
 
-    /// Places the player, in Source units and degrees.
+    /// Everyone against everyone.
+    #[func]
+    fn start_deathmatch(&mut self, bots: u32, seconds: f64) {
+        let seed = godot::classes::Time::singleton().get_ticks_usec();
+        self.start(Client::deathmatch(
+            bots.clamp(1, 11) as usize,
+            seconds,
+            seed,
+        ));
+    }
+
+    /// Bomb rounds in teams, on the bomb map. With `watch`, a bot plays for you.
+    #[func]
+    fn start_rounds(&mut self, team_size: u32, first_to: u32, watch: bool) {
+        let seed = godot::classes::Time::singleton().get_ticks_usec();
+        let size = team_size.clamp(1, 5) as usize;
+        self.start(Client::bomb_rounds(size, first_to.max(1), seed, watch));
+    }
+
+    /// The bomb map without enemies, to learn throws.
+    #[func]
+    fn start_throw_practice(&mut self) {
+        self.start(Client::throw_practice());
+    }
+
+    fn start(&mut self, mut client: Client) {
+        client.tuning = self.client.tuning.clone();
+        client.bot_skill = self.client.bot_skill.clone();
+        self.now = client.game.clone();
+        self.client = client;
+        self.watched = YOU;
+        self.last_drawn = None;
+        self.stair_offset = 0.0;
+        self.tilt = Quaternion::IDENTITY;
+        self.slide = sim::Vec3::ZERO;
+        let mut arena = self.base().get_node_as::<ArenaMesh>("../Arena");
+        arena.bind_mut().show_world(&self.client.level.world);
+        self.place_camera(0.0);
+        self.signals().game_started().emit();
+    }
+
+    /// Places the player, in Source units and degrees. For tests.
     #[func]
     fn teleport(&mut self, pos: Vector3, yaw: f32, pitch: f32) {
-        self.client.game.player = State::at(sim::Vec3::new(pos.x, pos.y, pos.z));
+        self.client.game.fighters[YOU].body = State::at(sim::Vec3::new(pos.x, pos.y, pos.z));
         self.client.aim.yaw = yaw.to_radians();
         self.client.aim.pitch = pitch.to_radians();
         self.last_drawn = None;
         self.stair_offset = 0.0;
     }
 
+    /// Back to the start of the practice range.
+    #[func]
+    fn return_to_spawn(&mut self) {
+        let spawn = self.client.level.spawns[0];
+        self.teleport(to_godot(spawn.pos), spawn.yaw.to_degrees(), 0.0);
+    }
+
     #[func]
     fn get_speed(&self) -> f32 {
-        self.now.player.speed()
+        self.now.fighters[YOU].body.speed()
     }
 
     #[func]
     fn is_on_ground(&self) -> bool {
-        self.now.player.on_ground
+        self.now.fighters[YOU].body.on_ground
     }
 
     /// Time the last stop took to become accurate; zero before the first.
@@ -142,13 +234,13 @@ impl Player {
 
     #[func]
     fn get_ammo(&self) -> u32 {
-        self.now.rifle.ammo
+        self.now.fighters[YOU].rifle.ammo
     }
 
     /// From 0 to 1 while reloading, otherwise -1.
     #[func]
     fn get_reload_progress(&self) -> f32 {
-        match self.now.rifle.reload_left {
+        match self.now.fighters[YOU].rifle.reload_left {
             0.0 => -1.0,
             left => 1.0 - left / RELOAD_SECONDS,
         }
@@ -157,7 +249,396 @@ impl Player {
     /// The largest random angle, in degrees, of a shot fired now.
     #[func]
     fn get_spread(&self) -> f32 {
-        self.now.rifle.spread(&self.client.tuning, &self.now.player)
+        let you = &self.now.fighters[YOU];
+        you.rifle.spread(&self.client.tuning, &you.body)
+    }
+
+    /// Everything needed to draw and list the fighters; you are the first.
+    #[func]
+    fn get_fighters(&self) -> Array<VarDictionary> {
+        let time = self.now.time;
+        let fighters = self.now.fighters.iter().enumerate();
+        fighters
+            .map(|(i, f)| {
+                let pose = f.pose();
+                let friend = i != YOU && !self.now.are_enemies(YOU, i);
+                let sighting = self.client.tactics.as_ref().and_then(|t| t.sightings[i]);
+                vdict! {
+                    "name" => NAMES[i % NAMES.len()],
+                    "alive" => f.is_alive(),
+                    "friend" => friend,
+                    "killer" => f.last_hurt.map_or(-1, |h| h.by as i64),
+                    "seen_ago" => sighting.map_or(-1.0, |(_, at)| time - at),
+                    "seen_at" => sighting.map_or(Vector3::ZERO, |(pos, _)| to_meters(pos)),
+                    "health" => f.health,
+                    "kills" => f.kills,
+                    "deaths" => f.deaths,
+                    "protected" => f.is_protected(time),
+                    "respawn_in" => f.respawn_at - time,
+                    "position" => to_meters(pose.feet),
+                    "yaw" => pose.yaw,
+                    "pitch" => f.aim.pitch,
+                    "drop" => pose.drop * METERS_PER_UNIT,
+                    "speed" => f.body.speed(),
+                    "on_ground" => f.body.on_ground,
+                    "loud" => bot::is_loud(f),
+                    "passages" => f.body.passages,
+                    "holding" => SLOTS.iter().position(|s| *s == f.slot).unwrap_or(0) as i64,
+                }
+            })
+            .collect()
+    }
+
+    /// Everything about the current bomb round, or an empty dictionary.
+    #[func]
+    fn get_round(&self) -> VarDictionary {
+        let (Some(rounds), Some(objective)) = (&self.now.rounds, &self.client.level.objective)
+        else {
+            return VarDictionary::new();
+        };
+        let time = self.now.time;
+        let (bomb, pos, carrier, left) = match rounds.bomb {
+            Bomb::Carried(who) => ("carried", self.now.fighters[who].body.pos, who as i64, -1.0),
+            Bomb::Dropped { pos, .. } => ("dropped", pos, -1, -1.0),
+            Bomb::Planted { pos, at, .. } => ("planted", pos, -1, at + BOMB_SECONDS - time),
+            Bomb::Defused { pos } => ("defused", pos, -1, -1.0),
+            Bomb::Exploded { pos } => ("exploded", pos, -1, -1.0),
+        };
+        let phase = match rounds.phase {
+            Phase::Freeze => "freeze",
+            Phase::Live => "live",
+            Phase::After => "after",
+            Phase::Over => "over",
+        };
+        let reason = match rounds.result.map(|(_, reason)| reason) {
+            Some(Reason::Eliminated) => "eliminated",
+            Some(Reason::Exploded) => "exploded",
+            Some(Reason::Defused) => "defused",
+            Some(Reason::OutOfTime) => "time",
+            None => "",
+        };
+        let attacking = self.now.is_attacker(YOU);
+        let plan = self.client.tactics.as_ref().map_or(String::new(), |t| {
+            let site = |i: usize| objective.sites[i].name;
+            match (attacking, t.style, t.alarm) {
+                (true, Style::Execute, _) => format!("Smoke and take {}", site(t.site)),
+                (true, Style::Rush, _) => format!("Rush {}", site(t.site)),
+                (true, Style::Fake, _) => {
+                    format!("Fake {}, then take {}", site(1 - t.site), site(t.site))
+                }
+                (false, _, Some((i, _))) => format!("Everyone to {}", site(i)),
+                (false, ..) => "Hold both sites".into(),
+            }
+        });
+        vdict! {
+            "number" => rounds.number,
+            "first_to" => rounds.first_to,
+            "wins" => rounds.wins[0],
+            "losses" => rounds.wins[1],
+            "attacking" => attacking,
+            "phase" => phase,
+            "time_left" => (rounds.phase_ends - time).max(0.0),
+            "won" => rounds.result.is_some_and(|(winner, _)| winner == 0),
+            "reason" => reason,
+            "bomb" => bomb,
+            "bomb_at" => to_meters(pos),
+            "bomb_carrier" => carrier,
+            "bomb_left" => left,
+            "plan" => &GString::from(&plan),
+        }
+    }
+
+    /// `[seconds done, seconds needed]` of planting or defusing. The second is
+    /// zero if there is nothing to do here.
+    #[func]
+    fn get_work(&self) -> Vector2 {
+        let objective = self.client.level.objective.as_ref();
+        let needed = self.now.work_needed(objective, YOU).unwrap_or(0.0);
+        Vector2::new(self.now.fighters[YOU].work, needed)
+    }
+
+    /// Whose eyes you look through: your own, or a teammate's after death.
+    #[func]
+    fn get_watched(&self) -> i64 {
+        self.watched as i64
+    }
+
+    /// The bomb sites as `[name, lowest corner, highest corner]`.
+    #[func]
+    fn get_sites(&self) -> Array<VarArray> {
+        let sites = self.client.level.objective.iter().flat_map(|o| &o.sites);
+        sites
+            .map(|s| varray![s.name, to_meters(s.mins), to_meters(s.maxs)])
+            .collect()
+    }
+
+    /// Throws worth knowing on this map.
+    #[func]
+    fn get_lineups(&self) -> Array<VarDictionary> {
+        let lineups = self.client.level.objective.iter().flat_map(|o| &o.lineups);
+        lineups
+            .map(|l| {
+                vdict! {
+                    "name" => l.name,
+                    "slot" => SLOTS.iter().position(|s| *s == Slot::Grenade(l.kind)).unwrap_or(0) as i64,
+                    "from" => to_meters(l.from),
+                    "eye" => to_meters(State::at(l.from).eye()),
+                    "direction" => to_godot(l.aim.dir()),
+                    "strength" => l.strength,
+                    "lands" => to_meters(l.lands),
+                }
+            })
+            .collect()
+    }
+
+    /// Everything too tall to jump on, seen from above, for the radar.
+    #[func]
+    fn get_map_shapes(&self) -> Array<Rect2> {
+        let brushes = self.client.level.world.brushes.iter().map(|b| b.bounds());
+        brushes
+            .filter(|(low, high)| high.y > 40.0 && low.y < 60.0)
+            .map(|(low, high)| {
+                let (low, high) = (to_meters(low), to_meters(high));
+                Rect2::new(
+                    Vector2::new(low.x, low.z),
+                    Vector2::new(high.x - low.x, high.z - low.z),
+                )
+            })
+            .collect()
+    }
+
+    #[func]
+    fn get_map_half_size(&self) -> f32 {
+        self.client.level.half_size * METERS_PER_UNIT
+    }
+
+    /// Fighter indices from first to last place.
+    #[func]
+    fn get_ranking(&self) -> Array<i64> {
+        self.now.ranking().iter().map(|&i| i as i64).collect()
+    }
+
+    /// Seconds left in the match, or -1 if it has no end.
+    #[func]
+    fn get_time_left(&self) -> f64 {
+        self.now
+            .ends_at
+            .map_or(-1.0, |end| (end - self.now.time).max(0.0))
+    }
+
+    #[func]
+    fn is_match_over(&self) -> bool {
+        self.now.is_over()
+    }
+
+    /// Who hurt you last and from where, or an empty dictionary.
+    #[func]
+    fn get_last_hurt(&self) -> VarDictionary {
+        match self.now.fighters[YOU].last_hurt {
+            Some(hurt) => vdict! {
+                "by" => hurt.by as i64,
+                "at" => hurt.at,
+                "from" => to_meters(hurt.from),
+            },
+            None => VarDictionary::new(),
+        }
+    }
+
+    /// Which of the five slots is in hand: rifle, portal gun, smoke, flash,
+    /// blast.
+    #[func]
+    fn get_slot(&self) -> i64 {
+        let slot = self.now.fighters[YOU].slot;
+        SLOTS.iter().position(|s| *s == slot).unwrap_or(0) as i64
+    }
+
+    /// Grenades left: smoke, flash, blast. -1 is endless.
+    #[func]
+    fn get_grenades(&self) -> Array<i64> {
+        let left = self.now.fighters[YOU].grenades;
+        left.iter()
+            .map(|&n| if self.now.endless { -1 } else { n as i64 })
+            .collect()
+    }
+
+    /// Every portal, with the place and direction of its other end if open.
+    #[func]
+    fn get_portals(&self) -> Array<VarDictionary> {
+        let mut all = Array::new();
+        for (owner, pair) in self.now.portals.iter().enumerate() {
+            for end in 0..2 {
+                let Some(portal) = &pair[end] else { continue };
+                all.push(&vdict! {
+                    "key" => (owner * 2 + end) as i64,
+                    "owner" => owner as i64,
+                    "end" => end as i64,
+                    "open" => pair[1 - end].is_some(),
+                    "place" => portal_transform(portal),
+                    "exit" => pair[1 - end].as_ref().map_or(Transform3D::IDENTITY, portal_transform),
+                });
+            }
+        }
+        all
+    }
+
+    /// Your last portal shot as `[count, end, position, opened]`.
+    #[func]
+    fn get_portal_shot(&self) -> VarArray {
+        let you = &self.now.fighters[YOU];
+        match you.portal_shot {
+            Some((end, to, opened)) => {
+                varray![you.portal_shots as i64, end as i64, to_meters(to), opened]
+            }
+            None => varray![0, 0, Vector3::ZERO, false],
+        }
+    }
+
+    /// How many portals you have gone through.
+    #[func]
+    fn get_passages(&self) -> u32 {
+        self.now.fighters[YOU].body.passages
+    }
+
+    /// Grenades in the air as `[id, kind, position, speed]`.
+    #[func]
+    fn get_flying(&self) -> Array<VarArray> {
+        let flying = self.now.flying.iter();
+        flying
+            .map(|g| varray![g.id as i64, g.kind as i64, to_meters(g.pos), g.vel.length()])
+            .collect()
+    }
+
+    /// Flashes and blasts that just went off, as `[id, kind, position]`.
+    #[func]
+    fn get_bangs(&self) -> Array<VarArray> {
+        let bangs = self.now.bangs.iter();
+        bangs
+            .map(|b| varray![b.id as i64, b.kind as i64, to_meters(b.pos)])
+            .collect()
+    }
+
+    /// Smokes as `[id, spread in meters, share still there]`.
+    #[func]
+    fn get_smokes(&self) -> Array<VarArray> {
+        let smokes = self.now.smokes.iter();
+        smokes
+            .map(|s| {
+                let age = s.age(self.now.time);
+                let left = ((SMOKE_SECONDS - age) / 2.0).clamp(0.0, 1.0);
+                varray![s.id as i64, Smoke::front(age) * METERS_PER_UNIT, left]
+            })
+            .collect()
+    }
+
+    /// Where the current smokes went off.
+    #[func]
+    fn get_smoke_spots(&self) -> PackedVector3Array {
+        self.now.smokes.iter().map(|s| to_meters(s.pos)).collect()
+    }
+
+    /// The space a smoke fills, as slices of a 3D texture. Red says whether
+    /// there is smoke, green how far it had to travel, up to `reach` meters.
+    #[func]
+    fn get_smoke_volume(&self, id: i64) -> VarDictionary {
+        let Some(smoke) = self.now.smokes.iter().find(|s| s.id as i64 == id) else {
+            return VarDictionary::new();
+        };
+        let cells = &smoke.cloud.cells;
+        let low = cells
+            .keys()
+            .copied()
+            .reduce(|a, b| a.min(b))
+            .unwrap_or_default()
+            - 1;
+        let high = cells
+            .keys()
+            .copied()
+            .reduce(|a, b| a.max(b))
+            .unwrap_or_default()
+            + 1;
+        let size = high - low + 1;
+        let reach = cells.values().copied().fold(1.0f32, f32::max);
+        let mut slices = Array::<Gd<Image>>::new();
+        for z in 0..size.z {
+            let mut bytes = PackedByteArray::new();
+            for y in 0..size.y {
+                for x in 0..size.x {
+                    let cell = low + sim::grenade::cell(x, y, z);
+                    let far = cells.get(&cell).map(|d| (d / reach * 255.0) as u8);
+                    // Smoke reaches into walls and floors, which hide it, so it
+                    // doesn't thin out in front of them.
+                    let inside_wall = || {
+                        let touches =
+                            sim::grenade::neighbors().any(|n| cells.contains_key(&(cell + n)));
+                        touches && !self.client.level.world.is_open(cell_center(cell))
+                    };
+                    let full = far.is_some() || inside_wall();
+                    bytes.push(if full { 255 } else { 0 });
+                    // Empty cubes borrow a neighbor's distance, so blending
+                    // between cubes doesn't tear the edge of the smoke.
+                    let near = || {
+                        let around =
+                            sim::grenade::neighbors().filter_map(|n| cells.get(&(cell + n)));
+                        around.copied().fold(reach, f32::min) / reach * 255.0
+                    };
+                    bytes.push(far.unwrap_or_else(|| near() as u8));
+                }
+            }
+            let image = Image::create_from_data(size.x, size.y, false, Format::RG8, &bytes);
+            slices.push(&image.expect("valid smoke image"));
+        }
+        let corner = cell_center(low) - sim::Vec3::splat(CELL / 2.0);
+        vdict! {
+            "corner" => to_meters(corner),
+            "size" => to_meters(size.as_vec3() * CELL),
+            "cells" => Vector3i::new(size.x, size.y, size.z),
+            "reach" => reach * METERS_PER_UNIT,
+            "slices" => &slices,
+        }
+    }
+
+    /// Where blasts have pushed smoke aside, as `[position, share left]`.
+    #[func]
+    fn get_smoke_gaps(&self) -> Array<VarArray> {
+        let gaps = self.now.gaps.iter();
+        gaps.map(|g| {
+            let left = ((g.until - self.now.time) as f32 / 0.8).clamp(0.0, 1.0);
+            varray![to_meters(g.center), left]
+        })
+        .collect()
+    }
+
+    /// From 0, seeing normally, to 1, all white.
+    #[func]
+    fn get_blindness(&self) -> f32 {
+        let you = &self.now.fighters[YOU];
+        let left = (you.blind_until - self.now.time) as f32;
+        (left / 1.6).clamp(0.0, 1.0).powf(0.7)
+    }
+
+    /// The path the grenade in hand would take while its pin is pulled.
+    /// Jumps in it are portals.
+    #[func]
+    fn get_throw_preview(&self) -> PackedVector3Array {
+        if !self.client.is_pin_pulled() {
+            return PackedVector3Array::new();
+        }
+        self.client
+            .preview_throw(&self.now)
+            .into_iter()
+            .map(to_meters)
+            .collect()
+    }
+
+    #[func]
+    fn is_pin_pulled(&self) -> bool {
+        self.client.is_pin_pulled()
+    }
+
+    /// Whether this is practice, where grenades are endless.
+    #[func]
+    fn is_practice(&self) -> bool {
+        self.now.endless
     }
 
     #[func]
@@ -177,45 +658,59 @@ impl Player {
 
     /// The hittable body boxes, as `[center, size]` in meters from the feet.
     #[func]
-    fn get_target_boxes() -> Array<VarArray> {
-        let boxes = target::BOXES.iter();
+    fn get_body_boxes() -> Array<VarArray> {
+        let boxes = body::BOXES.iter();
         boxes
             .map(|(_, a, b)| varray![to_meters((*a + *b) / 2.0), to_meters(*b - *a)])
             .collect()
     }
 
     #[func]
-    fn get_target_head_center() -> Vector3 {
-        to_meters(target::HEAD_CENTER)
+    fn get_head_center() -> Vector3 {
+        to_meters(body::HEAD_CENTER)
     }
 
     #[func]
-    fn get_target_head_radius() -> f32 {
-        target::HEAD_RADIUS * crate::METERS_PER_UNIT
+    fn get_head_radius() -> f32 {
+        body::HEAD_RADIUS * METERS_PER_UNIT
     }
 
     /// One `[name, min, max]` array per adjustable value.
     #[func]
     fn get_tuning_fields(&self) -> Array<VarArray> {
-        Tuning::FIELDS
-            .iter()
+        let fields = Tuning::FIELDS.iter().chain(BotSkill::FIELDS);
+        fields
             .map(|&(name, min, max)| varray![name, min, max])
             .collect()
     }
 
     #[func]
     fn get_tuning(&self, name: GString) -> f32 {
-        self.client
+        let name = name.to_string();
+        let value = self
+            .client
             .tuning
-            .get(&name.to_string())
-            .unwrap_or(f32::NAN)
+            .get(&name)
+            .or(self.client.bot_skill.get(&name));
+        value.unwrap_or(f32::NAN)
     }
 
     #[func]
     fn set_tuning(&mut self, name: GString, value: f32) {
-        if !self.client.tuning.set(&name.to_string(), value) {
+        let field = name.to_string();
+        if !self.client.tuning.set(&field, value) && !self.client.bot_skill.set(&field, value) {
             godot_warn!("unknown tuning value: {name}");
         }
+    }
+
+    /// 0 is easy, 1 normal, 2 hard.
+    #[func]
+    fn set_difficulty(&mut self, level: u32) {
+        self.client.bot_skill = match level {
+            0 => BotSkill::easy(),
+            1 => BotSkill::default(),
+            _ => BotSkill::hard(),
+        };
     }
 
     #[func]
@@ -226,57 +721,142 @@ impl Player {
     #[func]
     fn reset_tuning(&mut self) {
         self.client.tuning = Tuning::default();
+        self.client.bot_skill = BotSkill::default();
+    }
+
+    /// After death in a round, look on through a living teammate.
+    fn choose_watched(&mut self) {
+        let you = &self.now.fighters[YOU];
+        let just_died = you.last_hurt.is_some_and(|h| self.now.time - h.at < 1.5);
+        if you.is_alive() || you.team.is_none() || self.now.is_over() {
+            self.watched = YOU;
+        } else if !self.now.fighters[self.watched].is_alive() && !just_died {
+            self.watch_next();
+        }
+    }
+
+    fn watch_next(&mut self) {
+        let count = self.now.fighters.len();
+        let others = (1..=count).map(|i| (self.watched + i) % count);
+        let mut mates =
+            others.filter(|&i| self.now.fighters[i].is_alive() && !self.now.are_enemies(YOU, i));
+        if let Some(next) = mates.next() {
+            self.watched = next;
+            self.last_drawn = None;
+        }
     }
 
     fn place_camera(&mut self, delta: f32) {
-        let player = self.now.player;
+        let you = &self.now.fighters[self.watched];
+        let body = you.body;
+        let passed = self
+            .last_drawn
+            .is_some_and(|last| last.passages != body.passages);
         // Stairs move the feet instantly; let the camera glide instead.
         if let Some(last) = self.last_drawn
             && last.on_ground
-            && player.on_ground
+            && body.on_ground
+            && !passed
         {
-            let rise = player.pos.y - last.pos.y;
-            let walkable_rise = player.speed().max(last.speed()) * delta * 1.1 + 0.5;
+            let rise = body.pos.y - last.pos.y;
+            let walkable_rise = body.speed().max(last.speed()) * delta * 1.1 + 0.5;
             if rise.abs() > walkable_rise {
                 self.stair_offset = (self.stair_offset - rise).clamp(-24.0, 24.0);
             }
         }
         self.stair_offset *= (-STAIR_SMOOTHING * delta).exp();
-        self.last_drawn = Some(player);
+        self.last_drawn = Some(body);
 
-        let eye = player.eye() + sim::Vec3::Y * self.stair_offset;
-        let view = self
-            .client
-            .aim
-            .offset(self.now.rifle.punch * self.client.tuning.camera_recoil);
+        let mut eye = body.eye() + sim::Vec3::Y * self.stair_offset;
+        let aim = if self.watched == YOU {
+            self.client.aim.turned(body.turn)
+        } else {
+            you.aim
+        };
+        let view = aim.offset(you.rifle.punch * self.client.tuning.camera_recoil);
+        let mut roll = 0.0;
+        if !you.is_alive() {
+            // Slump to the floor.
+            let since = (self.now.time - you.last_hurt.map_or(0.0, |h| h.at)) as f32;
+            let fallen = 1.0 - (-7.0 * since.max(0.0)).exp();
+            eye.y -= (body.eye_height - 12.0) * fallen;
+            roll = 0.5 * fallen;
+        }
+        let basis = Basis::from_euler(EulerOrder::YXZ, Vector3::new(view.pitch, view.yaw, roll));
+
+        // Between walls the view carries over exactly. Through floors and
+        // ceilings it arrives tilted, and then swings upright.
+        self.tilt = self
+            .tilt
+            .slerp(Quaternion::IDENTITY, 1.0 - (-LEVEL_OUT * delta).exp());
+        self.slide *= (-LEVEL_OUT * delta).exp();
+        if let Some((entry, exit)) = body.last_door.filter(|_| passed)
+            && (entry.normal.y != 0.0 || exit.normal.y != 0.0)
+        {
+            let old = self.last_basis;
+            let carry =
+                |v: Vector3| to_godot(entry.carry_dir(&exit, sim::Vec3::new(v.x, v.y, v.z)));
+            let arrived =
+                Basis::from_cols(carry(old.col_a()), carry(old.col_b()), carry(old.col_c()));
+            self.tilt = (basis.transposed() * arrived).get_quaternion().normalized();
+            let slide = entry.carry_point(&exit, self.last_eye) - eye;
+            self.slide = slide.clamp_length_max(60.0);
+        }
+        let basis = basis * Basis::from_quaternion(self.tilt);
+        let eye = eye + self.slide;
+        self.last_eye = eye;
+        self.last_basis = basis;
+
         let mut camera = self.base().get_node_as::<Camera3D>("Camera");
-        camera.set_position(to_meters(eye));
-        camera.set_rotation(Vector3::new(view.pitch, view.yaw, 0.0));
+        camera.set_transform(Transform3D::new(basis, to_meters(eye)));
     }
 }
 
+/// Right, up and out of the wall, in meters.
+fn portal_transform(portal: &Portal) -> Transform3D {
+    let basis = Basis::from_cols(
+        to_godot(portal.right()),
+        to_godot(portal.up),
+        to_godot(portal.normal),
+    );
+    Transform3D::new(basis, to_meters(portal.center))
+}
+
 fn read_keys() -> Keys {
-    let keys = godot::classes::Input::singleton();
-    let down = |key| keys.is_physical_key_pressed(key);
+    let input = godot::classes::Input::singleton();
+    let down = |action: &str| input.is_action_pressed(action);
     let axis = |minus, plus| down(plus) as i8 as f32 - down(minus) as i8 as f32;
     Keys {
-        forward: axis(Key::S, Key::W),
-        side: axis(Key::A, Key::D),
-        jump: down(Key::SPACE),
-        duck: down(Key::CTRL),
-        walk: down(Key::SHIFT),
+        forward: axis("back", "forward"),
+        side: axis("left", "right"),
+        jump: down("jump"),
+        duck: down("duck"),
+        walk: down("walk"),
+        using: down("use"),
     }
 }
 
 fn describe(shot: &Shot) -> VarDictionary {
+    // Start and end of each straight piece; portals join them.
+    let ends = shot.legs.iter().flat_map(|leg| [leg.from, leg.to]);
+    let legs: PackedVector3Array = ends.map(to_meters).collect();
     let mut info = vdict! {
-        "from" => to_meters(shot.from),
-        "to" => to_meters(shot.to),
-        "normal" => Vector3::new(shot.normal.x, shot.normal.y, shot.normal.z),
+        "shooter" => shot.shooter as i64,
+        "from" => to_meters(shot.from()),
+        "to" => to_meters(shot.to()),
+        "legs" => &legs,
+        "normal" => to_godot(shot.normal),
         "target" => -1,
+        "fighter" => -1,
+        "damage" => 0.0,
+        "part" => "",
+        "killed" => false,
     };
     if let Some(hit) = shot.hit {
-        info.set("target", hit.target as i64);
+        match hit.victim {
+            Victim::Target(i) => info.set("target", i as i64),
+            Victim::Fighter(i) => info.set("fighter", i as i64),
+        }
         info.set("part", hit.part.name());
         info.set("damage", hit.damage);
         info.set("killed", hit.killed);

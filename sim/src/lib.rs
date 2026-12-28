@@ -5,19 +5,30 @@
 //! Y is up and a yaw of zero faces -Z.
 
 pub mod arena;
+pub mod body;
+pub mod bot;
 pub mod client;
+pub mod depot;
 pub mod game;
+pub mod grenade;
 pub mod movement;
+pub mod nav;
+pub mod portal;
+pub mod random;
 pub mod rifle;
+pub mod rounds;
+pub mod tactics;
 pub mod target;
 pub mod tuning;
 pub mod world;
 
+pub use arena::Level;
 pub use client::{Client, Keys};
 pub use game::{Game, Shot};
 pub use glam::Vec3;
 pub use movement::{Input, State, step};
-pub use tuning::Tuning;
+pub use portal::Space;
+pub use tuning::{BotSkill, Tuning};
 pub use world::{Brush, Hull, Trace, World};
 
 pub const TICK_RATE: u32 = 128;

@@ -76,6 +76,37 @@ impl Brush {
         ])
     }
 
+    /// A solid box for collision only, without faces to draw.
+    pub fn block(mins: Vec3, maxs: Vec3) -> Self {
+        let sides = [Vec3::X, Vec3::Y, Vec3::Z].into_iter().flat_map(|axis| {
+            [(axis, maxs), (-axis, mins)].map(|(normal, corner)| Plane {
+                normal,
+                dist: normal.dot(corner),
+            })
+        });
+        Self {
+            planes: sides.collect(),
+            faces: Vec::new(),
+            mins,
+            maxs,
+        }
+    }
+
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        (self.mins, self.maxs)
+    }
+
+    /// The same brush turned half way around the middle of the map.
+    pub fn turned_around(&self) -> Self {
+        let turn = |v: &Vec3| Vec3::new(-v.x, v.y, -v.z);
+        Self::from_faces(
+            self.faces
+                .iter()
+                .map(|face| face.iter().map(turn).collect())
+                .collect(),
+        )
+    }
+
     /// Builds a brush from the polygons of a convex solid, in any winding.
     ///
     /// The bounding-box planes added here are enough to sweep boxes against
@@ -141,6 +172,16 @@ pub struct World {
 
 impl World {
     pub fn trace(&self, start: Vec3, end: Vec3, hull: Hull) -> Trace {
+        Self::trace_brushes(self.brushes.iter(), start, end, hull)
+    }
+
+    /// Traces against a choice of brushes.
+    pub fn trace_brushes<'a>(
+        brushes: impl Iterator<Item = &'a Brush>,
+        start: Vec3,
+        end: Vec3,
+        hull: Hull,
+    ) -> Trace {
         let mut trace = Trace {
             fraction: 1.0,
             end,
@@ -149,7 +190,7 @@ impl World {
         };
         let sweep_mins = start.min(end) + hull.mins - Vec3::ONE;
         let sweep_maxs = start.max(end) + hull.maxs + Vec3::ONE;
-        for brush in &self.brushes {
+        for brush in brushes {
             if brush.mins.cmple(sweep_maxs).all() && brush.maxs.cmpge(sweep_mins).all() {
                 clip_to_brush(&mut trace, brush, start, end, hull);
             }
@@ -158,6 +199,29 @@ impl World {
             trace.end = start + (end - start) * trace.fraction;
         }
         trace
+    }
+
+    /// Whether nothing solid lies between two points.
+    pub fn is_clear(&self, a: Vec3, b: Vec3) -> bool {
+        !self
+            .trace(
+                a,
+                b,
+                Hull {
+                    mins: Vec3::ZERO,
+                    maxs: Vec3::ZERO,
+                },
+            )
+            .hit()
+    }
+
+    /// Whether a point is outside of everything solid.
+    pub fn is_open(&self, point: Vec3) -> bool {
+        let none = Hull {
+            mins: Vec3::ZERO,
+            maxs: Vec3::ZERO,
+        };
+        self.is_free(point, none)
     }
 
     pub fn is_free(&self, pos: Vec3, hull: Hull) -> bool {

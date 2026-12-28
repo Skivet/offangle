@@ -1,0 +1,12 @@
+shader_type spatial;
+render_mode unshaded, cull_front, shadows_disabled;
+
+// The inside of a shallow tube set into the wall. Every point of it shows the
+// picture of the exit camera at the same place on the screen, so its shape is
+// invisible, and stepping through never clips.
+
+uniform sampler2D view : source_color, filter_linear, repeat_disable;
+
+void fragment() {
+	ALBEDO = texture(view, SCREEN_UV).rgb;
+}

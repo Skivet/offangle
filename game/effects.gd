@@ -6,7 +6,8 @@ const TRACER_SPEED := 450.0
 const TRACER_LENGTH := 4.0
 
 @onready var player: Player = $"../Player"
-@onready var muzzle_holder: Node3D = $"../Player/Camera/Viewmodel"
+@onready var viewmodel: Node3D = $"../Player/Camera/Viewmodel"
+@onready var fighters: Node3D = $"../Fighters"
 
 var holes := MultiMesh.new()
 var next_hole := 0
@@ -28,6 +29,7 @@ func _ready() -> void:
 	_build_tracers()
 	_build_sparks()
 	player.shot.connect(_on_shot)
+	player.game_started.connect(clear_holes)
 
 
 func _process(delta: float) -> void:
@@ -44,22 +46,33 @@ func _process(delta: float) -> void:
 		_place_tracer(tracer, travelled)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if event.is_pressed() and event.physical_keycode == KEY_C:
-		holes.visible_instance_count = 0
-		next_hole = 0
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("clear_holes"):
+		clear_holes()
+
+
+func clear_holes() -> void:
+	holes.visible_instance_count = 0
+	next_hole = 0
 
 
 func _on_shot(info: Dictionary) -> void:
-	shot_sound.pitch_scale = randf_range(0.97, 1.03)
-	shot_sound.play()
-	_fire_tracer(muzzle_holder.muzzle.global_position, info.to)
+	var yours: bool = info.shooter == 0
+	if yours:
+		shot_sound.pitch_scale = randf_range(0.97, 1.03)
+		shot_sound.play()
+	for i in range(0, info.legs.size(), 2):
+		var start: Vector3 = info.legs[i]
+		if i == 0:
+			start = viewmodel.muzzle.global_position if yours else fighters.muzzle(info.shooter)
+		_fire_tracer(start, info.legs[i + 1])
 
-	if info.target >= 0:
-		(headshot_sound if info.part == "head" else hit_sound).play()
-		if info.killed:
-			kill_sound.play()
-		_spark(info.to, (info.from - info.to).normalized(), Color(1.0, 0.45, 0.3))
+	if info.target >= 0 or info.fighter >= 0:
+		if yours and info.damage > 0.0:
+			(headshot_sound if info.part == "head" else hit_sound).play()
+			if info.killed:
+				kill_sound.play()
+		_spark(info.to, (info.legs[-2] - info.to).normalized(), Color(1.0, 0.45, 0.3))
 	elif info.normal != Vector3.ZERO:
 		_add_hole(info.to, info.normal)
 		_spark(info.to, info.normal, Color(1.0, 0.85, 0.6))
@@ -139,6 +152,8 @@ func _build_tracers() -> void:
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	material.albedo_color = Color(1.0, 0.8, 0.45, 0.55)
+	# Drawn before smoke, which then covers it.
+	material.render_priority = -1
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(0.012, 0.012, 1.0)
 	for i in 12:

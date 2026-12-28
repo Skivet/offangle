@@ -1,0 +1,346 @@
+extends ScaledLayer
+## Main menu, pause menu and settings.
+
+const ACCENT := Color(1.0, 0.62, 0.2)
+
+@onready var player: Player = $"../Player"
+@onready var tuning: ScaledLayer = $"../Tuning"
+
+var shade := ColorRect.new()
+var side := VBoxContainer.new()
+var page := PanelContainer.new()
+var in_game := false
+var restart := Callable()
+var was_over := false
+## The action waiting for a new key, if any.
+var binding := ""
+var binding_button: Button
+
+
+func _ready() -> void:
+	root.theme = _theme()
+	shade.color = Color(0.04, 0.05, 0.07, 0.72)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(shade)
+	side.position = Vector2(110, 150)
+	side.custom_minimum_size.x = 360
+	side.add_theme_constant_override("separation", 10)
+	root.add_child(side)
+	page.position = Vector2(560, 150)
+	page.custom_minimum_size = Vector2(860, 0)
+	page.add_theme_stylebox_override("panel", box(Color(0.08, 0.09, 0.12, 0.92), 32, 12))
+	root.add_child(page)
+
+	Settings.changed.connect(_apply_settings)
+	_apply_settings()
+	player.start_practice()
+	open()
+
+
+func open() -> void:
+	player.paused = true
+	tuning.close()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	root.show()
+	page.hide()
+	_fill_side()
+
+
+func resume() -> void:
+	binding = ""
+	root.hide()
+	player.paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func play(start: Callable) -> void:
+	restart = start
+	in_game = true
+	was_over = false
+	start.call()
+	resume()
+
+
+func _process(_delta: float) -> void:
+	if in_game and player.is_match_over() and not was_over:
+		was_over = true
+		open()
+
+
+func _input(event: InputEvent) -> void:
+	if binding:
+		_take_bind(event)
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
+		if root.visible and page.visible:
+			page.hide()
+		elif not root.visible:
+			open()
+		elif in_game and not was_over:
+			resume()
+		get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("return_to_spawn") and not player.paused and player.get_time_left() < 0.0:
+		player.return_to_spawn()
+
+
+func _fill_side() -> void:
+	_clear(side)
+	var title := label(58)
+	title.text = "ARCADE\nSHOOTER"
+	title.add_theme_constant_override("line_spacing", -14)
+	side.add_child(title)
+	_space(side, 26)
+	if was_over:
+		side.add_child(_button("Play again", func() -> void: play(restart), true))
+	elif in_game:
+		side.add_child(_button("Resume", resume, true))
+	side.add_child(_button("Bomb rounds", _show_rounds, not in_game))
+	side.add_child(_button("Deathmatch", _show_deathmatch))
+	side.add_child(_button("Practice range", func() -> void: play(player.start_practice)))
+	side.add_child(_button("Practice throws", func() -> void: play(player.start_throw_practice)))
+	side.add_child(_button("Settings", _show_settings))
+	_space(side, 26)
+	side.add_child(_button("Quit", func() -> void: get_tree().quit()))
+
+
+func _show_rounds() -> void:
+	var rows := _new_page("Bomb rounds", "Attackers plant the bomb at A or B, defenders stop them. No respawns until\nthe next round, and the teams swap sides at half time.")
+	_number(rows, "Players per team", "team_size", 1, 5, 1, "%d")
+	_choice(rows, "Difficulty", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
+	_choice(rows, "First to", "first_to", ["4 rounds", "7 rounds", "13 rounds"], [4, 7, 13])
+	_space(rows, 16)
+	var start := func(watch: bool) -> void:
+		play(func() -> void:
+			player.set_difficulty(Settings.values.difficulty)
+			player.start_rounds(Settings.values.team_size, Settings.values.first_to, watch))
+	rows.add_child(_button("Start", start.bind(false), true))
+	rows.add_child(_button("Just watch the bots", start.bind(true)))
+
+
+func _show_deathmatch() -> void:
+	var rows := _new_page("Deathmatch", "Everyone against everyone. Most kills when the time runs out wins.")
+	_number(rows, "Bots", "bots", 1, 9, 1, "%d")
+	_choice(rows, "Difficulty", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
+	_number(rows, "Minutes", "minutes", 1, 20, 1, "%d")
+	_space(rows, 16)
+	rows.add_child(_button("Start", func() -> void:
+		play(func() -> void:
+			player.set_difficulty(Settings.values.difficulty)
+			player.start_deathmatch(Settings.values.bots, Settings.values.minutes * 60.0)), true))
+
+
+func _show_settings(tab := "Controls") -> void:
+	var rows := _new_page("Settings")
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 10)
+	for title: String in ["Controls", "Crosshair", "Video", "Sound"]:
+		var button := _button(title, func() -> void: _show_settings(title), title == tab)
+		button.custom_minimum_size = Vector2(150, 0)
+		button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tabs.add_child(button)
+	rows.add_child(tabs)
+	_space(rows, 8)
+	match tab:
+		"Controls":
+			_number(rows, "Mouse sensitivity (same as CS)", "sensitivity", 0.1, 8.0, 0.01, "%.2f")
+			_space(rows, 4)
+			var keys := GridContainer.new()
+			keys.columns = 2
+			keys.add_theme_constant_override("h_separation", 24)
+			keys.add_theme_constant_override("v_separation", 6)
+			for action: Array in Settings.ACTIONS:
+				keys.add_child(_bind_row(action[0], action[1]))
+			rows.add_child(keys)
+		"Crosshair":
+			var preview := PanelContainer.new()
+			preview.custom_minimum_size.y = 130
+			preview.add_theme_stylebox_override("panel", box(Color(0.42, 0.46, 0.52), 0))
+			var crosshair := Control.new()
+			crosshair.set_script(load("res://crosshair.gd"))
+			preview.add_child(crosshair)
+			rows.add_child(preview)
+			_number(rows, "Length", "crosshair_size", 0, 30, 1, "%d")
+			_number(rows, "Gap", "crosshair_gap", 0, 20, 1, "%d")
+			_number(rows, "Thickness", "crosshair_thickness", 1, 8, 1, "%d")
+			_toggle(rows, "Center dot", "crosshair_dot")
+			_toggle(rows, "Dark outline", "crosshair_outline")
+			_choice(rows, "Color", "crosshair_color", ["Green", "Cyan", "Yellow", "Pink", "White"], [
+				Color(0.2, 1.0, 0.4), Color(0.2, 0.95, 1.0), Color(1.0, 0.95, 0.2),
+				Color(1.0, 0.35, 0.8), Color.WHITE])
+		"Video":
+			_number(rows, "Field of view (CS uses 90)", "fov", 70, 120, 1, "%d")
+			_toggle(rows, "Fullscreen", "fullscreen")
+			_choice(rows, "Frame cap", "max_fps", ["158", "240", "400", "None"], [158, 240, 400, 0])
+			_toggle(rows, "Vsync (adds input delay)", "vsync")
+			_choice(rows, "Antialiasing", "antialiasing", ["Off", "2x", "4x", "8x"], [0, 1, 2, 3])
+			_choice(rows, "Portal picture quality", "portal_quality", ["Low", "Medium", "Full"], [0.5, 0.75, 1.0])
+			_number(rows, "Gun movement while running", "view_bob", 0.0, 1.5, 0.05, "%.2f")
+			_toggle(rows, "Show speed, spread and fps", "show_stats")
+		"Sound":
+			_number(rows, "Volume", "volume", 0.0, 1.0, 0.01, "%.2f")
+	_space(rows, 12)
+	rows.add_child(_button("Reset all settings", func() -> void:
+		Settings.reset()
+		_show_settings(tab)))
+
+
+func _apply_settings() -> void:
+	player.sensitivity = Settings.values.sensitivity
+	player.get_node("Camera").fov = Settings.vertical_fov()
+
+
+func _take_bind(event: InputEvent) -> void:
+	var code := 0
+	if event is InputEventKey and event.pressed:
+		code = event.physical_keycode
+	elif event is InputEventMouseButton and event.pressed:
+		code = -event.button_index
+	if code == 0:
+		return
+	get_viewport().set_input_as_handled()
+	if code != KEY_ESCAPE:
+		Settings.bind(binding, code)
+	binding = ""
+	_show_settings("Controls")
+
+
+# Building blocks.
+
+func _new_page(title: String, subtitle := "") -> VBoxContainer:
+	_clear(page)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 12)
+	var heading := label(34)
+	heading.text = title
+	rows.add_child(heading)
+	if subtitle:
+		var text := label(19, Color(1, 1, 1, 0.65))
+		text.text = subtitle
+		rows.add_child(text)
+	_space(rows, 8)
+	page.add_child(rows)
+	page.reset_size()
+	page.show()
+	return rows
+
+
+func _clear(parent: Node) -> void:
+	for child in parent.get_children():
+		parent.remove_child(child)
+		child.queue_free()
+
+
+func _space(parent: Node, height: float) -> void:
+	var space := Control.new()
+	space.custom_minimum_size.y = height
+	parent.add_child(space)
+
+
+func _button(text: String, action: Callable, strong := false) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.pressed.connect(action)
+	if strong:
+		button.add_theme_stylebox_override("normal", box(ACCENT, 14))
+		button.add_theme_stylebox_override("hover", box(ACCENT.lightened(0.2), 14))
+		button.add_theme_color_override("font_color", Color(0.08, 0.06, 0.03))
+		button.add_theme_color_override("font_hover_color", Color(0.08, 0.06, 0.03))
+	return button
+
+
+func _row(parent: Node, title: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	var text := label(21)
+	text.text = title
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(text)
+	parent.add_child(row)
+	return row
+
+
+func _number(parent: Node, title: String, key: String, low: float, high: float, step: float, format: String) -> void:
+	var row := _row(parent, title)
+	var slider := HSlider.new()
+	slider.min_value = low
+	slider.max_value = high
+	slider.step = step
+	slider.value = Settings.values[key]
+	slider.custom_minimum_size.x = 300
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var entry := LineEdit.new()
+	entry.text = format % Settings.values[key]
+	entry.custom_minimum_size.x = 84
+	entry.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	slider.value_changed.connect(func(value: float) -> void:
+		Settings.put(key, value)
+		entry.text = format % value)
+	# Exact values, such as a sensitivity copied from CS, can be typed.
+	var accept := func(_text := "") -> void:
+		if entry.text.is_valid_float():
+			slider.value = entry.text.to_float()
+		entry.text = format % slider.value
+	entry.text_submitted.connect(accept)
+	entry.focus_exited.connect(accept)
+	row.add_child(slider)
+	row.add_child(entry)
+
+
+func _toggle(parent: Node, title: String, key: String) -> void:
+	var row := _row(parent, title)
+	var check := CheckButton.new()
+	check.button_pressed = Settings.values[key]
+	check.toggled.connect(func(on: bool) -> void: Settings.put(key, on))
+	row.add_child(check)
+
+
+func _choice(parent: Node, title: String, key: String, names: Array, options: Array) -> void:
+	var row := _row(parent, title)
+	var picker := OptionButton.new()
+	picker.custom_minimum_size.x = 200
+	for text: String in names:
+		picker.add_item(text)
+	picker.selected = options.find(Settings.values[key])
+	picker.item_selected.connect(func(index: int) -> void: Settings.put(key, options[index]))
+	row.add_child(picker)
+
+
+func _bind_row(action: String, title: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	var text := label(18)
+	text.text = title
+	text.custom_minimum_size.x = 200
+	row.add_child(text)
+	var button := Button.new()
+	button.text = Settings.bind_name(action)
+	button.custom_minimum_size.x = 180
+	button.add_theme_font_size_override("font_size", 17)
+	button.add_theme_stylebox_override("normal", box(Color(1, 1, 1, 0.08), 6))
+	button.pressed.connect(func() -> void:
+		binding = action
+		button.text = "press a key")
+	row.add_child(button)
+	return row
+
+
+func _theme() -> Theme:
+	var theme := Theme.new()
+	theme.default_font_size = 21
+	theme.set_stylebox("normal", "Button", box(Color(1, 1, 1, 0.07), 14))
+	theme.set_stylebox("hover", "Button", box(Color(1, 1, 1, 0.16), 14))
+	theme.set_stylebox("pressed", "Button", box(Color(ACCENT, 0.5), 14))
+	theme.set_stylebox("focus", "Button", StyleBoxEmpty.new())
+	theme.set_stylebox("normal", "OptionButton", box(Color(1, 1, 1, 0.08), 8))
+	theme.set_stylebox("hover", "OptionButton", box(Color(1, 1, 1, 0.16), 8))
+	theme.set_stylebox("normal", "LineEdit", box(Color(0, 0, 0, 0.35), 6))
+	var bar := box(Color(1, 1, 1, 0.14), 0, 3)
+	bar.content_margin_top = 3
+	bar.content_margin_bottom = 3
+	theme.set_stylebox("slider", "HSlider", bar)
+	var filled := box(ACCENT, 0, 3)
+	theme.set_stylebox("grabber_area", "HSlider", filled)
+	theme.set_stylebox("grabber_area_highlight", "HSlider", filled)
+	return theme

@@ -1,0 +1,236 @@
+extends Node3D
+## Draws portals. An open one shows a live picture from a camera placed behind
+## its exit, exactly as your own eye would be.
+
+const COLORS := [Color(0.15, 0.55, 1.0), Color(1.0, 0.5, 0.08)]
+const HALF := Vector2(32, 56) * 0.0254
+const DEPTH := 0.3
+
+# Render layers. The main camera sees LIVE, portal cameras see FLAT and SELF.
+const SELF_LAYER := 11
+const FLAT_LAYER := 12
+const LIVE_LAYER := 13
+## Each portal camera also has a layer of its own, which tells the walls'
+## shader what to leave out.
+const FIRST_CAMERA_LAYER := 14
+const CAMERAS := 6
+
+@onready var player: Player = $"../Player"
+@onready var camera: Camera3D = $"../Player/Camera"
+@onready var walls: ShaderMaterial = $"../Arena".surface
+
+var shown := {}
+var cameras: Array[Dictionary] = []
+var last_shot := 0
+var last_passages := 0
+var shoot_sound: AudioStreamPlayer
+var fail_sound: AudioStreamPlayer
+var pass_sound: AudioStreamPlayer
+
+
+func _ready() -> void:
+	# After the player has moved the camera, before anything is drawn.
+	process_priority = 10
+	for i in CAMERAS:
+		var viewport := SubViewport.new()
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		viewport.audio_listener_enable_3d = false
+		var eye := Camera3D.new()
+		eye.cull_mask = (1 << 10) - 1
+		eye.set_cull_mask_value(SELF_LAYER, true)
+		eye.set_cull_mask_value(FLAT_LAYER, true)
+		eye.set_cull_mask_value(FIRST_CAMERA_LAYER + i, true)
+		viewport.add_child(eye)
+		add_child(viewport)
+		eye.current = true
+		cameras.append({"viewport": viewport, "eye": eye})
+	camera.cull_mask = (1 << 10) - 1
+	camera.set_cull_mask_value(LIVE_LAYER, true)
+	shoot_sound = _sound("portal", -9.0)
+	fail_sound = _sound("portal_fail", -9.0)
+	pass_sound = _sound("portal_pass", -7.0)
+	player.game_started.connect(func() -> void:
+		last_shot = 0
+		last_passages = 0)
+
+
+func _process(delta: float) -> void:
+	var portals := player.get_portals()
+	var present := {}
+	for portal in portals:
+		present[portal.key] = true
+		if not shown.has(portal.key):
+			shown[portal.key] = _build(COLORS[portal.end])
+		_update(shown[portal.key], portal, delta)
+	for key: int in shown.keys():
+		if not present.has(key):
+			shown[key].root.queue_free()
+			shown.erase(key)
+
+	_cut_holes(portals)
+	_aim_cameras(portals)
+	_play_sounds()
+
+
+func _update(view: Dictionary, portal: Dictionary, delta: float) -> void:
+	var root: Node3D = view.root
+	var place: Transform3D = portal.place
+	if not root.transform.is_equal_approx(place):
+		root.transform = place
+		view.opened = 0.0
+	view.opened = minf(view.opened + delta / 0.18, 1.0)
+	view.rim_material.set_shader_parameter("opened", view.opened)
+	view.rim.scale = Vector3.ONE * lerpf(0.5, 1.0, ease(view.opened, 0.3))
+	view.tube.visible = portal.open
+	# A closed portal is the same flat swirl for everyone.
+	view.flat.set_layer_mask_value(LIVE_LAYER, not portal.open)
+
+
+func _cut_holes(portals: Array) -> void:
+	var centers := PackedVector3Array()
+	var rights := PackedVector3Array()
+	var ups := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for portal: Dictionary in portals:
+		if portal.open and centers.size() < 24:
+			var place: Transform3D = portal.place
+			centers.append(place.origin)
+			rights.append(place.basis.x / HALF.x)
+			ups.append(place.basis.y / HALF.y)
+			normals.append(place.basis.z)
+	walls.set_shader_parameter("hole_count", centers.size())
+	if not centers.is_empty():
+		walls.set_shader_parameter("hole_center", centers)
+		walls.set_shader_parameter("hole_right", rights)
+		walls.set_shader_parameter("hole_up", ups)
+		walls.set_shader_parameter("hole_normal", normals)
+
+
+## Gives a camera to each open portal in view, nearest first.
+func _aim_cameras(portals: Array) -> void:
+	var eye := camera.global_position
+	var visible_portals := portals.filter(func(portal: Dictionary) -> bool:
+		return portal.open and _is_in_view(portal.place))
+	visible_portals.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.place.origin.distance_squared_to(eye) < b.place.origin.distance_squared_to(eye))
+
+	var screen := Vector2i(get_viewport().get_visible_rect().size)
+	var quality: float = Settings.values.portal_quality
+	var planes := PackedVector4Array()
+	planes.resize(CAMERAS)
+	for i in CAMERAS:
+		var viewport: SubViewport = cameras[i].viewport
+		if i >= visible_portals.size():
+			viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			continue
+		var portal: Dictionary = visible_portals[i]
+		var exit: Transform3D = portal.exit
+		var through: Transform3D = exit * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO) * portal.place.affine_inverse()
+
+		var size := Vector2i(Vector2(screen) * quality)
+		if viewport.size != size:
+			viewport.size = size
+		viewport.msaa_3d = get_viewport().msaa_3d
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		var view: Camera3D = cameras[i].eye
+		view.fov = camera.fov
+		view.far = camera.far
+		view.global_transform = through * camera.global_transform
+		view.near = _distance_to_exit(view, exit)
+
+		var normal := exit.basis.z
+		planes[i] = Vector4(normal.x, normal.y, normal.z, normal.dot(exit.origin))
+		shown[portal.key].tube_material.set_shader_parameter("view", viewport.get_texture())
+	walls.set_shader_parameter("exit_plane", planes)
+
+
+## Starting the picture at the exit keeps out people standing behind it.
+func _distance_to_exit(view: Camera3D, exit: Transform3D) -> float:
+	var nearest := INF
+	var forward := -view.global_basis.z
+	for corner: Vector2 in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
+		var at := exit * Vector3(corner.x * HALF.x, corner.y * HALF.y, 0)
+		nearest = minf(nearest, (at - view.global_position).dot(forward))
+	return clampf(nearest - 0.02, 0.05, 50.0)
+
+
+func _is_in_view(place: Transform3D) -> bool:
+	var eye := camera.global_position
+	if (eye - place.origin).dot(place.basis.z) < -0.1:
+		return false
+	if eye.distance_to(place.origin) < 2.0:
+		return true
+	for x in [-1, 0, 1]:
+		for y in [-1, 0, 1]:
+			if camera.is_position_in_frustum(place * Vector3(x * HALF.x, y * HALF.y, 0)):
+				return true
+	return false
+
+
+func _play_sounds() -> void:
+	var shot := player.get_portal_shot()
+	if shot[0] > last_shot:
+		(shoot_sound if shot[3] else fail_sound).play()
+	last_shot = shot[0]
+	var passages := player.get_passages()
+	if passages > last_passages:
+		pass_sound.pitch_scale = randf_range(0.95, 1.05)
+		pass_sound.play()
+	last_passages = passages
+
+
+func _build(color: Color) -> Dictionary:
+	var root := Node3D.new()
+
+	var tube_material := ShaderMaterial.new()
+	tube_material.shader = preload("res://portal_view.gdshader")
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = 1.0
+	cylinder.bottom_radius = 1.0
+	cylinder.height = DEPTH
+	cylinder.rings = 0
+	cylinder.radial_segments = 48
+	var tube := _mesh(root, cylinder, tube_material, LIVE_LAYER)
+	tube.transform = Transform3D(
+			Basis(Vector3(HALF.x, 0, 0), Vector3(0, 0, 1), Vector3(0, -HALF.y, 0)),
+			Vector3(0, 0, -DEPTH / 2.0 - 0.001))
+
+	var flat_material := ShaderMaterial.new()
+	flat_material.shader = preload("res://portal_flat.gdshader")
+	flat_material.set_shader_parameter("color", color)
+	var disc := QuadMesh.new()
+	disc.size = HALF * 2.0
+	var flat := _mesh(root, disc, flat_material, FLAT_LAYER)
+	flat.position.z = 0.004
+
+	var rim_material := ShaderMaterial.new()
+	rim_material.shader = preload("res://portal_rim.gdshader")
+	rim_material.set_shader_parameter("color", color)
+	var quad := QuadMesh.new()
+	quad.size = HALF * 2.0 * 1.25
+	var rim := _mesh(root, quad, rim_material, 1)
+	rim.position.z = 0.012
+
+	add_child(root)
+	return {"root": root, "tube": tube, "tube_material": tube_material, "flat": flat,
+		"rim": rim, "rim_material": rim_material, "opened": 0.0}
+
+
+func _mesh(parent: Node3D, mesh: Mesh, material: Material, layer: int) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.material_override = material
+	part.layers = 0
+	part.set_layer_mask_value(layer, true)
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(part)
+	return part
+
+
+func _sound(file: String, volume_db: float) -> AudioStreamPlayer:
+	var sound := AudioStreamPlayer.new()
+	sound.stream = load("res://sounds/%s.wav" % file)
+	sound.volume_db = volume_db
+	sound.max_polyphony = 3
+	add_child(sound)
+	return sound

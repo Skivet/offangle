@@ -5,6 +5,7 @@ const FORWARD: Input = Input {
     forward: 1.0,
     side: 0.0,
     yaw: 0.0,
+    pitch: 0.0,
     jump_pressed: false,
     jump_held: false,
     duck: false,

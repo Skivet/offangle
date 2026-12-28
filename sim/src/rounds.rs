@@ -1,0 +1,249 @@
+//! Bomb rounds: attackers plant, defenders stop them. No respawns until the
+//! next round, and the sides swap at half time.
+
+use crate::arena::Level;
+use crate::depot::Objective;
+use crate::game::{Fighter, Game, hurt};
+use glam::Vec3;
+
+const FREEZE_SECONDS: f64 = 5.0;
+const ROUND_SECONDS: f64 = 100.0;
+pub const BOMB_SECONDS: f64 = 35.0;
+const AFTER_SECONDS: f64 = 4.0;
+pub const PLANT_SECONDS: f32 = 3.0;
+pub const DEFUSE_SECONDS: f32 = 5.0;
+const REACH: f32 = 64.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Time to plan. Nobody can move.
+    Freeze,
+    Live,
+    /// The round is decided.
+    After,
+    /// The match is.
+    Over,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bomb {
+    Carried(usize),
+    Dropped { pos: Vec3, by: usize, at: f64 },
+    Planted { pos: Vec3, site: usize, at: f64 },
+    Defused { pos: Vec3 },
+    Exploded { pos: Vec3 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Eliminated,
+    Exploded,
+    Defused,
+    OutOfTime,
+}
+
+#[derive(Clone, Debug)]
+pub struct Rounds {
+    /// Counts from 1.
+    pub number: u32,
+    /// Rounds needed to win the match.
+    pub first_to: u32,
+    /// Won so far by each team; you are in team 0.
+    pub wins: [u32; 2],
+    /// The team that attacks this round.
+    pub attackers: usize,
+    pub phase: Phase,
+    pub phase_ends: f64,
+    pub bomb: Bomb,
+    pub result: Option<(usize, Reason)>,
+}
+
+impl Rounds {
+    pub fn new(first_to: u32) -> Self {
+        Self {
+            number: 0,
+            first_to,
+            wins: [0; 2],
+            attackers: 0,
+            phase: Phase::After,
+            phase_ends: 0.0,
+            bomb: Bomb::Carried(0),
+            result: None,
+        }
+    }
+
+    pub fn is_planted(&self) -> bool {
+        matches!(self.bomb, Bomb::Planted { .. })
+    }
+}
+
+impl Game {
+    /// Whether this fighter belongs to the attackers of the current round.
+    pub fn is_attacker(&self, who: usize) -> bool {
+        let rounds = self.rounds.as_ref();
+        rounds.is_some_and(|r| self.fighters[who].team == Some(r.attackers))
+    }
+
+    pub fn are_enemies(&self, a: usize, b: usize) -> bool {
+        let team = |i: usize| self.fighters[i].team;
+        a != b && (team(a).is_none() || team(a) != team(b))
+    }
+
+    fn alive_in(&self, team: usize) -> usize {
+        let mates = self.fighters.iter().filter(|f| f.team == Some(team));
+        mates.filter(|f| f.is_alive()).count()
+    }
+
+    /// How long holding the use key takes to do something here: planting or
+    /// defusing. `None` if there is nothing to do.
+    pub fn work_needed(&self, objective: Option<&Objective>, who: usize) -> Option<f32> {
+        let (rounds, objective) = (self.rounds.as_ref()?, objective?);
+        let fighter = &self.fighters[who];
+        if rounds.phase != Phase::Live || !fighter.is_alive() || !fighter.body.on_ground {
+            return None;
+        }
+        let pos = fighter.body.pos;
+        match rounds.bomb {
+            Bomb::Carried(carrier) if carrier == who => {
+                let on_site = objective.sites.iter().any(|s| s.contains(pos));
+                on_site.then_some(PLANT_SECONDS)
+            }
+            Bomb::Planted { pos: bomb, .. } if !self.is_attacker(who) => {
+                (bomb.distance(pos) < REACH).then_some(DEFUSE_SECONDS)
+            }
+            _ => None,
+        }
+    }
+
+    /// The part of `end_tick` that belongs to bomb rounds.
+    pub(crate) fn update_rounds(&mut self, level: &Level) {
+        let Some(objective) = &level.objective else {
+            return;
+        };
+        let Some(mut rounds) = self.rounds.take() else {
+            return;
+        };
+        let time = self.time;
+
+        if rounds.phase == Phase::Live || rounds.phase == Phase::After {
+            self.update_bomb(&mut rounds, objective);
+        }
+        if rounds.phase == Phase::Live
+            && let Some((winner, reason)) = self.decide(&rounds)
+        {
+            rounds.wins[winner] += 1;
+            rounds.result = Some((winner, reason));
+            rounds.phase = Phase::After;
+            rounds.phase_ends = time + AFTER_SECONDS;
+        } else if time >= rounds.phase_ends {
+            match rounds.phase {
+                Phase::Freeze => {
+                    rounds.phase = Phase::Live;
+                    rounds.phase_ends = time + ROUND_SECONDS;
+                }
+                Phase::After if rounds.wins.contains(&rounds.first_to) => {
+                    rounds.phase = Phase::Over;
+                }
+                Phase::After => self.start_round(&mut rounds, objective),
+                Phase::Live | Phase::Over => {}
+            }
+        }
+        self.rounds = Some(rounds);
+    }
+
+    fn update_bomb(&mut self, rounds: &mut Rounds, objective: &Objective) {
+        let time = self.time;
+        match rounds.bomb {
+            Bomb::Carried(who) => {
+                let fighter = &self.fighters[who];
+                let pos = fighter.body.pos;
+                if !fighter.is_alive() {
+                    rounds.bomb = Bomb::Dropped {
+                        pos,
+                        by: who,
+                        at: time,
+                    };
+                } else if fighter.work >= PLANT_SECONDS
+                    && let Some(site) = objective.sites.iter().position(|s| s.contains(pos))
+                {
+                    rounds.bomb = Bomb::Planted {
+                        pos,
+                        site,
+                        at: time,
+                    };
+                }
+            }
+            Bomb::Dropped { pos, by, at } => {
+                let can_take = |(i, f): &(usize, &Fighter)| {
+                    let near = f.body.pos.distance(pos) < 48.0;
+                    let let_go = *i == by && time < at + 1.5;
+                    f.is_alive() && f.team == Some(rounds.attackers) && near && !let_go
+                };
+                if let Some((who, _)) = self.fighters.iter().enumerate().find(can_take) {
+                    rounds.bomb = Bomb::Carried(who);
+                }
+            }
+            Bomb::Planted { pos, at, .. } => {
+                if self.fighters.iter().any(|f| f.work >= DEFUSE_SECONDS) {
+                    rounds.bomb = Bomb::Defused { pos };
+                } else if time >= at + BOMB_SECONDS {
+                    rounds.bomb = Bomb::Exploded { pos };
+                    for i in 0..self.fighters.len() {
+                        let away = self.fighters[i].body.pos.distance(pos);
+                        let damage = 500.0 * (-(away / 550.0).powi(2)).exp();
+                        if self.fighters[i].is_alive() && damage > 1.0 {
+                            // Nobody gets credit for these.
+                            hurt(self, i, i, damage, pos, time);
+                        }
+                    }
+                }
+            }
+            Bomb::Defused { .. } | Bomb::Exploded { .. } => {}
+        }
+    }
+
+    fn decide(&self, rounds: &Rounds) -> Option<(usize, Reason)> {
+        let (attack, defend) = (rounds.attackers, 1 - rounds.attackers);
+        match rounds.bomb {
+            Bomb::Exploded { .. } => return Some((attack, Reason::Exploded)),
+            Bomb::Defused { .. } => return Some((defend, Reason::Defused)),
+            _ => {}
+        }
+        if self.alive_in(defend) == 0 {
+            return Some((attack, Reason::Eliminated));
+        }
+        if rounds.is_planted() {
+            return None;
+        }
+        if self.alive_in(attack) == 0 {
+            return Some((defend, Reason::Eliminated));
+        }
+        (self.time >= rounds.phase_ends).then_some((defend, Reason::OutOfTime))
+    }
+
+    fn start_round(&mut self, rounds: &mut Rounds, objective: &Objective) {
+        rounds.number += 1;
+        rounds.attackers = (rounds.number >= rounds.first_to) as usize;
+        rounds.phase = Phase::Freeze;
+        rounds.phase_ends = self.time + FREEZE_SECONDS;
+        rounds.result = None;
+
+        self.portals.fill([None; 2]);
+        self.flying.clear();
+        self.smokes.clear();
+        self.gaps.clear();
+        let mut places = [0; 2];
+        for who in 0..self.fighters.len() {
+            let team = self.fighters[who].team.expect("rounds are played in teams");
+            let base = &objective.bases[(team != rounds.attackers) as usize];
+            let place = places[team] + rounds.number as usize;
+            places[team] += 1;
+            self.arrive(who, base[place % base.len()]);
+            self.fighters[who].protected_until = 0.0;
+        }
+        let attackers: Vec<usize> = (0..self.fighters.len())
+            .filter(|&i| self.fighters[i].team == Some(rounds.attackers))
+            .collect();
+        rounds.bomb = Bomb::Carried(attackers[rounds.number as usize % attackers.len()]);
+    }
+}

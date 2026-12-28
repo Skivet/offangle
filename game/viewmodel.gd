@@ -11,6 +11,13 @@ var muzzle := Node3D.new()
 var flash := MeshInstance3D.new()
 var flash_light := OmniLight3D.new()
 var magazine: MeshInstance3D
+var rifle := Node3D.new()
+var portal_gun := Node3D.new()
+var portal_light: StandardMaterial3D
+var grenades: Array[Node3D] = []
+var slot := 0
+var raise := 1.0
+var portal_shots := 0
 
 var kick := 0.0
 var sway := Vector2.ZERO
@@ -21,6 +28,14 @@ var last_view := Vector3.ZERO
 
 
 func _ready() -> void:
+	add_child(rifle)
+	_build_portal_gun()
+	for kind in 3:
+		var grenade: Node3D = preload("res://grenades.gd").model(kind)
+		grenade.position = Vector3(0.0, -0.02, -0.16)
+		grenade.scale = Vector3.ONE * 0.9
+		add_child(grenade)
+		grenades.append(grenade)
 	var metal := _material(Color(0.13, 0.135, 0.15), 0.45)
 	var wood := _material(Color(0.36, 0.2, 0.1), 0.7)
 	_box(metal, Vector3(0.045, 0.07, 0.28), Vector3(0, 0, 0))
@@ -34,7 +49,7 @@ func _ready() -> void:
 	magazine = _box(metal, Vector3(0.03, 0.17, 0.065), Vector3(0, -0.1, -0.07), -18.0)
 
 	muzzle.position = Vector3(0, 0.012, -0.62)
-	add_child(muzzle)
+	rifle.add_child(muzzle)
 
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -73,7 +88,7 @@ func _process(delta: float) -> void:
 	var speed := player.get_speed() if player.is_on_ground() else 0.0
 	bob_phase += delta * speed * 0.05
 	bob_amount = lerpf(bob_amount, clampf(speed / 215.0, 0.0, 1.0), 1.0 - exp(-10.0 * delta))
-	var bob := Vector3(sin(bob_phase) * 0.005, -absf(cos(bob_phase)) * 0.005, 0) * bob_amount
+	var bob: Vector3 = Vector3(sin(bob_phase) * 0.005, -absf(cos(bob_phase)) * 0.005, 0) * bob_amount * Settings.values.view_bob
 
 	var progress := player.get_reload_progress()
 	var lowered := 0.0
@@ -82,6 +97,12 @@ func _process(delta: float) -> void:
 	# Out with the old magazine, in with the new one.
 	magazine.visible = not (progress > 0.15 and progress < 0.52)
 
+	visible = player.get_fighters()[0].alive
+	_show_slot(delta)
+	lowered = maxf(lowered, 1.0 - raise)
+	if player.is_pin_pulled():
+		# Arm back, ready to throw.
+		kick = lerpf(kick, 1.2, 1.0 - exp(-20.0 * delta))
 	position = REST + bob + Vector3(sway.x, -sway.y - lowered * 0.05, kick * 0.055)
 	rotation = Vector3(kick * 0.045 - lowered * 0.25, sway.x * 0.8, lowered * 0.45)
 
@@ -90,7 +111,47 @@ func _process(delta: float) -> void:
 	flash_light.visible = flash.visible
 
 
-func _on_shot(_info: Dictionary) -> void:
+func _show_slot(delta: float) -> void:
+	var now := player.get_slot()
+	if now != slot:
+		slot = now
+		raise = 0.0
+	raise = minf(raise + delta / 0.22, 1.0)
+	rifle.visible = slot == 0
+	portal_gun.visible = slot == 1
+	for kind in 3:
+		grenades[kind].visible = slot == kind + 2
+	var shot := player.get_portal_shot()
+	if shot[0] != portal_shots:
+		portal_shots = shot[0]
+		if portal_shots > 0:
+			portal_light.albedo_color = preload("res://portals.gd").COLORS[shot[1]]
+			portal_light.emission = portal_light.albedo_color
+			if slot == 1:
+				kick = 1.1
+
+
+func _build_portal_gun() -> void:
+	add_child(portal_gun)
+	var shell := _material(Color(0.86, 0.88, 0.9), 0.35)
+	var dark := _material(Color(0.12, 0.13, 0.15), 0.5)
+	portal_light = _material(Color(0.15, 0.55, 1.0), 0.4)
+	portal_light.emission_enabled = true
+	portal_light.emission = portal_light.albedo_color
+	portal_light.emission_energy_multiplier = 1.5
+	_box(shell, Vector3(0.11, 0.1, 0.26), Vector3(0, 0, 0.06), 0.0, portal_gun)
+	_box(dark, Vector3(0.07, 0.07, 0.22), Vector3(0, 0, -0.16), 0.0, portal_gun)
+	_box(portal_light, Vector3(0.05, 0.02, 0.2), Vector3(0, 0.055, -0.02), 0.0, portal_gun)
+	_box(portal_light, Vector3(0.04, 0.04, 0.02), Vector3(0, 0, -0.275), 0.0, portal_gun)
+	for angle in 3:
+		var claw := _box(shell, Vector3(0.018, 0.018, 0.17), Vector3.ZERO, 0.0, portal_gun)
+		var out := Vector2.from_angle(TAU * angle / 3.0 + PI / 2) * 0.065
+		claw.position = Vector3(out.x, out.y, -0.27)
+
+
+func _on_shot(info: Dictionary) -> void:
+	if info.shooter != 0:
+		return
 	kick = minf(kick + 0.75, 1.3)
 	flash_left = FLASH_SECONDS
 	flash.rotation.z = randf() * TAU
@@ -109,7 +170,7 @@ func _material(color: Color, roughness: float) -> StandardMaterial3D:
 	return material
 
 
-func _box(material: Material, size: Vector3, at: Vector3, tilt := 0.0) -> MeshInstance3D:
+func _box(material: Material, size: Vector3, at: Vector3, tilt := 0.0, parent: Node3D = rifle) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
@@ -118,5 +179,5 @@ func _box(material: Material, size: Vector3, at: Vector3, tilt := 0.0) -> MeshIn
 	part.position = at
 	part.rotation_degrees.x = tilt
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(part)
+	parent.add_child(part)
 	return part

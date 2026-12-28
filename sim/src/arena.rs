@@ -1,10 +1,119 @@
-//! The gray test room. Each area exercises one kind of movement.
+//! The levels: a practice range and a small deathmatch map.
 
+use crate::depot::Objective;
 use crate::target::Target;
 use crate::world::{Brush, Uphill, World};
 use glam::{Vec3, vec3};
 
 pub const SPAWN: Vec3 = vec3(0.0, 1.0, 900.0);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Spawn {
+    pub pos: Vec3,
+    pub yaw: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Level {
+    pub world: World,
+    pub spawns: Vec<Spawn>,
+    pub targets: Vec<Target>,
+    /// Half the width of the playable square around the origin.
+    pub half_size: f32,
+    /// Only on maps made for bomb rounds.
+    pub objective: Option<Objective>,
+}
+
+/// Each area of the range exercises one kind of movement or shooting.
+pub fn practice() -> Level {
+    let spawns = vec![Spawn {
+        pos: SPAWN,
+        yaw: 0.0,
+    }];
+    Level {
+        world: gray_room(),
+        spawns,
+        targets: targets(),
+        half_size: 1600.0,
+        objective: None,
+    }
+}
+
+/// A compact deathmatch map that looks the same from both ends: a walled
+/// middle, two side lanes, and a raised corner on each side.
+pub fn yard() -> Level {
+    const EDGE: f32 = 1024.0;
+    let cuboid = |a: [f32; 3], b: [f32; 3]| Brush::cuboid(a.into(), b.into());
+    let ramp = |a: [f32; 3], b: [f32; 3], up| Brush::ramp(a.into(), b.into(), up);
+
+    let mut half = vec![
+        // Outer walls.
+        cuboid([-1088.0, -64.0, -1088.0], [-EDGE, 320.0, 1088.0]),
+        cuboid([-EDGE, -64.0, -1088.0], [EDGE, 320.0, -EDGE]),
+        // The middle: a wall with a doorway, and wings that hide its sides.
+        cuboid([-288.0, 0.0, -16.0], [-64.0, 144.0, 16.0]),
+        cuboid([-288.0, 0.0, 16.0], [-256.0, 144.0, 176.0]),
+        // Splits the side lane from the middle.
+        cuboid([-624.0, 0.0, -360.0], [-592.0, 160.0, 240.0]),
+        // Back wall that breaks up the long view across each end.
+        cuboid([-176.0, 0.0, -704.0], [208.0, 144.0, -672.0]),
+        cuboid([176.0, 0.0, -672.0], [208.0, 144.0, -560.0]),
+        // Raised corner, its ramp, its stairs and a low railing.
+        cuboid([-EDGE, 0.0, -EDGE], [-704.0, 112.0, -624.0]),
+        ramp([-704.0, 0.0, -784.0], [-448.0, 112.0, -624.0], Uphill::NegX),
+        cuboid([-720.0, 112.0, -EDGE], [-704.0, 152.0, -800.0]),
+        cuboid([-880.0, 112.0, -640.0], [-704.0, 152.0, -624.0]),
+        // Crates.
+        cuboid([400.0, 0.0, -864.0], [464.0, 64.0, -800.0]),
+        cuboid([464.0, 0.0, -864.0], [528.0, 128.0, -800.0]),
+        cuboid([-384.0, 0.0, -448.0], [-320.0, 64.0, -384.0]),
+        cuboid([32.0, 0.0, -352.0], [160.0, 56.0, -288.0]),
+        cuboid([400.0, 0.0, -320.0], [432.0, 144.0, -128.0]),
+        cuboid([432.0, 0.0, -320.0], [528.0, 144.0, -288.0]),
+        // A long container in the side lane.
+        cuboid([-912.0, 0.0, -160.0], [-784.0, 120.0, 128.0]),
+        cuboid([-784.0, 0.0, 64.0], [-720.0, 64.0, 128.0]),
+    ];
+    for i in 0..7 {
+        let (top, z) = (16.0 * (7 - i) as f32, -624.0 + 32.0 * i as f32);
+        half.push(cuboid([-EDGE, 0.0, z], [-880.0, top, z + 32.0]));
+    }
+
+    let mut brushes = vec![
+        cuboid([-1088.0, -64.0, -1088.0], [1088.0, 0.0, 1088.0]),
+        cuboid([-24.0, 0.0, -96.0], [24.0, 48.0, -48.0]),
+        cuboid([-24.0, 0.0, 48.0], [24.0, 48.0, 96.0]),
+    ];
+    brushes.extend(half.iter().map(Brush::turned_around));
+    brushes.extend(half);
+
+    let half_spawns = [
+        (vec3(-960.0, 113.0, -960.0), -135.0f32),
+        (vec3(-560.0, 1.0, -960.0), -160.0),
+        (vec3(0.0, 1.0, -920.0), 180.0),
+        (vec3(680.0, 1.0, -940.0), 150.0),
+        (vec3(-960.0, 1.0, 0.0), 180.0),
+        (vec3(-420.0, 1.0, -120.0), -90.0),
+    ];
+    let spawns = half_spawns
+        .iter()
+        .flat_map(|&(pos, yaw)| {
+            let across = vec3(-pos.x, pos.y, -pos.z);
+            [(pos, yaw), (across, yaw + 180.0)]
+        })
+        .map(|(pos, yaw)| Spawn {
+            pos,
+            yaw: yaw.to_radians(),
+        })
+        .collect();
+    Level {
+        world: World { brushes },
+        spawns,
+        targets: Vec::new(),
+        half_size: EDGE,
+        objective: None,
+    }
+}
 
 pub fn gray_room() -> World {
     let cuboid = |a: [f32; 3], b: [f32; 3]| Brush::cuboid(a.into(), b.into());

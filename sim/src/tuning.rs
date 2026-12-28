@@ -1,21 +1,26 @@
-//! Every number that shapes how the game feels, with a range for the live panel.
+//! Every number that shapes how the game feels, with a range for the live
+//! panel.
 
-macro_rules! tuning {
-    ($($(#[$doc:meta])* $name:ident = $default:literal, $min:literal, $max:literal;)*) => {
+macro_rules! adjustable {
+    (
+        $(#[$struct_doc:meta])* $struct:ident
+        flags { $($(#[$flag_doc:meta])* $flag:ident;)* }
+        $($(#[$doc:meta])* $name:ident = $default:literal, $min:literal, $max:literal;)*
+    ) => {
+        $(#[$struct_doc])*
         #[derive(Clone, Debug, PartialEq)]
-        pub struct Tuning {
+        pub struct $struct {
             $($(#[$doc])* pub $name: f32,)*
-            /// Holding jump keeps hopping instead of needing a press per jump.
-            pub auto_bhop: bool,
+            $($(#[$flag_doc])* pub $flag: bool,)*
         }
 
-        impl Default for Tuning {
+        impl Default for $struct {
             fn default() -> Self {
-                Self { $($name: $default,)* auto_bhop: false }
+                Self { $($name: $default,)* $($flag: false,)* }
             }
         }
 
-        impl Tuning {
+        impl $struct {
             /// `(name, min, max)` for each numeric value.
             pub const FIELDS: &[(&str, f32, f32)] = &[$((stringify!($name), $min, $max),)*];
 
@@ -34,7 +39,13 @@ macro_rules! tuning {
     };
 }
 
-tuning! {
+adjustable! {
+    /// Movement and gun feel, shared by everyone in the game.
+    Tuning
+    flags {
+        /// Holding jump keeps hopping instead of needing a press per jump.
+        auto_bhop;
+    }
     /// Running speed with the rifle out; CS uses 215 for the AK and 250 for a
     /// knife.
     max_speed = 215.0, 100.0, 500.0;
@@ -66,4 +77,42 @@ tuning! {
     spread_air = 15.0, 0.0, 30.0;
     spread_per_shot = 0.25, 0.0, 2.0;
     spread_recovery = 6.6, 1.0, 30.0;
+}
+
+adjustable! {
+    /// How good the bots are. The default is the normal difficulty.
+    BotSkill
+    flags {}
+    /// Seconds from seeing someone to acting on it.
+    bot_reaction = 0.3, 0.05, 1.0;
+    /// Typical aiming mistake, in degrees.
+    bot_aim_error = 1.1, 0.0, 5.0;
+    /// How sharply bots turn towards what they aim at.
+    bot_turn_speed = 10.0, 2.0, 30.0;
+    /// Share of the recoil pattern they pull back against.
+    bot_recoil_control = 0.6, 0.0, 1.0;
+    /// How often they go for the head.
+    bot_headshots = 0.2, 0.0, 1.0;
+}
+
+impl BotSkill {
+    pub fn easy() -> Self {
+        Self {
+            bot_reaction: 0.5,
+            bot_aim_error: 2.2,
+            bot_turn_speed: 6.0,
+            bot_recoil_control: 0.3,
+            bot_headshots: 0.05,
+        }
+    }
+
+    pub fn hard() -> Self {
+        Self {
+            bot_reaction: 0.19,
+            bot_aim_error: 0.55,
+            bot_turn_speed: 16.0,
+            bot_recoil_control: 0.85,
+            bot_headshots: 0.4,
+        }
+    }
 }

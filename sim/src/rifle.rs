@@ -5,6 +5,7 @@
 
 use crate::Tuning;
 use crate::movement::State;
+use crate::random;
 use glam::{Vec2, Vec3, vec2};
 
 pub const MAGAZINE: u32 = 30;
@@ -75,6 +76,31 @@ impl Aim {
         }
     }
 
+    /// The aim that points along a direction.
+    pub fn towards(dir: Vec3) -> Self {
+        let dir = dir.normalize_or(Vec3::NEG_Z);
+        Self {
+            yaw: (-dir.x).atan2(-dir.z),
+            pitch: dir.y.clamp(-1.0, 1.0).asin(),
+        }
+    }
+
+    /// Degrees right and up to turn from here to `other`, the short way round.
+    pub fn degrees_to(self, other: Self) -> Vec2 {
+        use std::f32::consts::{PI, TAU};
+        let right = (self.yaw - other.yaw + PI).rem_euclid(TAU) - PI;
+        vec2(right.to_degrees(), (other.pitch - self.pitch).to_degrees())
+    }
+
+    /// Turned by what portals did to the view, in radians.
+    pub fn turned(self, by: Aim) -> Self {
+        let limit = 89f32.to_radians();
+        Self {
+            yaw: self.yaw + by.yaw,
+            pitch: (self.pitch + by.pitch).clamp(-limit, limit),
+        }
+    }
+
     pub fn dir(self) -> Vec3 {
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
@@ -91,6 +117,8 @@ pub struct Rifle {
     pub punch: Vec2,
     /// Shots fired since the game started.
     pub shots_fired: u32,
+    /// Tells apart the bullets of different players.
+    seed: u64,
     cooldown: f32,
     since_shot: f32,
     /// Position in the recoil pattern.
@@ -106,6 +134,7 @@ impl Default for Rifle {
             reload_left: 0.0,
             punch: Vec2::ZERO,
             shots_fired: 0,
+            seed: 0,
             cooldown: 0.0,
             since_shot: f32::INFINITY,
             heat: 0.0,
@@ -115,6 +144,23 @@ impl Default for Rifle {
 }
 
 impl Rifle {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            ..Self::default()
+        }
+    }
+
+    /// Fresh for the next life. The shot count carries on, because it
+    /// identifies shots.
+    pub(crate) fn refill(&mut self) {
+        *self = Self {
+            seed: self.seed,
+            shots_fired: self.shots_fired,
+            ..Self::default()
+        };
+    }
+
     /// Seconds until another shot is possible.
     pub(crate) fn wait(&self) -> f32 {
         self.cooldown.max(self.reload_left)
@@ -124,6 +170,10 @@ impl Rifle {
         if self.reload_left == 0.0 && self.ammo < MAGAZINE {
             self.reload_left = RELOAD_SECONDS;
         }
+    }
+
+    pub(crate) fn cancel_reload(&mut self) {
+        self.reload_left = 0.0;
     }
 
     /// Lets time pass. Splitting `dt` into smaller parts gives the same
@@ -151,7 +201,9 @@ impl Rifle {
 
     /// Fires one bullet and returns its direction.
     pub(crate) fn fire(&mut self, tuning: &Tuning, body: &State, aim: Aim) -> Vec3 {
-        let [distance, angle] = random_pair(self.shots_fired);
+        // Depends only on who fired and which shot it is, so a client and a
+        // server agree on every bullet.
+        let [distance, angle] = random::pair((self.seed << 32) | self.shots_fired as u64);
         let spread = self.spread(tuning, body) * distance;
         let (sin, cos) = (angle * std::f32::consts::TAU).sin_cos();
 
@@ -190,17 +242,4 @@ pub fn shot_interval(tuning: &Tuning) -> f32 {
 
 pub fn damage_at(distance: f32) -> f32 {
     DAMAGE * RANGE_FALLOFF.powf(distance / 500.0)
-}
-
-/// Two numbers from 0 to 1 that depend only on the shot number, so a client
-/// and a server agree on every bullet.
-fn random_pair(shot: u32) -> [f32; 2] {
-    let mut x = (shot as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^= x >> 31;
-    [
-        (x >> 40) as f32 / (1u64 << 24) as f32,
-        (x & 0xFF_FFFF) as f32 / (1u64 << 24) as f32,
-    ]
 }

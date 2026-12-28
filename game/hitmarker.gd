@@ -15,7 +15,7 @@ func _ready() -> void:
 
 
 func _on_shot(info: Dictionary) -> void:
-	if info.target < 0:
+	if info.shooter != 0 or info.damage <= 0.0:
 		return
 	strength = 1.0
 	color = Color.WHITE

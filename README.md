@@ -1,11 +1,9 @@
 # arcade_shooter
 
-A first-person arcade shooter with Counter-Strike-style gameplay. Fluid gunplay
-and movement come before everything else.
+A first-person arcade shooter with Counter-Strike-style gameplay, plus
+portals. Fluid gunplay and movement come before everything else.
 
-Status: movement, one rifle and practice targets in a gray test room.
-
-## Run
+## Play
 
 Needs Rust and Godot 4.8.
 
@@ -16,27 +14,56 @@ cargo build && godot --path game
 Run `godot --headless --path game --import` first on a fresh clone, or when
 Godot reports missing sounds or an unknown `Player` type.
 
+- **Bomb rounds**: attackers plant at A or B, defenders stop them. Bots on both
+  sides follow a plan: smoke and take a site, rush, or fake one and take the
+  other. You can overrule your team's plan. "Just watch the bots" shows how
+  they do it.
+- **Deathmatch**: everyone against everyone.
+- **Practice throws**: the bomb map with marked throws. Stand in a ring, put
+  the crosshair on the dot, throw. While you hold a grenade, a line shows where
+  it will go.
+- **Practice range**: dummies, a movement course, and endless grenades.
+
+All keys can be changed under Settings.
+
 | Key | Action |
 |---|---|
-| WASD, mouse | Move, look |
-| Space or wheel down | Jump |
-| Ctrl / Shift | Duck / walk |
-| Left click | Fire |
-| R | Reload |
-| T | Back to the start |
-| C | Clear bullet holes |
+| WASD, mouse, Space or wheel down | Move, look, jump |
+| Ctrl / Shift | Duck / walk quietly |
+| Left click / R | Fire / reload |
+| 1–5, Q | Rifle, portal gun, smoke, flash, blast; previous one |
+| Portal gun: left / right click | Blue / orange portal |
+| Mouse back / forward | Blue / orange portal without switching |
+| Grenade: left / both / right click | Throw far / medium / soft, on release |
+| E / G | Plant or defuse / drop the bomb |
+| Z / X | Send your team to A / B |
+| Tab | Scoreboard |
+| T / C | Practice: back to the start / clear bullet holes |
 | F1 | Live tuning panel |
-| Esc | Release the mouse (click to capture it again) |
-| Alt+F4 | Quit |
 
-Mouse sensitivity uses the CS scale. It is the `sensitivity` property on the
-`Player` node in `game/main.tscn` (default 1.5).
+## Good to know
+
+- People, bullets, grenades, smoke and sight all go through portals, and
+  everyone can use everyone's portals. Speed is kept: fall into a floor portal
+  to fly out of a wall.
+- The same throw always lands in the same place.
+- Smoke fills the space it lands in, up to a fixed volume. It hides you from
+  bots exactly where it looks thick. Blasts push it aside for a moment.
+- Bots see and shoot through portals, but don't open them or plan routes through
+  them yet.
+- There is no friendly fire, but your own blast hurts you and flashes blind
+  everyone.
 
 ## Layout
 
 - `sim/`: the rules of the game in plain Rust, with no engine code. Uses Source
-  units and a 128 Hz tick. The recoil pattern is in `sim/src/rifle.rs`, and
-  `sim/src/client.rs` is what makes shots appear on the next frame.
+  units and a 128 Hz tick.
+  - `movement`, `rifle`, `body`, `portal`, `grenade`: how things behave.
+  - `game`: one tick of everything together. `rounds`: the bomb mode.
+  - `arena`, `depot`: the levels. `nav`: finds routes on any level.
+  - `bot`: one bot. `tactics`: the plan of a team.
+  - `client`: turns mouse and keys at any frame rate into ticks, and makes
+    shots appear on the next frame.
 - `bridge/`: connects `sim` to Godot.
 - `game/`: the Godot project. The sounds are placeholders written by
   `game/tools/make_sounds.py`.
@@ -45,8 +72,11 @@ Mouse sensitivity uses the CS scale. It is the `sensitivity` property on the
 
 ```sh
 cargo test -p sim
-godot --path game -s tools/smoke_test.gd    # opens a window for a few seconds
+godot --path game -s tools/smoke_test.gd -- --no-save   # opens a window for two minutes
 ```
+
+Add part names such as `portals` or `rounds` after `--no-save` to run only
+those.
 
 Godot 4.8 occasionally hangs while exiting on Wayland, even with an empty
 project. If a finished run doesn't close, kill the process.

@@ -1,27 +1,23 @@
 use crate::to_meters;
 use godot::classes::mesh::PrimitiveType;
-use godot::classes::{IMeshInstance3D, Material, MeshInstance3D, SurfaceTool};
+use godot::classes::{Material, MeshInstance3D, SurfaceTool};
 use godot::prelude::*;
+use sim::World;
 
-/// Draws the arena from the same brushes the player collides with.
+/// Draws a level from the same brushes that everyone collides with.
 #[derive(GodotClass)]
 #[class(init, base = MeshInstance3D)]
-struct ArenaMesh {
+pub struct ArenaMesh {
     #[export]
     surface: Option<Gd<Material>>,
     base: Base<MeshInstance3D>,
 }
 
-#[godot_api]
-impl IMeshInstance3D for ArenaMesh {
-    fn ready(&mut self) {
+impl ArenaMesh {
+    pub fn show_world(&mut self, world: &World) {
         let mut tool = SurfaceTool::new_gd();
         tool.begin(PrimitiveType::TRIANGLES);
-        for face in sim::arena::gray_room()
-            .brushes
-            .iter()
-            .flat_map(|b| &b.faces)
-        {
+        for face in world.brushes.iter().flat_map(|b| &b.faces) {
             let normal = (face[1] - face[0]).cross(face[2] - face[0]).normalize();
             for i in 1..face.len() - 1 {
                 // Godot treats clockwise triangles as front-facing.

@@ -1,0 +1,201 @@
+extends Node3D
+## Draws the bomb, the bomb sites, and the marked throws in practice.
+
+const SITE := Color(1.0, 0.62, 0.2)
+const KINDS := {2: "smoke", 3: "flash", 4: "blast"}
+
+@onready var player: Player = $"../Player"
+@onready var camera: Camera3D = $"../Player/Camera"
+
+var marks := Node3D.new()
+var bomb := Node3D.new()
+var lamp: StandardMaterial3D
+var beep_in := 0.0
+var was := ""
+var phase := ""
+var lineups: Array[Dictionary] = []
+
+
+func _ready() -> void:
+	add_child(marks)
+	_build_bomb()
+	player.game_started.connect(_rebuild)
+
+
+func _process(delta: float) -> void:
+	_update_bomb(delta)
+	_update_lineups()
+
+
+func _rebuild() -> void:
+	for child in marks.get_children():
+		child.queue_free()
+	lineups.clear()
+	was = ""
+	phase = ""
+	for site in player.get_sites():
+		_build_site(site[0], site[1], site[2])
+	if player.is_practice():
+		for lineup in player.get_lineups():
+			_build_lineup(lineup)
+
+
+func _build_site(title: String, low: Vector3, high: Vector3) -> void:
+	# Painted onto whatever lies below, platforms included.
+	for x in 2:
+		_stripe(Vector3(high.x if x else low.x, 0, (low.z + high.z) / 2), Vector2(0.08, high.z - low.z), high.y)
+	for z in 2:
+		_stripe(Vector3((low.x + high.x) / 2, 0, high.z if z else low.z), Vector2(high.x - low.x, 0.08), high.y)
+	var letter := Label3D.new()
+	letter.text = title
+	letter.font_size = 512
+	letter.pixel_size = 0.004
+	letter.modulate = Color(SITE, 0.8)
+	letter.outline_size = 0
+	letter.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	letter.position = Vector3((low.x + high.x) / 2, 5.2, (low.z + high.z) / 2)
+	marks.add_child(letter)
+
+
+func _stripe(center: Vector3, size: Vector2, height: float) -> void:
+	var image := GradientTexture2D.new()
+	image.width = 4
+	image.height = 4
+	var solid := Gradient.new()
+	solid.colors = PackedColorArray([SITE, SITE])
+	image.gradient = solid
+	var paint := Decal.new()
+	paint.texture_albedo = image
+	paint.size = Vector3(size.x, height, size.y)
+	paint.position = center + Vector3.UP * (height / 2.0 - 0.1)
+	paint.upper_fade = 0.0
+	paint.lower_fade = 0.0
+	paint.normal_fade = 0.9
+	marks.add_child(paint)
+
+
+func _build_bomb() -> void:
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.2, 0.19, 0.16)
+	lamp = StandardMaterial3D.new()
+	lamp.albedo_color = Color(0.9, 0.1, 0.05)
+	lamp.emission_enabled = true
+	lamp.emission = Color(1.0, 0.15, 0.05)
+	for part: Array in [[Vector3(0.34, 0.12, 0.22), Vector3(0, 0.06, 0), dark],
+			[Vector3(0.05, 0.05, 0.05), Vector3(0.1, 0.14, 0), lamp],
+			[Vector3(0.14, 0.03, 0.12), Vector3(-0.06, 0.13, 0), StandardMaterial3D.new()]]:
+		var mesh := BoxMesh.new()
+		mesh.size = part[0]
+		var body := MeshInstance3D.new()
+		body.mesh = mesh
+		body.position = part[1]
+		body.material_override = part[2]
+		bomb.add_child(body)
+	add_child(bomb)
+
+
+func _update_bomb(delta: float) -> void:
+	var now := player.get_round()
+	bomb.visible = not now.is_empty() and now.bomb in ["dropped", "planted", "defused"]
+	if now.is_empty():
+		return
+	bomb.position = now.bomb_at
+	if now.phase != phase:
+		phase = now.phase
+		if phase == "live":
+			_play("round_start", Vector3.INF)
+	if now.bomb != was:
+		if now.bomb == "planted" or now.bomb == "defused":
+			_play(now.bomb, Vector3.INF)
+		elif now.bomb == "exploded":
+			_explode(now.bomb_at)
+		was = now.bomb
+		beep_in = 0.0
+	lamp.emission_energy_multiplier *= exp(-9.0 * delta)
+	if now.bomb == "planted" and not player.paused:
+		beep_in -= delta
+		if beep_in <= 0.0:
+			# Faster and faster.
+			beep_in = clampf(now.bomb_left / 32.0, 0.12, 1.0)
+			lamp.emission_energy_multiplier = 6.0
+			_play("beep", now.bomb_at)
+
+
+func _explode(at: Vector3) -> void:
+	_play("explosion", Vector3.INF)
+	var ball := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	ball.mesh = sphere
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow.albedo_color = Color(1.0, 0.65, 0.25, 0.95)
+	glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ball.material_override = glow
+	ball.position = at
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ball)
+	var grow := ball.create_tween().set_parallel()
+	grow.tween_property(ball, "scale", Vector3.ONE * 34.0, 0.7).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	grow.tween_property(glow, "albedo_color", Color(0.5, 0.2, 0.1, 0.0), 1.1)
+	grow.chain().tween_callback(ball.queue_free)
+
+
+func _play(file: String, at: Vector3) -> void:
+	var everywhere := at == Vector3.INF
+	var sound: Node = AudioStreamPlayer.new() if everywhere else AudioStreamPlayer3D.new()
+	sound.stream = load("res://sounds/%s.wav" % file)
+	sound.volume_db = -6.0
+	if not everywhere:
+		sound.position = at
+		sound.unit_size = 12.0
+	sound.finished.connect(sound.queue_free)
+	add_child(sound)
+	sound.play()
+
+
+## A ring to stand in, and a dot to put the crosshair on.
+func _build_lineup(lineup: Dictionary) -> void:
+	var color: Color = {2: Color(0.5, 0.9, 1.0), 3: Color(1.0, 1.0, 0.6)}.get(lineup.slot, Color.WHITE)
+	var paint := StandardMaterial3D.new()
+	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paint.albedo_color = color
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.36
+	ring.outer_radius = 0.42
+	var spot := MeshInstance3D.new()
+	spot.mesh = ring
+	spot.material_override = paint
+	spot.position = lineup.from + Vector3.UP * 0.02
+	marks.add_child(spot)
+	var name_tag := _tag(lineup.name, color)
+	name_tag.position = lineup.from + Vector3.UP * 0.5
+	marks.add_child(name_tag)
+
+	var button := "left" if lineup.strength > 0.9 else ("both" if lineup.strength > 0.4 else "right")
+	var dot := _tag("●\n%s\n%s click" % [lineup.name, button], color)
+	# Far along the aim, so small steps inside the ring hardly matter.
+	dot.position = lineup.eye + lineup.direction * 60.0
+	dot.offset = Vector2(0, -44)
+	marks.add_child(dot)
+	lineups.append({"from": lineup.from, "dot": dot, "slot": lineup.slot, "tag": name_tag})
+
+
+func _tag(text: String, color: Color) -> Label3D:
+	var tag := Label3D.new()
+	tag.text = text
+	tag.font_size = 32
+	tag.outline_size = 8
+	tag.modulate = color
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.fixed_size = true
+	tag.pixel_size = 0.0007
+	return tag
+
+
+func _update_lineups() -> void:
+	for lineup in lineups:
+		var away: float = Vector2(camera.global_position.x - lineup.from.x, camera.global_position.z - lineup.from.z).length()
+		lineup.dot.visible = away < 0.8
+		lineup.tag.visible = away >= 0.8 and away < 45.0

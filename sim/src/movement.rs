@@ -1,7 +1,9 @@
 //! Player movement: ground friction and acceleration, air-strafing, jumping,
 //! ducking, stairs and surfing.
 
-use crate::{Hull, Tuning, World};
+use crate::portal::{self, Portal, Space, carry_aim};
+use crate::rifle::Aim;
+use crate::{Hull, Tuning};
 use glam::Vec3;
 
 const HALF_WIDTH: f32 = 16.0;
@@ -21,6 +23,9 @@ const LEAVE_GROUND_SPEED: f32 = 140.0;
 /// and heavy weapons still respond immediately.
 const MIN_ACCEL_SPEED: f32 = 250.0;
 
+/// Leaving a portal in the floor is at least this fast.
+const FLOOR_EXIT_SPEED: f32 = 270.0;
+
 /// Everything the player asked for during one tick.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input {
@@ -30,6 +35,8 @@ pub struct Input {
     pub side: f32,
     /// Radians, increasing to the left.
     pub yaw: f32,
+    /// Radians, increasing upward. Only matters when passing portals.
+    pub pitch: f32,
     /// Jump was pressed since the last tick.
     pub jump_pressed: bool,
     pub jump_held: bool,
@@ -45,6 +52,12 @@ pub struct State {
     pub on_ground: bool,
     pub ducked: bool,
     pub eye_height: f32,
+    /// How portals turned the view since the start of the tick, to be added
+    /// to the aim.
+    pub turn: Aim,
+    /// Portals passed so far, and the last way in and out.
+    pub passages: u32,
+    pub last_door: Option<(Portal, Portal)>,
 }
 
 impl State {
@@ -55,6 +68,9 @@ impl State {
             on_ground: false,
             ducked: false,
             eye_height: STAND_EYE,
+            turn: Aim::default(),
+            passages: 0,
+            last_door: None,
         }
     }
 
@@ -82,9 +98,15 @@ fn hull(ducked: bool) -> Hull {
 
 /// Advances the player by `dt`. A pure function, so clients can predict and
 /// servers can replay it.
-pub fn step(world: &World, tuning: &Tuning, state: &State, input: &Input, dt: f32) -> State {
+pub fn step<'a>(
+    world: impl Into<Space<'a>>,
+    tuning: &Tuning,
+    state: &State,
+    input: &Input,
+    dt: f32,
+) -> State {
     let mut mover = Mover {
-        world,
+        world: world.into(),
         tuning,
         dt,
         s: *state,
@@ -102,7 +124,7 @@ pub fn wish_dir(input: &Input) -> Vec3 {
 }
 
 struct Mover<'a> {
-    world: &'a World,
+    world: Space<'a>,
     tuning: &'a Tuning,
     dt: f32,
     s: State,
@@ -125,7 +147,12 @@ impl Mover<'_> {
             self.s.vel.y = self.tuning.jump_speed - half_gravity;
         }
 
+        let input = &Input {
+            yaw: input.yaw + self.s.turn.yaw,
+            ..*input
+        };
         let dir = wish_dir(input);
+        let start = self.s.pos;
         if self.s.on_ground {
             self.s.vel.y = 0.0;
             self.friction();
@@ -134,11 +161,57 @@ impl Mover<'_> {
             self.air_move(dir);
         }
 
+        self.pass_portal(start, input);
         self.find_ground();
         self.s.vel.y -= half_gravity;
         if self.s.on_ground {
             self.s.vel.y = 0.0;
         }
+    }
+
+    /// Comes out of the other portal once the middle of the body crosses one.
+    fn pass_portal(&mut self, start: Vec3, input: &Input) {
+        let hull = self.s.hull();
+        let middle = (hull.mins + hull.maxs) / 2.0;
+        let Some((entry, exit)) = self.world.crossed(start + middle, self.s.pos + middle) else {
+            return;
+        };
+
+        // Always upright on the other side, and fully inside the opening.
+        let half = (hull.maxs - hull.mins) / 2.0;
+        let arrived = entry.carry_point(exit, self.s.pos + middle) - exit.center;
+        let fit = |axis: Vec3, opening: f32| {
+            let room = (opening - half.dot(axis.abs()) - 0.02).max(0.0);
+            axis * arrived.dot(axis).clamp(-room, room)
+        };
+        let center = exit.center
+            + fit(exit.right(), portal::HALF_WIDTH)
+            + fit(exit.up, portal::HALF_HEIGHT)
+            + exit.normal * arrived.dot(exit.normal).max(0.0);
+
+        let pos = center - middle;
+        if !self.world.is_free(pos, hull) {
+            // Something blocks the exit, so the entrance acts as a wall.
+            self.s.pos = start;
+            self.s.vel -= entry.normal * self.s.vel.dot(entry.normal);
+            return;
+        }
+        self.s.pos = pos;
+        self.s.vel = entry.carry_dir(exit, self.s.vel);
+        if exit.normal.y > 0.5 {
+            // Enough to clear the rim instead of falling straight back in.
+            self.s.vel.y = self.s.vel.y.max(FLOOR_EXIT_SPEED);
+        }
+        // `input.yaw` already includes earlier turns, `input.pitch` doesn't.
+        let aim = Aim {
+            yaw: input.yaw,
+            pitch: input.pitch + self.s.turn.pitch,
+        };
+        let turned = carry_aim(entry, exit, aim);
+        self.s.turn.yaw += turned.yaw - aim.yaw;
+        self.s.turn.pitch += turned.pitch - aim.pitch;
+        self.s.passages += 1;
+        self.s.last_door = Some((*entry, *exit));
     }
 
     fn ground_speed(&self, input: &Input) -> f32 {

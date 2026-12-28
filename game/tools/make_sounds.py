@@ -80,5 +80,61 @@ render("shot", 0.55, gunshot(), 0.85)
 render("hit", 0.06, ring([(1500, 1.0), (2400, 0.5)], 75), 0.5)
 render("headshot", 0.28, ring([(2150, 1.0), (3370, 0.7), (5230, 0.45), (7100, 0.2)], 15), 0.6)
 render("kill", 0.22, ring([(880, 1.0), (1320, 0.8)], 18), 0.45)
+def thud(seed, pitch, decay):
+    grit = noise(seed, 1100)
+    return lambda t: (
+        math.sin(2 * math.pi * pitch * t) + 1.8 * grit()
+    ) * math.exp(-t * decay) * min(1.0, t * 400)
+
+
+render("step", 0.12, thud(20, 95, 42), 0.5)
+render("hurt", 0.18, thud(21, 130, 24), 0.7)
+def sweep(low, high, seconds, wobble=0.0):
+    def sample(t):
+        x = t / seconds
+        pitch = low * t + (high - low) * t * x / 2
+        tone = math.sin(2 * math.pi * pitch + wobble * math.sin(2 * math.pi * 31 * t))
+        return tone * math.sin(math.pi * min(1.0, x)) ** 0.6
+
+    return sample
+
+
+def boom(seed, decay, cutoff):
+    low, crack = noise(seed, cutoff), noise(seed + 1, 7000)
+    return lambda t: math.tanh(
+        5 * low() * math.exp(-t * decay)
+        + 1.5 * crack() * math.exp(-t * 40)
+        + 0.8 * math.sin(2 * math.pi * (38 * t + 2 * (1 - math.exp(-t * 20)))) * math.exp(-t * decay)
+    )
+
+
+def hiss(seed):
+    air = noise(seed, 3500)
+    return lambda t: air() * min(1.0, t * 30) * math.exp(-t * 2.2)
+
+
+render("portal", 0.3, sweep(240, 900, 0.3, 1.5), 0.5)
+render("portal_fail", 0.22, sweep(420, 120, 0.22, 3.0), 0.45)
+render("portal_pass", 0.35, sweep(180, 420, 0.35, 2.2), 0.4)
+render("explosion", 1.3, boom(30, 4.0, 500), 0.95)
+render("flashbang", 0.8, boom(32, 9.0, 2500), 0.95)
+render("smoke", 1.8, hiss(34), 0.5)
+render("bounce", 0.09, ring([(1250, 1.0), (2900, 0.5), (410, 0.8)], 48), 0.5)
+render("beep", 0.09, lambda t: math.sin(2 * math.pi * 2350 * t) * min(1.0, t * 400, (0.09 - t) * 200), 0.35)
+
+
+def notes(pitches, each):
+    def sample(t):
+        i = min(int(t / each), len(pitches) - 1)
+        since = t - i * each
+        return sum(math.sin(2 * math.pi * pitches[i] * k * t) / k for k in (1, 2, 3)) * math.exp(-since * 5)
+
+    return sample
+
+
+render("planted", 0.7, notes([523, 523, 392], 0.14), 0.4)
+render("defused", 0.8, notes([523, 659, 784], 0.12), 0.4)
+render("round_start", 0.5, notes([392, 523], 0.12), 0.35)
+render("ring", 2.6, lambda t: math.sin(2 * math.pi * 5200 * t) * math.exp(-t * 1.4), 0.4)
 # Magazine out, magazine in, bolt back, bolt forward.
 render("reload", 2.3, clicks([0.35, 1.25, 1.85, 2.02]), 0.5)

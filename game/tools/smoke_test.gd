@@ -1,19 +1,15 @@
 extends SceneTree
 ## Plays the game with synthetic input, checks the result, and saves pictures.
 ##
-##   godot --path game -s tools/smoke_test.gd -- <output folder>
-
-const VIEWS := {
-	"range": [Vector3(0, 1, 380), 0.0, 0.0],
-	"dummy": [Vector3(-10, 1, 20), 14.0, -6.0],
-	"overview": [Vector3(1500, 600, 1500), 45.0, -25.0],
-}
+##   godot --path game -s tools/smoke_test.gd -- --no-save [parts] [/output/folder]
 
 var player: Player
 var camera: Camera3D
 var shots: Array[Dictionary] = []
 var failures := 0
 var out := ""
+var menu: ScaledLayer
+var bot_shots := 0
 
 
 func _initialize() -> void:
@@ -22,29 +18,31 @@ func _initialize() -> void:
 
 func _run() -> void:
 	root.add_child(load("res://main.tscn").instantiate())
-	if not OS.get_cmdline_user_args().is_empty():
-		out = OS.get_cmdline_user_args()[0]
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("/"):
+			out = argument
 	await process_frame
 	player = root.get_node("Main/Player")
 	camera = player.get_node("Camera")
-	player.shot.connect(func(info: Dictionary) -> void: shots.append(info))
+	menu = root.get_node("Main/Menu")
+	player.shot.connect(func(info: Dictionary) -> void:
+		if info.shooter == 0:
+			shots.append(info)
+		else:
+			bot_shots += 1)
 
-	await _movement()
-	await _shooting()
+	# Parts named on the command line, or all of them.
+	var parts := {"menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "throws": _throws}
+	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
+	for part: String in wanted if wanted else parts.keys():
+		await parts[part].call()
 
-	var frames := Engine.get_process_frames()
-	await _seconds(1.0)
-	print("average fps: %d" % (Engine.get_process_frames() - frames))
-	for view: String in VIEWS:
-		player.teleport(VIEWS[view][0], VIEWS[view][1], VIEWS[view][2])
-		await _seconds(0.4)
-		await _save(view)
-	_key(KEY_F1, true)
-	await _save("tuning")
 	quit(1 if failures else 0)
 
 
 func _movement() -> void:
+	menu.play(player.start_practice)
 	await _seconds(0.3)
 	_check("spawns on the ground", player.is_on_ground())
 	_key(KEY_W, true)
@@ -66,6 +64,7 @@ func _movement() -> void:
 
 
 func _shooting() -> void:
+	menu.play(player.start_practice)
 	# Aim at the first dummy's head by moving the mouse, as a player would.
 	player.teleport(Vector3(-40, 1, 380), 30.0, 0.0)
 	await _seconds(0.2)
@@ -107,9 +106,187 @@ func _shooting() -> void:
 	_check("reload fills the magazine", player.get_ammo() == 30)
 
 
-func _mouse(pressed: bool) -> void:
+func _menus() -> void:
+	_check("opens in the menu, paused", player.paused and menu.root.visible)
+	await _save("menu")
+	menu._show_deathmatch()
+	await _save("menu_deathmatch")
+	for tab: String in ["Controls", "Crosshair", "Video"]:
+		menu._show_settings(tab)
+		await _save("settings_" + tab.to_lower())
+
+
+func _deathmatch() -> void:
+	menu.play(func() -> void: player.start_deathmatch(7, 60.0))
+	await _seconds(0.5)
+	_check("deathmatch has everyone", player.get_fighters().size() == 8)
+	var frames := Engine.get_process_frames()
+	_key(KEY_TAB, true)
+	for i in 6:
+		await _seconds(1.0)
+		await _save("deathmatch_%d" % i)
+		if i == 0:
+			_key(KEY_TAB, false)
+	print("deathmatch fps: %d" % ((Engine.get_process_frames() - frames) / 6))
+	_check("bots fight (%d shots)" % bot_shots, bot_shots > 10)
+
+
+func _portals() -> void:
+	menu.play(player.start_practice)
+	# Blue on the back wall, orange on the right-hand wall.
+	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
+	await _seconds(0.3)
+	_tap(KEY_2)
+	await _seconds(0.45)
+	_mouse(true)
+	_mouse(false)
+	await _seconds(0.4)
+	_check("one portal", player.get_portals().size() == 1)
+	player.teleport(Vector3(1300, 1, 1000), -90.0, 0.0)
+	await _seconds(0.3)
+	_mouse(true, MOUSE_BUTTON_RIGHT)
+	_mouse(false, MOUSE_BUTTON_RIGHT)
+	await _seconds(0.5)
+	var portals := player.get_portals()
+	_check("two open portals", portals.size() == 2 and portals[0].open and portals[1].open)
+	await _save("portal_front")
+	player.teleport(Vector3(1420, 1, 1100), -50.0, 5.0)
+	await _seconds(0.2)
+	await _save("portal_side")
+	# Walk through and look for any jump in the picture.
+	player.teleport(Vector3(1500, 1, 1000), -90.0, 0.0)
+	await _seconds(0.2)
+	_key(KEY_W, true)
+	var frame := 0
+	while player.get_passages() == 0 and frame < 400:
+		await process_frame
+		if player.get_passages() == 0 and camera.global_position.x > 1590 * 0.0254 and frame < 1000 and not out.is_empty():
+			root.get_texture().get_image().save_png(out.path_join("portal_step_before.png"))
+		frame += 1
+	await RenderingServer.frame_post_draw
+	if not out.is_empty():
+		root.get_texture().get_image().save_png(out.path_join("portal_step_after.png"))
+	_check("walked through", player.get_passages() == 1)
+	await _seconds(0.5)
+	_key(KEY_W, false)
+	_check("came out of the other wall (z %.0f)" % (camera.global_position.z / 0.0254),
+			camera.global_position.z / 0.0254 < 1590 and camera.global_position.z / 0.0254 > 1300)
+	await _save("portal_out")
+	# Portals facing each other, with yourself in between.
+	player.teleport(Vector3(0, 1, 1500), 180.0, 0.0)
+	await _seconds(0.3)
+	var frames := Engine.get_process_frames()
+	await _seconds(1.0)
+	print("fps with a portal filling the view: %d" % (Engine.get_process_frames() - frames))
+	await _save("portal_close")
+
+
+func _grenades() -> void:
+	menu.play(player.start_practice)
+	player.teleport(Vector3(0, 1, 380), 0.0, 8.0)
+	_tap(KEY_3)
+	await _seconds(0.5)
+	_mouse(true)
+	await _seconds(0.2)
+	_check("shows where the throw will land", player.get_throw_preview().size() > 100)
+	await _save("throw_preview")
+	_mouse(false)
+	await _seconds(0.2)
+	_check("grenade is flying", player.get_flying().size() == 1)
+	var waited := 0.0
+	while player.get_smokes().is_empty() and waited < 8.0:
+		await _seconds(0.1)
+		waited += 0.1
+	_check("smoke went off", player.get_smokes().size() == 1)
+	await _seconds(0.25)
+	await _save("smoke_blooming")
+	await _seconds(1.5)
+	await _save("smoke_full")
+	player.teleport(Vector3(0, 1, -300), 0.0, 0.0)
+	_tap(KEY_1)
+	await _seconds(0.5)
+	_mouse(true)
+	await _seconds(0.35)
+	await _save("smoke_bullets")
+	_mouse(false)
+	var frames := Engine.get_process_frames()
+	await _seconds(1.0)
+	print("fps near smoke: %d" % (Engine.get_process_frames() - frames))
+	_tap(KEY_4)
+	await _seconds(0.5)
+	player.teleport(Vector3(0, 1, -300), 0.0, -30.0)
+	_mouse(true, MOUSE_BUTTON_RIGHT)
+	_mouse(false, MOUSE_BUTTON_RIGHT)
+	await _seconds(1.75)
+	_check("flash blinds (%.2f)" % player.get_blindness(), player.get_blindness() > 0.8)
+
+
+func _throws() -> void:
+	menu.play(player.start_throw_practice)
+	await _seconds(0.3)
+	await _save("throws_overview")
+	var lineup: Dictionary = player.get_lineups()[3]
+	var direction: Vector3 = lineup.direction
+	player.teleport(lineup.from / 0.0254, rad_to_deg(atan2(-direction.x, -direction.z)), rad_to_deg(asin(direction.y)))
+	_tap(KEY_3)
+	await _seconds(0.5)
+	await _save("throws_marker")
+	_mouse(true)
+	await _seconds(0.1)
+	_mouse(false)
+	var waited := 0.0
+	while player.get_smoke_spots().is_empty() and waited < 9.0:
+		await _seconds(0.1)
+		waited += 0.1
+	var miss := 999.0 if player.get_smoke_spots().is_empty() else player.get_smoke_spots()[0].distance_to(lineup.lands)
+	_check("marked throw lands on its spot (%.2f m off)" % miss, miss < 0.5)
+	await _seconds(1.5)
+	player.teleport(Vector3(-1080, 1, -420), 0.0, 0.0)
+	await _seconds(0.2)
+	await _save("throws_smoke")
+	# The most expensive view there is: standing inside the smoke.
+	player.teleport(lineup.lands / 0.0254 + Vector3(0, 1, 60), 0.0, 0.0)
+	await _seconds(0.2)
+	var frames := Engine.get_process_frames()
+	await _seconds(1.0)
+	print("fps inside smoke: %d" % (Engine.get_process_frames() - frames))
+	await _save("throws_inside")
+
+
+func _rounds() -> void:
+	menu.play(player.start_rounds.bind(5, 4, true))
+	await _seconds(1.0)
+	_check("ten fighters", player.get_fighters().size() == 10)
+	await _save("round_freeze")
+	await _seconds(9.0)
+	await _save("round_live")
+	var frames := Engine.get_process_frames()
+	var started := Time.get_ticks_msec()
+	var pictures := 0
+	var planted := false
+	for i in 260:
+		await _seconds(0.1)
+		var now := player.get_round()
+		if now.bomb == "planted" and not planted:
+			planted = true
+			await _save("round_planted")
+		if not player.get_fighters()[0].alive and pictures == 0 and player.get_watched() != 0:
+			pictures = 1
+			await _save("round_watching")
+		if now.phase == "after":
+			await _save("round_after")
+			break
+	print("average fps in rounds: %d" % ((Engine.get_process_frames() - frames) / ((Time.get_ticks_msec() - started) / 1000.0)))
+
+
+func _tap(code: Key) -> void:
+	_key(code, true)
+	_key(code, false)
+
+
+func _mouse(pressed: bool, button := MOUSE_BUTTON_LEFT) -> void:
 	var event := InputEventMouseButton.new()
-	event.button_index = MOUSE_BUTTON_LEFT
+	event.button_index = button
 	event.pressed = pressed
 	Input.parse_input_event(event)
 
