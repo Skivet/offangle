@@ -619,6 +619,7 @@ func _portals() -> void:
 	var portals := player.get_portals()
 	_check("two open portals", portals.size() == 2 and portals[0].open and portals[1].open)
 	await _save("portal_front")
+	await _marks_end(portals[1] if portals[1].place.origin.x > portals[0].place.origin.x else portals[0])
 	player.teleport(Vector3(1420, 1, 1100), -50.0, 5.0)
 	await _seconds(0.2)
 	await _save("portal_side")
@@ -648,6 +649,57 @@ func _portals() -> void:
 	await _seconds(1.0)
 	print("fps with a portal filling the view: %d" % (Engine.get_process_frames() - frames))
 	await _save("portal_close")
+
+
+## Marks of bullets end where the wall does, and aren't seen in open portals.
+func _marks_end(portal: Dictionary) -> void:
+	var tried := 0
+	var worst := 0.0
+	var slopes := player.get_box_slopes()
+	var boxes := player.get_solid_boxes()
+	for i in boxes.size():
+		var box := boxes[i]
+		# A ramp doesn't fill its box.
+		if slopes[i] != Vector4.ZERO:
+			continue
+		for side: float in [-1.0, 1.0]:
+			# Three centimeters below the upper edge.
+			var out_of := Vector3(side, 0, 0)
+			var at := Vector3(box.position.x if side < 0.0 else box.end.x, box.end.y - 0.03, box.get_center().z)
+			var free := func(point: Vector3) -> bool:
+				return player.get_solid_boxes().all(func(other: AABB) -> bool: return not other.grow(0.001).has_point(point))
+			if box.size.y < 0.5 or not free.call(at + out_of * 0.05) or not free.call(at - out_of * 0.01 + Vector3.UP * 0.05):
+				continue
+			var room := player.get_surface_room(at, out_of, Vector3(0, 0, 0.1), Vector3(0, 0.1, 0))
+			tried += 1
+			worst = maxf(worst, absf(room.z * 0.1 - 0.03) + float(room.w < 1.0))
+	_check("marks end at the edge of walls (%d edges, %.4f m off)" % [tried, worst], tried > 3 and worst < 0.002)
+
+	Engine.time_scale = 0.0
+	var marks: Marks = root.get_node("Main/Effects").marks
+	marks.clear()
+	var place: Transform3D = portal.place
+	var eye := Camera3D.new()
+	root.add_child(eye)
+	eye.look_at_from_position(place * Vector3(0, 0, 3.0), place.origin)
+	eye.make_current()
+	var pictures: Array[Image] = []
+	for spots: Array in [[], [Vector2(0, 0), Vector2(0.3, 0.5), Vector2(-0.4, -0.6)], [Vector2(1.3, 0)]]:
+		for spot: Vector2 in spots:
+			marks.add(place * Vector3(spot.x, spot.y, 0), place.basis.z, false)
+		await _frames(8)
+		await RenderingServer.frame_post_draw
+		var picture := root.get_texture().get_image()
+		picture.convert(Image.FORMAT_RGB8)
+		pictures.append(picture)
+	var changed: float = pictures[0].compute_image_metrics(pictures[1], true).max
+	_check("no marks float in an open portal (%.0f)" % changed, changed <= 2.0)
+	changed = pictures[1].compute_image_metrics(pictures[2], true).max
+	_check("but beside it they are seen (%.0f)" % changed, changed > 20.0)
+	marks.clear()
+	eye.queue_free()
+	player.get_node("Camera").make_current()
+	Engine.time_scale = 1.0
 
 
 func _grenades() -> void:
@@ -798,6 +850,10 @@ func _rounds() -> void:
 			pictures = 1
 			await _save("round_watching")
 		if now.phase == "after":
+			await _seconds(0.8)
+			var banner: Control = root.get_node("Main/Hud").verdict
+			_check("the banner says who won (%s, %s)" % [banner.shown.get("title"), banner.shown.get("wins")], banner.is_visible_in_tree()
+					and banner.shown.title == ("ROUND WON" if now.won else "ROUND LOST") and banner.shown.wins == [now.wins, now.losses] and now.wins + now.losses == 1)
 			await _save("round_after")
 			break
 	print("average fps in rounds: %d" % ((Engine.get_process_frames() - frames) / ((Time.get_ticks_msec() - started) / 1000.0)))

@@ -73,7 +73,7 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | E / G | Plant or defuse / drop the bomb |
 | Z / X | Send your team to A / B |
 | Tab | Scoreboard |
-| T / V | Practice: back to the start / clear bullet holes |
+| T / V | Practice: back to the start / clear bullet marks |
 | F1 | Live tuning panel |
 
 Controllers work too, in the menu as well. Plug one in and press something; the
@@ -105,6 +105,8 @@ button under Buttons.
 - **Right**: who killed whom and with what. A yellow target stands for a
   headshot. Below that is everything you carry, with its key, and your ammo.
 - **Tab** shows kills, deaths, your team's points and, online, everyone's ping.
+- When a round is decided, a banner says who won it and why, in green for your
+  team and red for the other, with its own sound.
 - To hide the small numbers at the top left, turn off *Show speed, spread and
   fps* under Settings, Video.
 
@@ -121,6 +123,9 @@ button under Buttons.
   really travelled, so an open portal can give you away. One within a few steps
   hums.
 - A **crack** close to your ear is a bullet that missed you.
+- **Metal** rings when a bullet hits it. Containers get a hole that glows for a
+  moment, concrete chips and throws up a little dust. Slides and landings raise
+  dust as well, always too thin and too low to hide in.
 
 Settings, Sound has the volume, and a separate one for the city in the
 background.

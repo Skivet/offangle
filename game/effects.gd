@@ -1,7 +1,6 @@
 extends Node3D
-## Sounds, tracers, bullet holes and sparks for each shot. C clears the holes.
+## Sounds, tracers, marks and sparks for each shot. C clears the marks.
 
-const MAX_HOLES := 1024
 const TRACER_SPEED := 450.0
 const TRACER_LENGTH := 4.0
 const METERS := 0.0254
@@ -13,14 +12,14 @@ const OWN_SHOTS: Array[float] = [-6.0, -7.0, -4.0, -6.0]
 @onready var viewmodel: Node3D = $"../Player/Camera/Viewmodel"
 @onready var fighters: Node3D = $"../Fighters"
 
-var holes := MultiMesh.new()
-var next_hole := 0
 var tracers: Array[MeshInstance3D] = []
 var next_tracer := 0
 var sparks: Array[CPUParticles3D] = []
 var next_spark := 0
 var metal: Array[AABB] = []
 var shells := Shells.new()
+var marks := Marks.new()
+var dust := Dust.new()
 
 ## Your own steps and gun handling, as they were a moment ago.
 var reload := -1.0
@@ -34,11 +33,11 @@ var pin := false
 
 func _ready() -> void:
 	Sound.player = player
-	_build_holes()
 	_build_tracers()
 	_build_sparks()
-	shells.player = player
-	add_child(shells)
+	for part in [shells, marks, dust]:
+		part.player = player
+		add_child(part)
 	player.shot.connect(_on_shot)
 	player.hit.connect(_on_hit)
 	player.swung.connect(_on_swung)
@@ -63,9 +62,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func clear_holes() -> void:
-	holes.visible_instance_count = 0
-	next_hole = 0
+	marks.clear()
 	shells.clear()
+	dust.clear()
 
 
 func _on_shot(info: Dictionary) -> void:
@@ -84,9 +83,14 @@ func _on_shot(info: Dictionary) -> void:
 	if info.target >= 0 or info.fighter >= 0:
 		_spark(info.to, (info.legs[-2] - info.to).normalized(), Color(1.0, 0.45, 0.3))
 	elif info.normal != Vector3.ZERO:
-		_add_hole(info.to, info.normal)
-		_spark(info.to, info.normal, Color(1.0, 0.85, 0.6))
-		Sound.play_at("impact_metal" if _is_metal(info.to) else "impact", info.to, -6.0, 3.0, randf_range(0.92, 1.08), 30.0)
+		var ringing := _is_metal(info.to)
+		marks.add(info.to, info.normal, ringing)
+		if ringing:
+			_spark(info.to, info.normal, Color(2.2, 1.5, 0.7), 1.5)
+		else:
+			_spark(info.to, info.normal, Color(0.30, 0.28, 0.33), 0.7)
+			dust.chip(info.to, info.normal)
+		Sound.play_at("impact_metal" if ringing else "impact", info.to, -6.0, 3.0, randf_range(0.92, 1.08), 30.0)
 
 
 func _on_swung(info: Dictionary) -> void:
@@ -162,7 +166,7 @@ func _hear_bullet(from: Vector3, to: Vector3) -> void:
 		Sound.play_at("flyby", nearest, -4.0, 1.6, randf_range(0.93, 1.07))
 
 
-## Crates, containers and posts ring; streets and buildings don't.
+## Containers and posts ring; streets, buildings and concrete blocks don't.
 func _is_metal(at: Vector3) -> bool:
 	return metal.any(func(box: AABB) -> bool: return box.has_point(at))
 
@@ -172,16 +176,8 @@ func _find_metal() -> void:
 	var looks := player.get_box_looks()
 	var boxes := player.get_solid_boxes()
 	for i in boxes.size():
-		if looks[i].r > 0.4:
+		if looks[i].r > 0.6:
 			metal.append(boxes[i].grow(0.02))
-
-
-func _add_hole(at: Vector3, normal: Vector3) -> void:
-	var up := Vector3.RIGHT if absf(normal.y) > 0.9 else Vector3.UP
-	var facing := Basis.looking_at(-normal, up)
-	holes.set_instance_transform(next_hole, Transform3D(facing, at + normal * 0.004))
-	holes.visible_instance_count = maxi(holes.visible_instance_count, next_hole + 1)
-	next_hole = (next_hole + 1) % MAX_HOLES
 
 
 func _fire_tracer(from: Vector3, to: Vector3) -> void:
@@ -209,39 +205,14 @@ func _place_tracer(tracer: MeshInstance3D, travelled: float) -> void:
 	tracer.global_transform = Transform3D(facing, from + direction * (head + tail) / 2.0)
 
 
-func _spark(at: Vector3, direction: Vector3, color: Color) -> void:
+func _spark(at: Vector3, direction: Vector3, color: Color, speed := 1.0) -> void:
 	var burst := sparks[next_spark]
 	next_spark = (next_spark + 1) % sparks.size()
 	burst.global_position = at
 	burst.direction = direction
 	burst.color = color
+	burst.speed_scale = speed
 	burst.restart()
-
-
-func _build_holes() -> void:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.05, 0.05, 0.055)
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = 0.045
-	mesh.bottom_radius = 0.045
-	mesh.height = 0.001
-	mesh.radial_segments = 10
-	mesh.rings = 0
-	var tool := SurfaceTool.new()
-	# Lay the disc flat against the surface it is placed on.
-	tool.append_from(mesh, 0, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3.ZERO))
-	holes.transform_format = MultiMesh.TRANSFORM_3D
-	holes.mesh = tool.commit()
-	holes.instance_count = MAX_HOLES
-	holes.visible_instance_count = 0
-	var instance := MultiMeshInstance3D.new()
-	instance.multimesh = holes
-	instance.material_override = material
-	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Holes can be anywhere in the room, so never cull them as a group.
-	instance.custom_aabb = AABB(Vector3(-50, -5, -50), Vector3(100, 30, 100))
-	add_child(instance)
 
 
 func _build_tracers() -> void:

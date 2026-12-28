@@ -22,6 +22,8 @@ var reload_bar := ProgressBar.new()
 var score := ScoreBar.new()
 ## What the round is about, below the score.
 var banner := VBoxContainer.new()
+var verdict := Control.new()
+var decided := ""
 ## What to do right now, below the crosshair.
 var prompt := VBoxContainer.new()
 var feed := VBoxContainer.new()
@@ -98,6 +100,8 @@ func _ready() -> void:
 	banner.alignment = BoxContainer.ALIGNMENT_BEGIN
 	banner.add_theme_constant_override("separation", 2)
 	_place(banner, Control.PRESET_CENTER_TOP, Vector2(-600, 100), Vector2(1200, 110))
+	verdict.set_script(preload("res://round_end.gd"))
+	_place(verdict, Control.PRESET_CENTER_TOP, Vector2(-600, 118), Vector2(1200, 140))
 	prompt.add_theme_constant_override("separation", 8)
 	_place(prompt, Control.PRESET_CENTER, Vector2(-500, 150), Vector2(1000, 90))
 	_bar(work_bar, GOLD)
@@ -211,11 +215,26 @@ func _show_deathmatch(fighters: Array, left: float) -> void:
 		score.show_state({"time": _time(left), "below": "1 kill" if you.kills == 1 else "%d kills" % you.kills, "urgent": false})
 	var over := player.is_match_over()
 	var winner: int = player.get_ranking()[0]
-	_say(banner, [["#title", "Victory" if winner == 0 else "%s wins" % fighters[winner].name, ACCENT if winner == 0 else Color.WHITE]] if over else [])
+	_say(banner, [])
+	_decide({"title": "VICTORY" if winner == 0 else "DEFEAT", "color": ACCENT if winner == 0 else ENEMY, "won": winner == 0,
+		"below": "%s won with %d kills" % ["You" if winner == 0 else fighters[winner].name, fighters[winner].kills]} if over else {})
 	if you.alive or over:
 		_say(prompt, [])
 	else:
 		_say(prompt, [["#line", "Killed by %s" % (fighters[you.killer].name if you.killer >= 0 else "?")], ["#small", "Back in %.1f" % maxf(you.respawn_in, 0.0)]])
+
+
+## Shows who won, and plays it once.
+func _decide(end: Dictionary) -> void:
+	verdict.show_state(end)
+	var title: String = end.get("title", "")
+	if title != decided:
+		decided = title
+		if title:
+			# The bomb is heard first.
+			var tune := create_tween()
+			tune.tween_interval(end.get("after", 0.0))
+			tune.tween_callback(Sound.play.bind("won" if end.color == ACCENT else "lost", -5.0))
 
 
 ## Fills the banner or the prompt with lines, only when they change. A line has
@@ -285,6 +304,7 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 
 	var you: Dictionary = fighters[0]
 	var about := []
+	var end := {}
 	var tip := []
 	match now.phase:
 		"freeze":
@@ -302,15 +322,20 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 			elif now.bomb_carrier == 0:
 				tip = [["#small", "You have the bomb"]]
 		"after", "over":
-			var why: String = {"eliminated": "Everyone is down", "exploded": "The bomb exploded",
+			var why: String = {"eliminated": "The enemy team is down" if now.won else "Your team is down", "exploded": "The bomb exploded",
 				"defused": "The bomb was defused", "time": "Time ran out"}.get(now.reason, "")
-			about = [["#title", "Round won" if now.won else "Round lost", ACCENT if now.won else ENEMY], ["#small", why]]
-			if now.phase == "over":
-				var ahead: bool = now.wins > now.losses
-				about = [["#title", "Victory" if ahead else "Defeat", ACCENT if ahead else ENEMY], ["#small", "%d : %d" % [now.wins, now.losses]]]
+			var over: bool = now.phase == "over"
+			var ahead: bool = now.wins > now.losses if over else now.won
+			end = {"title": ("VICTORY" if ahead else "DEFEAT") if over else ("ROUND WON" if ahead else "ROUND LOST"), "below": why,
+				"color": ACCENT if ahead else ENEMY, "won": now.won, "wins": [now.wins, now.losses], "after": 0.9 if now.reason in ["exploded", "defused"] else 0.0}
 	if player.get_connection().get("changing_team", false):
-		about.append(["#small", "You change teams before the next round"])
+		var note := "You change teams before the next round"
+		if end:
+			end.below += "   ·   " + note
+		else:
+			about.append(["#small", note])
 	_say(banner, about)
+	_decide(end)
 	_say(prompt, tip)
 
 

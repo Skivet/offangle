@@ -372,6 +372,8 @@ one("beep", 800, lambda r: np.sin(2 * np.pi * 2350 * clock(0.09)) * fall(clock(0
 one("planted", 801, lambda r: tune([392, 370, 294], 0.15, 1.1) + 0.5 * at(1.1, 0, drop(clock(0.6), 120, 48, 12) * fall(clock(0.6), 7)), 0.42)
 one("defused", 802, lambda r: tune([440, 554, 659, 880], 0.10, 1.1), 0.4)
 one("round_start", 803, lambda r: tune([294, 440], 0.13, 0.9) + 0.25 * noise(r, 0.9, 1500, 7000) * fall(clock(0.9), 9, 0.03), 0.36)
+one("won", 809, lambda r: tune([440, 587], 0.13, 1.8) + sum(0.6 * at(1.8, 0.26, bell(p, 1.5, 3.2)) for p in (587, 740, 880)) + 0.7 * at(1.8, 0.26, drop(clock(0.7), 170, 62, 14) * fall(clock(0.7), 6)), 0.44)
+one("lost", 810, lambda r: tune([330, 311], 0.20, 1.8) + sum(0.6 * at(1.8, 0.40, bell(p, 1.3, 3.6)) for p in (233, 277)) + 0.8 * at(1.8, 0.40, drop(clock(0.8), 110, 41, 9) * fall(clock(0.8), 5)), 0.44)
 one("kill", 804, lambda r: tune([880, 1319], 0.05, 0.4), 0.42)
 one("mark", 805, lambda r: tune([1175, 1760], 0.055, 0.35), 0.35)
 one("hover", 807, lambda r: bell(1400, 0.05, 110), 0.12)

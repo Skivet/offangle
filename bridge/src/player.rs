@@ -636,6 +636,33 @@ impl Player {
         to_meters(world.trace(ahead, below, hull).end)
     }
 
+    /// How far the surface at a point goes on to the right, left, up and down,
+    /// as shares of `right` and `up`. 9 where it goes on beyond them.
+    #[func]
+    fn get_surface_room(
+        &self,
+        at: Vector3,
+        normal: Vector3,
+        right: Vector3,
+        up: Vector3,
+    ) -> Vector4 {
+        let world = &self.client.level.world;
+        let inside = at - normal * 0.01;
+        let room = |way: Vector3| {
+            let goes_on = |share: f32| !world.is_open(from_meters(inside + way * share));
+            if goes_on(1.0) {
+                return 9.0;
+            }
+            let (mut on, mut off) = (0.0, 1.0);
+            for _ in 0..7 {
+                let half = (on + off) / 2.0;
+                *(if goes_on(half) { &mut on } else { &mut off }) = half;
+            }
+            on
+        };
+        Vector4::new(room(right), room(-right), room(up), room(-up))
+    }
+
     /// Points out what you look at to your team.
     #[func]
     fn mark(&mut self) {

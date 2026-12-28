@@ -136,16 +136,18 @@ func _cut_holes(portals: Array) -> void:
 			rights.append(place.basis.x / HALF.x)
 			ups.append(place.basis.y / HALF.y)
 			normals.append(place.basis.z)
-	walls.set_shader_parameter("hole_count", centers.size())
+	var marks: ShaderMaterial = $"../Effects".marks.material
+	for material: ShaderMaterial in [walls, marks]:
+		material.set_shader_parameter("hole_count", centers.size())
+		if centers:
+			material.set_shader_parameter("hole_center", centers)
+			material.set_shader_parameter("hole_right", rights)
+			material.set_shader_parameter("hole_up", ups)
+			material.set_shader_parameter("hole_normal", normals)
 	for material: ShaderMaterial in scenery.wall_materials:
 		material.set_shader_parameter("hole_count", centers.size())
 		if centers:
 			material.set_shader_parameter("hole_center", centers)
-	if not centers.is_empty():
-		walls.set_shader_parameter("hole_center", centers)
-		walls.set_shader_parameter("hole_right", rights)
-		walls.set_shader_parameter("hole_up", ups)
-		walls.set_shader_parameter("hole_normal", normals)
 
 
 ## Gives a camera to each open portal in view, nearest first.
@@ -193,6 +195,7 @@ func _aim_cameras(portals: Array) -> void:
 		tube_material.set_shader_parameter("window", Vector4(window.position.x, window.position.y, window.size.x, window.size.y)
 				/ Vector4(screen.x, screen.y, screen.x, screen.y))
 	walls.set_shader_parameter("exit_plane", planes)
+	$"../Effects".marks.material.set_shader_parameter("exit_plane", planes)
 
 
 ## The part of the screen that shows a portal, in pixels. `had` is how many steps
