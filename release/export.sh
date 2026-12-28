@@ -30,6 +30,7 @@ export_for Windows windows/Offangle.exe
 export_for macOS macos/Offangle.zip
 
 for system in linux windows; do
+  cp LICENSE.md "out/$system/LICENSE-Offangle.txt"
   cp out/licenses.txt "out/$system/LICENSES-packages.txt"
   cp "$tools/LICENSE.txt" "out/$system/LICENSE-Godot.txt"
   cp "$tools/COPYRIGHT.txt" "out/$system/LICENSES-Godot-parts.txt"

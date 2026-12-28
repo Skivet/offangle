@@ -148,3 +148,9 @@ git tag v0.1.0 && git push github v0.1.0
 `.github/workflows/build.yml` tests and packs the game for all three systems and
 starts each package once before publishing it. Versions below 1.0 are marked as
 pre-releases.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): you may play, change and share
+Offangle, but not make money with it. The Rust packages and Godot have their own
+licenses, which come with every download.
