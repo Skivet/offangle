@@ -585,3 +585,104 @@ fn a_jump_pressed_far_too_early_is_forgotten() {
     let landed = run(&w, &t, again, Input::default(), 110);
     assert!(landed.on_ground);
 }
+
+/// Runs at a box, jumps close to it, and holds jump or lets go at once.
+fn jump_at(height: f32, hold: bool, sprint: bool) -> (State, f32) {
+    let t = Tuning::default();
+    let w = world(vec![cuboid([-99.0, 0.0, -900.0], [99.0, height, -40.0])]);
+    let run_up = Input { sprint, ..FORWARD };
+    let mut s = standing(&w);
+    s.pos.z = 200.0;
+    while s.pos.z > 40.0 {
+        s = step(&w, &t, &s, &run_up, TICK);
+    }
+    let before = s.speed();
+    let mut fastest = 0.0f32;
+    for tick in 0..100 {
+        let input = Input {
+            jump_pressed: tick == 0,
+            jump_held: hold || tick < 8,
+            ..run_up
+        };
+        s = step(&w, &t, &s, &input, TICK);
+        assert!(w.is_free(s.pos, s.hull()));
+        fastest = fastest.max(s.speed());
+    }
+    assert!(fastest <= before.max(FORWARD.pace * t.max_speed * t.sprint_scale) + 1.0);
+    (s, fastest)
+}
+
+#[test]
+fn holding_jump_vaults_over_what_a_jump_cannot_reach() {
+    for (height, over) in [(40.0, true), (64.0, true), (80.0, true), (90.0, false)] {
+        for sprint in [false, true] {
+            let (s, _) = jump_at(height, true, sprint);
+            assert_eq!(s.pos.y > height - 1.0, over, "height {height}: {s:?}");
+            assert!(s.vault.is_none(), "height {height}: {s:?}");
+        }
+    }
+    let (tapped, _) = jump_at(80.0, false, false);
+    assert!(tapped.pos.y < 1.0, "a short press only jumps: {tapped:?}");
+}
+
+#[test]
+fn vaulting_needs_room_on_top() {
+    let t = Tuning::default();
+    let shelf = cuboid([-99.0, 0.0, -900.0], [99.0, 64.0, -40.0]);
+    let roof = cuboid([-99.0, 110.0, -900.0], [99.0, 120.0, -40.0]);
+    let w = world(vec![shelf, roof]);
+    let start = standing(&w);
+    let jump = Input {
+        jump_pressed: true,
+        jump_held: true,
+        ..FORWARD
+    };
+    let s = run(
+        &w,
+        &t,
+        step(&w, &t, &start, &jump, TICK),
+        Input {
+            jump_held: true,
+            ..FORWARD
+        },
+        100,
+    );
+    assert!(s.pos.y < 1.0 && s.vault.is_none(), "{s:?}");
+}
+
+#[test]
+fn random_vaulting_never_gets_stuck() {
+    let level = sim::depot::depot();
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let (t, mut vaults, mut highest) = (Tuning::default(), 0, 0.0f32);
+    for run in 0..240 {
+        let mut s = State::at(level.spawns[run % level.spawns.len()].pos);
+        let mut input = FORWARD;
+        for tick in 0..128 * 40 {
+            if tick % 48 == 0 {
+                input.yaw += (random() - 0.5) * 3.0;
+                input.jump_held = random() < 0.7;
+                input.sprint = random() < 0.5;
+                input.duck = random() < 0.1;
+            }
+            input.jump_pressed = tick % 48 == 1 && input.jump_held;
+            let before = s;
+            s = step(&level.world, &t, &s, &input, TICK);
+            vaults += (s.vault.is_some() && before.vault.is_none()) as u32;
+            highest = highest.max(s.pos.y);
+            assert!(s.pos.is_finite() && s.vel.is_finite());
+            assert!(
+                level.world.is_free(s.pos, s.hull()),
+                "stuck: run {run}, tick {tick}, {s:?}"
+            );
+        }
+    }
+    assert!(vaults > 50, "only {vaults} vaults");
+    assert!(highest < 224.0, "nobody gets onto the roofs: {highest}");
+}

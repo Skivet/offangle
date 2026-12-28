@@ -145,6 +145,20 @@ versions("shot", 4, gunshot("rifle", [1, 2, 3, 4], 0.95, 54, 1.0, 0.20, 17, 0.45
 versions("shot_smg", 4, gunshot("smg", [1, 2, 3, 4], 0.6, 76, 0.7, 0.14, 25, 0.15, 1.04), 0.74, 120)
 versions("shot_marksman", 3, gunshot("marksman", [1, 2, 3], 1.6, 42, 1.4, 0.28, 9, 0.60, 0.94), 0.95, 140)
 versions("shot_pistol", 4, gunshot("pistol", [1, 2, 3, 4], 0.7, 90, 0.7, 0.15, 22, 0.25, 1.02), 0.78, 160)
+versions("shot_heavy", 3, gunshot("pistol", [2, 3, 4], 1.0, 58, 1.25, 0.22, 12, 0.35, 0.80), 0.90, 180)
+
+
+def pumped(rng):
+    """The shotgun: a broad boom, and the pump behind it."""
+    shot = gunshot("shotgun", [1], 1.5, 46, 1.6, 0.26, 10, 0.20, rng.uniform(0.94, 1.0), 9000)(rng)
+    shot /= np.max(np.abs(shot))
+    back, forth = (recorded(name, 0.3, rng.uniform(0.80, 0.88), 9000, 200) for name in ["cock", "bolt"])
+    for start, part, loud in [(0.21, back, 0.20), (0.40, forth, 0.24)]:
+        shot += at(1.5, start, part / np.max(np.abs(part)) * loud)
+    return shot
+
+
+versions("shot_shotgun", 3, pumped, 0.95, 190)
 
 
 def click(rng, seconds, pitch, damping, grit):

@@ -86,13 +86,20 @@ func _update_smokes(delta: float) -> void:
 	var gaps := PackedVector4Array()
 	for gap in player.get_smoke_gaps():
 		gaps.append(Vector4(gap[0].x, gap[0].y, gap[0].z, gap[1]))
+	var gap_count := mini(gaps.size(), 4)
 	gaps.resize(4)
 	var from := PackedVector4Array()
 	var to := PackedVector3Array()
 	for tunnel in tunnels:
 		var width: float = 0.22 * clampf(1.0 - tunnel.age / 0.6, 0.0, 1.0)
+		# Only the open ones, because the shader looks at each at every step.
+		if width <= 0.0:
+			continue
 		from.append(Vector4(tunnel.from.x, tunnel.from.y, tunnel.from.z, width))
 		to.append(tunnel.to)
+	var tunnel_count := from.size()
+	from.resize(TUNNELS)
+	to.resize(TUNNELS)
 
 	var present := {}
 	for smoke in player.get_smokes():
@@ -103,9 +110,13 @@ func _update_smokes(delta: float) -> void:
 		var material: ShaderMaterial = smokes[id].material_override
 		material.set_shader_parameter("front", smoke[1])
 		material.set_shader_parameter("left_over", smoke[2])
-		material.set_shader_parameter("gaps", gaps)
-		material.set_shader_parameter("tunnel_from", from)
-		material.set_shader_parameter("tunnel_to", to)
+		material.set_shader_parameter("gap_count", gap_count)
+		if gap_count > 0:
+			material.set_shader_parameter("gaps", gaps)
+		material.set_shader_parameter("tunnel_count", tunnel_count)
+		if tunnel_count > 0:
+			material.set_shader_parameter("tunnel_from", from)
+			material.set_shader_parameter("tunnel_to", to)
 	for id: int in smokes.keys():
 		if not present.has(id):
 			smokes[id].queue_free()
@@ -137,7 +148,8 @@ func _build_smoke(id: int) -> MeshInstance3D:
 
 
 func _on_shot(info: Dictionary) -> void:
-	if smokes.is_empty():
+	# Of a shotgun shot, the bullets in the middle are enough.
+	if smokes.is_empty() or info.pellet > 2:
 		return
 	for i in range(0, info.legs.size(), 2):
 		var tunnel := tunnels[next_tunnel]

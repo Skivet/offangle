@@ -27,6 +27,16 @@ const MIN_ACCEL_SPEED: f32 = 250.0;
 const SLIDE_FROM: f32 = 1.12;
 const SLIDE_UNTIL: f32 = 0.55;
 
+/// A vault begins this close to the wall, or a tenth of a second before it.
+const VAULT_NEAR: f32 = 6.0;
+const VAULT_SECONDS_AHEAD: f32 = 0.1;
+/// Even from standing still, you get over the edge this fast.
+const VAULT_SPEED: f32 = 120.0;
+/// How far a vault goes on over the edge before it counts as failed.
+const VAULT_FORWARD: f32 = 48.0;
+/// Falling faster than this, nobody holds on to a ledge.
+const VAULT_FALL: f32 = -200.0;
+
 /// Leaving a portal in the floor is at least this fast.
 const FLOOR_EXIT_SPEED: f32 = 270.0;
 
@@ -79,6 +89,17 @@ impl Default for Input {
     }
 }
 
+/// Pulling yourself over a ledge.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Vault {
+    /// Height of the ledge.
+    top: f32,
+    /// Where to, and how fast once the feet are up there.
+    over: Vec3,
+    /// How far is left before giving up.
+    left: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
     /// The bottom center of the player's box.
@@ -92,6 +113,7 @@ pub struct State {
     pub slide_wait: f32,
     /// Seconds for which a jump pressed in the air still counts on landing.
     pub jump_wait: f32,
+    pub vault: Option<Vault>,
     /// How far the sights are up, from 0 to 1.
     pub sights: f32,
     /// How portals turned the view since the start of the tick, to be added
@@ -113,6 +135,7 @@ impl State {
             sliding: false,
             slide_wait: 0.0,
             jump_wait: 0.0,
+            vault: None,
             sights: 0.0,
             turn: Aim::default(),
             passages: 0,
@@ -188,6 +211,11 @@ impl Mover<'_> {
             self.s.slide_wait = (self.s.slide_wait - self.dt).max(0.0);
         }
 
+        if self.s.vault.is_some() {
+            self.vault(input);
+            return;
+        }
+
         // Half of gravity before the move and half after makes jump height
         // independent of the tick rate.
         let half_gravity = 0.5 * self.tuning.gravity * self.dt;
@@ -224,6 +252,9 @@ impl Mover<'_> {
             }
         } else {
             self.s.sliding = false;
+            if input.jump_held && !input.duck && input.forward > 0.5 && self.grab_ledge(dir) {
+                return;
+            }
             self.air_move(dir);
         }
 
@@ -232,6 +263,80 @@ impl Mover<'_> {
         self.s.vel.y -= half_gravity;
         if self.s.on_ground {
             self.s.vel.y = 0.0;
+        }
+    }
+
+    /// Starts a vault if there is a ledge right ahead that the hands can reach,
+    /// and room to stand on it.
+    fn grab_ledge(&mut self, dir: Vec3) -> bool {
+        let reach = self.tuning.vault_reach;
+        if reach <= 0.0 || self.s.vel.y < VAULT_FALL || dir == Vec3::ZERO {
+            return false;
+        }
+        let (hull, pos) = (self.s.hull(), self.s.pos);
+        let towards = self.s.vel.dot(dir).max(0.0);
+        let near = dir * (towards * VAULT_SECONDS_AHEAD).max(VAULT_NEAR);
+        let wall = self.world.trace(pos, pos + near, hull);
+        if !wall.hit()
+            || wall.start_solid
+            || wall.normal.y.abs() > 0.1
+            || wall.normal.dot(dir) > -0.6
+        {
+            return false;
+        }
+        // Up, over the edge and back down.
+        let up = self.world.trace(pos, pos + Vec3::Y * reach, hull).end;
+        let there = up + near * wall.fraction + dir * 8.0;
+        if self.world.trace(up, there, hull).hit() {
+            return false;
+        }
+        let ledge = self.world.trace(there, there - Vec3::Y * reach, hull);
+        if !ledge.hit() || ledge.start_solid || ledge.normal.y < WALKABLE_Y {
+            return false;
+        }
+        // Never faster than you came.
+        let over = dir * towards.max(VAULT_SPEED);
+        self.s.vault = Some(Vault {
+            top: ledge.end.y,
+            over,
+            left: VAULT_FORWARD,
+        });
+        self.s.vel = Vec3::ZERO;
+        true
+    }
+
+    /// Up along the wall, then over the edge until there is ground below.
+    fn vault(&mut self, input: &Input) {
+        let Some(mut vault) = self.s.vault else {
+            return;
+        };
+        let (start, hull) = (self.s.pos, self.s.hull());
+        let missing = vault.top + 0.1 - start.y;
+        let way = if missing > 0.0 {
+            Vec3::Y * missing.min(self.tuning.vault_climb * self.dt)
+        } else {
+            vault.over * self.dt
+        };
+        let moved = self.world.trace(start, start + way, hull);
+        self.s.pos = moved.end;
+        self.s.vel = way / self.dt;
+        if missing <= 0.0 {
+            vault.left -= way.length();
+        }
+        self.s.vault = Some(vault);
+        let passages = self.s.passages;
+        let turned = Input {
+            yaw: input.yaw + self.s.turn.yaw,
+            ..*input
+        };
+        self.pass_portal(start, &turned);
+        if moved.hit() || moved.start_solid || vault.left <= 0.0 || self.s.passages != passages {
+            self.s.vault = None;
+        } else if missing <= 0.0 {
+            self.find_ground();
+            if self.s.on_ground {
+                self.s.vault = None;
+            }
         }
     }
 

@@ -304,7 +304,11 @@ impl Game {
             let survived = before.is_alive() && !fresh;
             fighter.kept = before.main.map(|w| w.gun).filter(|_| survived);
             fighter.main = fighter.kept.map(Weapon::new);
-            fighter.pistol = Weapon::new(Gun::Pistol);
+            fighter.pistol = Weapon::new(if survived {
+                before.pistol.gun
+            } else {
+                Gun::Pistol
+            });
             fighter.portal_gun = survived && before.portal_gun;
             fighter.grenades = if survived { before.grenades } else { [0; 4] };
             // The other half went with the last round, so it is replaced.

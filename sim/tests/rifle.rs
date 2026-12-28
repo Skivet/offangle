@@ -356,6 +356,15 @@ fn armed_with(w: &Level, gun: Gun, targets: Vec<Target>, at: Vec3) -> (Game, Aim
         _ => Act::Shop(Item::Gun(gun)),
     };
     run(w, &Tuning::default(), &mut game, &press(act), TICK);
+    if gun.is_sidearm() {
+        run(
+            w,
+            &Tuning::default(),
+            &mut game,
+            &press(Act::Switch(Slot::Pistol)),
+            TICK,
+        );
+    }
     run(w, &Tuning::default(), &mut game, &Input::default(), 0.5);
     assert_eq!(game.fighters[0].gun().unwrap().gun, gun);
     (game, aim)
@@ -382,6 +391,7 @@ fn some_guns_fire_once_per_click() {
         (Gun::Smg, 14, None),
         (Gun::Pistol, 1, Some(6)),
         (Gun::Marksman, 1, Some(3)),
+        (Gun::Heavy, 1, Some(3)),
     ] {
         let (mut game, aim) = armed_with(&w, gun, vec![], Vec3::new(0.0, 64.0, -100.0));
         assert_eq!(click(&w, &t, &mut game, aim, 0.99).len(), held, "{gun:?}");
@@ -411,6 +421,8 @@ fn guns_differ_in_what_they_do_to_people() {
         (Gun::Smg, 2000.0, 52.0, 8),
         (Gun::Pistol, 300.0, 52.0, 4),
         (Gun::Pistol, 300.0, 65.0, 1),
+        (Gun::Heavy, 800.0, 52.0, 2),
+        (Gun::Heavy, 3000.0, 65.0, 1),
     ] {
         let target = Target::standing(Vec3::new(30.0, 0.0, -distance));
         let at = Vec3::new(30.0, height, -distance);
@@ -438,4 +450,54 @@ fn the_marksman_rifle_needs_its_scope() {
     scoped.movement.aim = true;
     run(&w, &t, &mut game, &scoped, 0.4);
     assert!(spread(&game) < 0.1, "{}", spread(&game));
+}
+
+/// Damage of one shotgun shot at the middle of a body.
+fn blast(w: &Level, distance: f32, turn: usize) -> f32 {
+    let target = Target::standing(Vec3::new(30.0, 0.0, -distance));
+    let at = Vec3::new(30.0, 48.0, -distance);
+    let (mut game, aim) = armed_with(w, Gun::Shotgun, vec![target], at);
+    // The pattern turns with every shot.
+    for _ in 0..turn {
+        let up = Aim { pitch: 1.2, ..aim };
+        click(w, &Tuning::default(), &mut game, up, 0.1);
+        run(w, &Tuning::default(), &mut game, &input(None, up), 1.5);
+    }
+    let ammo = game.fighters[0].gun().unwrap().ammo;
+    let shots = click(w, &Tuning::default(), &mut game, aim, 0.1);
+    assert_eq!(shots.len(), 8);
+    assert!(shots.iter().all(|s| s.number == shots[0].number));
+    assert_eq!(game.fighters[0].gun().unwrap().ammo, ammo - 1);
+    shots.iter().filter_map(|s| s.hit).map(|h| h.damage).sum()
+}
+
+#[test]
+fn the_shotgun_owns_a_room_but_not_a_street() {
+    let w = world(vec![]);
+    for (distance, least, most) in [
+        (60.0, 100.0, 200.0),
+        (180.0, 100.0, 160.0),
+        (400.0, 50.0, 99.0),
+        (900.0, 0.0, 35.0),
+        (2000.0, 0.0, 12.0),
+    ] {
+        for turn in 0..5 {
+            let damage = blast(&w, distance, turn);
+            println!("{distance}: {damage:.0}");
+            assert!((least..=most).contains(&damage), "{damage} at {distance}");
+        }
+    }
+}
+
+#[test]
+fn one_blast_kills_only_once() {
+    let w = world(vec![]);
+    let target = Target::standing(Vec3::new(30.0, 0.0, -60.0));
+    let at = Vec3::new(30.0, 48.0, -60.0);
+    let (mut game, aim) = armed_with(&w, Gun::Shotgun, vec![target], at);
+    let shots = click(&w, &Tuning::default(), &mut game, aim, 0.1);
+    let kills = shots.iter().filter(|s| s.hit.is_some_and(|h| h.killed));
+    assert_eq!(kills.count(), 1);
+    // Those that came later fly on.
+    assert!(shots.last().unwrap().hit.is_none());
 }

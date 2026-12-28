@@ -24,7 +24,7 @@ pub const MAX_AIMS: usize = 48;
 /// More than there are, so new ones don't change the rules.
 const MAX_SKINS: u8 = 64;
 /// One pair: every portal is a decision.
-const PORTALS_PER_ROUND: u8 = 2;
+const PORTALS_PER_ROUND: u8 = 6;
 /// Points for a kill with a blast.
 const BLAST_REWARD: u32 = 300;
 /// Blasts destroy portals up to this far away.
@@ -222,6 +222,8 @@ pub struct Shot {
     /// Counts up from zero for each shooter.
     pub number: u32,
     pub gun: Gun,
+    /// Which bullet of the shot this is; most guns fire only one.
+    pub pellet: u8,
     pub aim: Aim,
     /// The way the bullet went, with one piece more than portals passed.
     pub legs: Vec<Leg>,
@@ -279,8 +281,9 @@ pub struct Fighter {
     pub main: Option<Weapon>,
     pub pistol: Weapon,
     pub portal_gun: bool,
-    /// The main gun wanted where guns are free.
+    /// The guns wanted where they are free.
     pub pick: Gun,
+    pub pick_sidearm: Gun,
     pub points: u32,
     /// Bought before this round, and the gun that was there before.
     pub bought: Vec<Item>,
@@ -331,6 +334,7 @@ impl Fighter {
             pistol: Weapon::new(Gun::Pistol),
             portal_gun: false,
             pick: Gun::default(),
+            pick_sidearm: Gun::Pistol,
             points: 0,
             bought: Vec::new(),
             kept: None,
@@ -880,7 +884,7 @@ impl Game {
         fighter.arrivals = fighter.arrivals.wrapping_add(1);
         fighter.work = 0.0;
         fighter.main = Some(Weapon::new(fighter.pick));
-        fighter.pistol = Weapon::new(Gun::Pistol);
+        fighter.pistol = Weapon::new(fighter.pick_sidearm);
         fighter.portal_gun = true;
         fighter.bought.clear();
         fighter.kept = None;
@@ -978,7 +982,7 @@ pub fn step_with(
             gun.start_reload();
             continue;
         }
-        shots.push(shoot(world, tuning, game, &mut next, inputs, past, who, at));
+        shots.extend(shoot(world, tuning, game, &mut next, inputs, past, who, at));
     }
 
     let space = game.space(world);
@@ -1340,7 +1344,7 @@ fn shoot(
     past: &Past,
     who: usize,
     at: f32,
-) -> Shot {
+) -> Vec<Shot> {
     let time = game.time + at as f64;
     let body = body_at(world, tuning, game, inputs, who, at);
     let aim = inputs[who]
@@ -1359,20 +1363,61 @@ fn shoot(
     let weapon = shooter.gun_mut().expect("only guns shoot");
     let gun = weapon.gun;
     let dir = weapon.fire(tuning, &body, aim, seed, number);
+    let fan = weapon.fan(dir, seed, number);
     shooter.last_shot_at = time;
     shooter.protected_until = 0.0;
 
     let bodies = everyone(world, tuning, game, next, inputs, past, who, at);
-    let path = game.space(world).ray(from, dir, MAX_RANGE);
+    let mut shots = Vec::with_capacity(fan.len());
+    for (pellet, dir) in fan.into_iter().enumerate() {
+        let path = game.space(world).ray(from, dir, MAX_RANGE);
+        let (legs, hit) = strike(next, past, &bodies, who, slot, gun, path.legs, dir, time);
+        shots.push(Shot {
+            shooter: who,
+            number,
+            gun,
+            pellet: pellet as u8,
+            aim,
+            legs,
+            normal: if hit.is_some() {
+                Vec3::ZERO
+            } else {
+                path.normal
+            },
+            hit,
+        });
+    }
+    shots
+}
+
+/// Follows one bullet to the first body in its way, and hurts it.
+#[allow(clippy::too_many_arguments)]
+fn strike(
+    next: &mut Game,
+    past: &Past,
+    bodies: &[(Victim, Pose)],
+    who: usize,
+    slot: Slot,
+    gun: Gun,
+    path: Vec<Leg>,
+    dir: Vec3,
+    time: f64,
+) -> (Vec<Leg>, Option<Hit>) {
+    // Another bullet of the same shot may have been faster.
+    let stands = |victim: Victim| match victim {
+        Victim::Target(i) => next.targets[i].is_up(),
+        Victim::Fighter(i) => next.fighters[i].is_alive(),
+    };
     let mut legs = Vec::new();
     let mut travelled = 0.0;
-    for leg in path.legs {
+    for leg in path {
         let length = leg.from.distance(leg.to);
         let dir = (leg.to - leg.from).normalize_or(dir);
         let nearest = bodies
             .iter()
             // A portal can lead a bullet back to its shooter.
             .filter(|(victim, _)| *victim != Victim::Fighter(who) || !legs.is_empty())
+            .filter(|(victim, _)| stands(*victim))
             .filter_map(|(v, pose)| body::hit(*pose, leg.from, dir).map(|(d, part)| (d, part, *v)))
             .filter(|(d, ..)| *d < length)
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -1385,7 +1430,12 @@ fn shoot(
             from: leg.from,
             to: leg.from + dir * distance,
         });
-        let base = gun.damage_at(travelled + distance);
+        let head = if part == Part::Head {
+            gun.stats().head
+        } else {
+            1.0
+        };
+        let base = gun.damage_at(travelled + distance) * head;
         let (damage, killed) = match victim {
             _ if past.harmless => (0.0, false),
             Victim::Target(i) => {
@@ -1398,31 +1448,15 @@ fn shoot(
                 hurt(next, who, i, damage, leg.from, time, reward)
             }
         };
-        let hit = Some(Hit {
+        let hit = Hit {
             victim,
             part,
             damage,
             killed,
-        });
-        return Shot {
-            shooter: who,
-            number,
-            gun,
-            aim,
-            legs,
-            normal: Vec3::ZERO,
-            hit,
         };
+        return (legs, Some(hit));
     }
-    Shot {
-        shooter: who,
-        number,
-        gun,
-        aim,
-        legs,
-        normal: path.normal,
-        hit: None,
-    }
+    (legs, None)
 }
 
 /// Returns the damage that was dealt and whether it killed.

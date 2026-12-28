@@ -385,13 +385,13 @@ fn a_destroyed_portal_never_closes_around_someone() {
 }
 
 #[test]
-fn rounds_allow_one_pair_of_portals() {
+fn rounds_limit_how_many_portals_open() {
     let level = sim::Map::Depot.load();
     let tuning = Tuning::default();
     let mut game = Game::bomb_rounds(&level, 1, 4, false);
     let mut opened = 0;
     let mut before = game.portals[0];
-    for tick in 0..128 * 12 {
+    for tick in 0..128 * 24 {
         let mut inputs = vec![Input::default(); 2];
         // After the freeze, one shot per second in different directions.
         if tick > 128 * 6 && tick % 128 == 0 {
@@ -409,8 +409,8 @@ fn rounds_allow_one_pair_of_portals() {
         opened += (game.portals[0] != before) as u32;
         before = game.portals[0];
     }
-    assert_eq!((opened, game.fighters[0].portals_left), (2, 0));
-    assert!(game.fighters[0].portal_shots > 2, "tried more often");
+    assert_eq!((opened, game.fighters[0].portals_left), (6, 0));
+    assert!(game.fighters[0].portal_shots > 6, "tried more often");
 }
 
 /// Throws the grenade in hand and waits until it went off.

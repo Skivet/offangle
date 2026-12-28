@@ -1191,3 +1191,79 @@ fn chat_is_short_clean_and_not_too_fast() {
     net.wait(4.0);
     assert_eq!(net.people[0].link.status, Status::Playing);
 }
+
+#[test]
+fn vaulting_never_waits_for_the_server() {
+    for (name, weather, allowed) in [("good", GOOD, 0), ("far", FAR, 1), ("awful", AWFUL, 8)] {
+        let mut net = Net::new(rounds(1, 4), vec![person(0, weather, 300.0)]);
+        net.wait_for(Phase::Live);
+        let (mut vaults, mut corrected, tries) = (0, 0, 8);
+        for _ in 0..tries {
+            // In front of a crate in a base, 80 units high.
+            let seat = net.seat_of(0);
+            let fighter = &mut net.server.game.fighters[seat];
+            fighter.health = 100.0;
+            fighter.body = State::at(Vec3::new(-380.0, 0.1, 1240.0));
+            net.people[0].client.aim = Aim::default();
+            net.wait(1.0);
+            let before = net.people[0].link.stats.corrections;
+            let (end, mut seen) = (net.time + 0.8, false);
+            while net.time < end {
+                net.frame(|_, me| {
+                    let body = me.client.game.fighters[YOU].body;
+                    seen |= body.vault.is_some();
+                    if body.on_ground && body.pos.y < 1.0 && body.pos.z < 1200.0 {
+                        me.client.press_jump();
+                    }
+                    Keys {
+                        forward: 1.0,
+                        jump: true,
+                        ..Keys::default()
+                    }
+                });
+            }
+            net.wait(0.5);
+            corrected += net.people[0].link.stats.corrections - before;
+            let up = net.server.game.fighters[seat].body.pos.y;
+            vaults += (seen && up > 79.0) as u32;
+        }
+        println!("{name}: {vaults} of {tries} vaults, {corrected} corrections");
+        assert!(vaults >= tries - 1, "{name}: only {vaults} vaults");
+        assert!(corrected <= allowed, "{name}: {corrected} corrections");
+    }
+}
+
+/// Eight bullets at once: all of them count, and the others see all of them.
+#[test]
+fn a_shotgun_works_online() {
+    for (name, weather) in [("lan", LAN), ("far", FAR)] {
+        let mode = Mode::Deathmatch {
+            fighters: 2,
+            minutes: 60.0,
+        };
+        let mut net = Net::new(
+            mode,
+            vec![person(0, weather, 300.0), person(1, weather, 200.0)],
+        );
+        net.wait(2.0);
+        let seat = net.seat_of(0);
+        net.server.game.fighters[seat].pick = sim::gun::Gun::Shotgun;
+        net.server.game.fighters[seat].main = Some(sim::rifle::Weapon::new(sim::gun::Gun::Shotgun));
+        net.wait(1.0);
+        for person in &mut net.people {
+            person.shots.clear();
+        }
+        net.people[0].client.press_trigger();
+        net.wait(0.1);
+        net.people[0].client.release_trigger();
+        net.wait(1.0);
+        for (who, person) in net.people.iter().enumerate() {
+            let pellets: Vec<u8> = person.shots.iter().map(|s| s.pellet).collect();
+            assert_eq!(
+                pellets,
+                (0..8).collect::<Vec<u8>>(),
+                "{name}, seen by {who}"
+            );
+        }
+    }
+}

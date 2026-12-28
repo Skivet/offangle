@@ -3,7 +3,7 @@ extends SceneTree
 ## godot --path game -s tools/make_icons.gd
 
 const SIZE := Vector2i(256, 96)
-const NAMES := ["rifle", "smg", "marksman", "pistol", "portal_gun", "knife", "smoke", "flash", "blast", "portal_pair"]
+const NAMES := ["rifle", "smg", "marksman", "pistol", "heavy", "shotgun", "portal_gun", "knife", "smoke", "flash", "blast", "portal_pair"]
 
 
 func _initialize() -> void:
@@ -14,14 +14,14 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute("res://icons")
 	for i in NAMES.size():
 		var model: Node3D
-		if i < 5:
+		if i < GunModels.COUNT:
 			model = GunModels.build(i)
 			Style.dress_gun(model, Style.SKINS[0])
-		elif i == 5:
+		elif i == GunModels.COUNT:
 			model = GunModels.knife()
 			Style.dress_gun(model, Style.SKINS[0])
 		else:
-			model = load("res://grenades.gd").model(i - 6)
+			model = load("res://grenades.gd").model(i - GunModels.COUNT - 1)
 		await _draw(NAMES[i], model)
 	quit()
 

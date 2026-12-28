@@ -525,7 +525,8 @@ impl Player {
         gun.map_or(1.0, |w| w.gun.stats().zoom)
     }
 
-    /// The gun in hand: 0 rifle, 1 SMG, 2 marksman rifle, 3 pistol, -1 none.
+    /// The gun in hand: 0 rifle, 1 SMG, 2 marksman rifle, 3 pistol, 4 heavy
+    /// pistol, 5 shotgun, -1 none.
     #[func]
     fn get_gun(&self) -> i64 {
         gun_number(self.now.fighters[YOU].gun().map(|w| w.gun))
@@ -534,6 +535,12 @@ impl Player {
     #[func]
     fn get_main_gun(&self) -> i64 {
         gun_number(self.now.fighters[YOU].main.as_ref().map(|w| w.gun))
+    }
+
+    /// Which pistol you carry, in the same numbers.
+    #[func]
+    fn get_sidearm(&self) -> i64 {
+        gun_number(Some(self.now.fighters[YOU].pistol.gun))
     }
 
     /// Whether there is anything in a slot.
@@ -569,15 +576,13 @@ impl Player {
     #[func]
     fn get_shop(&self) -> Array<VarDictionary> {
         let you = &self.now.fighters[YOU];
-        let returned = you.bought.iter().find(|b| matches!(b, Item::Gun(_)));
         Item::ALL
             .iter()
             .map(|item| {
-                let back = match item {
-                    Item::Gun(_) => returned.map_or(0, |gun| gun.price()),
-                    _ => 0,
-                };
+                let returned = you.bought.iter().find(|b| b.takes_place_of(*item));
+                let back = returned.map_or(0, |gun| gun.price());
                 let owned = match item {
+                    Item::Gun(gun) if gun.is_sidearm() => (you.pistol.gun == *gun) as i64,
                     Item::Gun(gun) => you.main.as_ref().is_some_and(|w| w.gun == *gun) as i64,
                     Item::PortalGun => you.portal_gun as i64,
                     // Two throws are one portal grenade.
@@ -738,6 +743,11 @@ impl Player {
     }
 
     #[func]
+    fn is_vaulting(&self) -> bool {
+        self.now.fighters[YOU].body.vault.is_some()
+    }
+
+    #[func]
     fn is_sprinting(&self) -> bool {
         bot::loudness(&self.now.fighters[YOU]) > 1.0
     }
@@ -825,8 +835,10 @@ impl Player {
                         1.0 - w.reload_left / w.gun.stats().reload_seconds
                     }),
                     "sliding" => f.body.sliding,
+                    "vaulting" => f.body.vault.is_some(),
                     "passages" => f.body.passages,
                     "gun" => gun_number(f.main.as_ref().map(|w| w.gun)),
+                    "sidearm" => gun_number(Some(f.pistol.gun)),
                     "points" => if friend || i == YOU { f.points as i64 } else { -1 },
                     "holding" => SLOTS.iter().position(|s| *s == f.slot).unwrap_or(0) as i64,
                 }
@@ -1457,6 +1469,8 @@ fn describe(shot: &Shot) -> VarDictionary {
     let mut info = vdict! {
         "shooter" => shot.shooter as i64,
         "gun" => gun_number(Some(shot.gun)),
+        // Bullets of the same shot count up from zero.
+        "pellet" => shot.pellet as i64,
         "from" => to_meters(shot.from()),
         "to" => to_meters(shot.to()),
         "legs" => &legs,

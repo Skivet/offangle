@@ -407,7 +407,7 @@ fn points_buy_guns_that_survivors_keep() {
     duel.until(Phase::Freeze);
     let you = duel.game.fighters[YOU].clone();
     assert_eq!(you.main.as_ref().unwrap().gun, Gun::Rifle);
-    assert!(you.portal_gun && you.portals_left == 2 && you.grenades[0] == 1);
+    assert!(you.portal_gun && you.portals_left == 6 && you.grenades[0] == 1);
     assert_eq!(you.points, 1250 + 1400);
     // Swapping the gun that was kept, and changing your mind.
     duel.game.fighters[YOU].points = 5000;
@@ -661,4 +661,42 @@ fn bots_open_pairs_with_the_portal_gun() {
         pairs += game.fighters.iter().filter(|f| f.portal_shots >= 2).count();
     }
     assert!(pairs > 0, "nobody opened a pair in four matches");
+}
+
+#[test]
+fn the_heavy_pistol_takes_the_place_of_the_pistol() {
+    let mut duel = Duel::new();
+    let guns = |duel: &Duel| {
+        let you = &duel.game.fighters[YOU];
+        (you.pistol.gun, you.main.as_ref().map(|w| w.gun))
+    };
+    duel.game.fighters[YOU].points = 4000;
+    assert_eq!(duel.shop(Item::Gun(Gun::Heavy)), 3300);
+    assert_eq!(guns(&duel), (Gun::Heavy, None));
+    assert_eq!(duel.shop(Item::Gun(Gun::Rifle)), 600, "both fit");
+    assert_eq!(guns(&duel), (Gun::Heavy, Some(Gun::Rifle)));
+    assert_eq!(duel.shop(Item::Gun(Gun::Heavy)), 1300);
+    assert_eq!(guns(&duel), (Gun::Pistol, Some(Gun::Rifle)));
+    assert_eq!(duel.shop(Item::Gun(Gun::Heavy)), 600);
+    // Survivors keep it.
+    duel.until(Phase::Live);
+    duel.until(Phase::Freeze);
+    assert_eq!(guns(&duel), (Gun::Heavy, Some(Gun::Rifle)));
+}
+
+#[test]
+fn a_free_heavy_pistol_stays_until_you_change_your_mind() {
+    let level = depot();
+    let mut duel = Duel {
+        game: Game::bomb_rounds(&level, 1, 4, false),
+        level,
+    };
+    let sidearm = |duel: &Duel| duel.game.fighters[YOU].pistol.gun;
+    duel.shop(Item::Gun(Gun::Heavy));
+    assert_eq!(sidearm(&duel), Gun::Heavy);
+    duel.until(Phase::Live);
+    duel.until(Phase::Freeze);
+    assert_eq!(sidearm(&duel), Gun::Heavy);
+    duel.shop(Item::Gun(Gun::Heavy));
+    assert_eq!(sidearm(&duel), Gun::Pistol);
 }

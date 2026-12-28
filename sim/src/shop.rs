@@ -32,8 +32,10 @@ pub enum Item {
 
 impl Item {
     /// The order they are offered in.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
+        Self::Gun(Gun::Heavy),
         Self::Gun(Gun::Smg),
+        Self::Gun(Gun::Shotgun),
         Self::Gun(Gun::Rifle),
         Self::Gun(Gun::Marksman),
         Self::PortalGun,
@@ -43,10 +45,20 @@ impl Item {
         Self::Grenade(Kind::Portal),
     ];
 
+    /// Whether you can carry only one of the two.
+    pub fn takes_place_of(self, other: Self) -> bool {
+        match (self, other) {
+            (Item::Gun(a), Item::Gun(b)) => a.is_sidearm() == b.is_sidearm(),
+            _ => false,
+        }
+    }
+
     pub fn price(self) -> u32 {
         match self {
             Item::Gun(Gun::Pistol) => 0,
+            Item::Gun(Gun::Heavy) => 700,
             Item::Gun(Gun::Smg) => 1300,
+            Item::Gun(Gun::Shotgun) => 1500,
             Item::Gun(Gun::Rifle) => 2700,
             Item::Gun(Gun::Marksman) => 3200,
             // Two holes in the map, where you want them. A team has to save
@@ -64,6 +76,7 @@ impl Item {
 pub fn reward(with: Slot, gun: Option<Gun>) -> u32 {
     match (with, gun) {
         (Slot::Knife, _) => 1500,
+        (_, Some(Gun::Shotgun)) => 900,
         (_, Some(Gun::Smg)) => 600,
         (_, Some(Gun::Marksman)) => 200,
         _ => 300,
@@ -89,6 +102,7 @@ impl Fighter {
 
     fn has(&self, item: Item, most: &[u8; 4]) -> bool {
         match item {
+            Item::Gun(gun) if gun.is_sidearm() => self.pistol.gun == gun,
             Item::Gun(gun) => self.main.as_ref().is_some_and(|w| w.gun == gun),
             Item::PortalGun => self.portal_gun,
             Item::Grenade(kind) => self.grenades[kind as usize] >= most[kind as usize],
@@ -97,6 +111,10 @@ impl Fighter {
 
     fn give(&mut self, item: Item) {
         match item {
+            Item::Gun(gun) if gun.is_sidearm() => {
+                self.pistol = Weapon::new(gun);
+                self.slot = self.best_slot();
+            }
             Item::Gun(gun) => {
                 self.main = Some(Weapon::new(gun));
                 self.slot = Slot::Main;
@@ -110,6 +128,7 @@ impl Fighter {
         let item = self.bought.remove(index);
         self.points += item.price();
         match item {
+            Item::Gun(gun) if gun.is_sidearm() => self.pistol = Weapon::new(Gun::Pistol),
             Item::Gun(_) => self.main = self.kept.map(Weapon::new),
             Item::PortalGun => self.portal_gun = false,
             Item::Grenade(kind) => self.grenades[kind as usize] -= throws(kind),
@@ -151,14 +170,24 @@ impl Game {
     }
 
     /// Buys something, or returns it if there is no room for more. Where nothing
-    /// costs points, picks the main gun for this life and the next ones.
+    /// costs points, picks the guns for this life and the next ones.
     pub(crate) fn shop(&mut self, who: usize, item: Item) {
         if item == Item::Gun(Gun::Pistol) {
             return;
         }
         let competitive = self.is_competitive();
+        let mut item = item;
         if let (Item::Gun(gun), false) = (item, competitive) {
-            self.fighters[who].pick = gun;
+            let fighter = &mut self.fighters[who];
+            if !gun.is_sidearm() {
+                fighter.pick = gun;
+            } else if fighter.pick_sidearm == gun {
+                // The second time takes the usual pistol again.
+                fighter.pick_sidearm = Gun::Pistol;
+                item = Item::Gun(Gun::Pistol);
+            } else {
+                fighter.pick_sidearm = gun;
+            }
         }
         if !self.can_shop(who) {
             return;
@@ -179,11 +208,7 @@ impl Game {
             return;
         }
         // Another gun replaces the one bought before it.
-        let other = fighter
-            .bought
-            .iter()
-            .position(|b| matches!(b, Item::Gun(_)));
-        let other = other.filter(|_| matches!(item, Item::Gun(_)));
+        let other = fighter.bought.iter().position(|b| b.takes_place_of(item));
         let returned = other.map_or(0, |index| fighter.bought[index].price());
         if fighter.points + returned < price {
             return;

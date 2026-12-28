@@ -6,9 +6,9 @@ extends Node
 const WAYS := {"Clear": [], "Behind": [5200.0, -1.0], "Walls": [1100.0, -1.5]}
 ## What you hear of a reload, from which share of it on.
 const RELOAD := [["mag_out", 0.14], ["mag_in", 0.48], ["bolt", 0.84]]
-## Rifle, SMG, marksman rifle, pistol.
-const SHOTS := ["shot", "shot_smg", "shot_marksman", "shot_pistol"]
-const HANDLING_PITCH: Array[float] = [1.0, 1.12, 0.84, 1.28]
+## In the order of GunModels.
+const SHOTS := ["shot", "shot_smg", "shot_marksman", "shot_pistol", "shot_heavy", "shot_shotgun"]
+const HANDLING_PITCH: Array[float] = [1.0, 1.12, 0.84, 1.28, 1.10, 0.80]
 const POOL := 40
 
 ## Knows the walls and portals. Without one everything is heard directly.

@@ -6,15 +6,19 @@ const RIFLE := 0
 const SMG := 1
 const MARKSMAN := 2
 const PISTOL := 3
-const PORTAL := 4
+const HEAVY := 4
+const SHOTGUN := 5
+const PORTAL := 6
+const COUNT := 7
 const SIGHT := 0.066
 const SCOPE_SIGHT := 0.088
 
-## The model with the nodes "Magazine", "Stock", "Slide" (pistol only), "Bolt"
-## (what the others are loaded with) and "Muzzle", and for the portal gun "Ring" and "Core". Style.dress_gun gives it
+## The model with the nodes "Magazine", "Stock", "Slide" (pistols only), "Bolt"
+## (what the others are loaded with, on the shotgun its pump) and "Muzzle", and for the portal gun "Ring" and "Core". Style.dress_gun gives it
 ## its materials.
 static func build(gun: int) -> Node3D:
 	var model := Node3D.new()
+	model.set_meta("number", gun)
 	var body := Builder.new()
 	var magazine := Builder.new()
 	var stock := Builder.new()
@@ -28,6 +32,10 @@ static func build(gun: int) -> Node3D:
 			muzzle = _smg(body, magazine, stock, bolt)
 		MARKSMAN:
 			muzzle = _marksman(body, magazine, bolt)
+		HEAVY:
+			muzzle = _heavy(body, magazine, slide)
+		SHOTGUN:
+			muzzle = _shotgun(body, magazine, stock, bolt)
 		PORTAL:
 			muzzle = _portal_gun(body, model)
 		_:
@@ -42,6 +50,10 @@ static func build(gun: int) -> Node3D:
 	end.position = Vector3(0, 0.008, muzzle)
 	model.add_child(end)
 	return model
+
+
+static func is_sidearm(gun: int) -> bool:
+	return gun == PISTOL or gun == HEAVY
 
 
 # Each gun is a dark core under plates with gaps between them. The plates' ends
@@ -227,6 +239,87 @@ static func _pistol(b: Builder, m: Builder, s: Builder) -> float:
 		s.box("dark", Vector3(0.005, SIGHT - 0.046, 0.008), Vector3(side * 0.0065, (SIGHT + 0.046) / 2.0, 0.062))
 	s.box("accent", Vector3(0.0035, SIGHT - 0.046, 0.006), Vector3(0, (SIGHT + 0.046) / 2.0, -0.105))
 	return -0.133
+
+
+## Long and square, with a block of steel around the muzzle that keeps it down.
+static func _heavy(b: Builder, m: Builder, s: Builder) -> float:
+	b.side("dark", [0.078, 0.012, 0.086, -0.002, 0.062, -0.020, 0.020, -0.022, -0.020, -0.022, -0.150, -0.020, -0.176, -0.002, -0.176, 0.012], 0.032, 0.005)
+	b.side("dark", [0.072, -0.010, 0.016, -0.016, 0.038, -0.130, 0.099, -0.124], 0.032, 0.007)
+	b.pair("sand", [0.068, -0.024, 0.026, -0.028, 0.044, -0.116, 0.088, -0.111], 0.0165, 0.005, 0.0018)
+	for i in 3:
+		b.pair("dark", [0.058 + i * 0.006, -0.046 - i * 0.018, 0.034 + i * 0.006, -0.050 - i * 0.018, 0.035 + i * 0.006, -0.055 - i * 0.018, 0.059 + i * 0.006, -0.051 - i * 0.018], 0.0192, 0.001, 0.0)
+	b.box("accent", Vector3(0.0335, 0.003, 0.012), Vector3(0, -0.004, 0.040))
+	# The block in front, cut open on a slant like everything else.
+	b.side("sand", [-0.112, -0.018, -0.122, 0.010, -0.176, 0.010, -0.176, -0.004, -0.158, -0.018], 0.036, 0.004)
+	_trigger(b, 0.01, -0.016)
+	b.box("dark", Vector3(0.022, 0.002, 0.038), Vector3(0, -0.1290, 0.068))
+	m.side("dark", [0.059, -0.034, 0.030, -0.036, 0.047, -0.128, 0.084, -0.125], 0.021, 0.003)
+	m.side("steel", [0.054, -0.034, 0.054, -0.028, 0.040, -0.028, 0.032, -0.033, 0.032, -0.036], 0.010, 0.002)
+	m.side("steel", [0.040, -0.127, 0.099, -0.122, 0.105, -0.138, 0.040, -0.145], 0.034, 0.004)
+	s.side("dark", [0.072, 0.014, 0.072, 0.046, -0.168, 0.046, -0.168, 0.014], 0.025, 0.003)
+	s.side("steel", [0.083, 0.014, 0.087, 0.042, 0.072, 0.052, -0.026, 0.052, -0.050, 0.014], 0.035, 0.006)
+	s.side("steel", [-0.096, 0.014, -0.074, 0.052, -0.164, 0.052, -0.180, 0.038, -0.180, 0.014], 0.035, 0.006)
+	s.side("grey", [-0.040, 0.012, -0.048, 0.024, -0.100, 0.024, -0.100, 0.012], 0.034, 0.002)
+	s.tube("dark", 0.0095, -0.165, -0.190, 0.030)
+	# Two slots on each side let the gas out upwards.
+	for i in 2:
+		var z := -0.128 - i * 0.020
+		s.pair("dark", [z, 0.026, z + 0.007, 0.044, z - 0.004, 0.044, z - 0.011, 0.026], 0.0170, 0.002, 0.0)
+	s.pair("inlay", [-0.052, 0.029, -0.058, 0.037, -0.084, 0.037, -0.090, 0.029], 0.0125, 0.002, 0.0)
+	for i in 4:
+		var z := 0.076 - i * 0.011
+		s.pair("dark", [z, 0.018, z - 0.009, 0.045, z - 0.0145, 0.045, z - 0.0055, 0.018], 0.0170, 0.0015, 0.0)
+	s.box("dark", Vector3(0.003, 0.014, 0.040), Vector3(0.0165, 0.041, -0.004))
+	for side in [-1.0, 1.0]:
+		s.box("dark", Vector3(0.005, SIGHT - 0.050, 0.009), Vector3(side * 0.0070, (SIGHT + 0.050) / 2.0, 0.064))
+	s.box("accent", Vector3(0.0038, SIGHT - 0.050, 0.007), Vector3(0, (SIGHT + 0.050) / 2.0, -0.158))
+	return -0.192
+
+
+## Two tubes over each other, and a pump that slides on the lower one.
+static func _shotgun(b: Builder, m: Builder, s: Builder, pump: Builder) -> float:
+	b.side("dark", [0.118, -0.030, 0.120, 0.034, -0.215, 0.034, -0.215, -0.022, -0.110, -0.030], 0.034, 0.004)
+	# The receiver: one broad block, open at the side, with a second plate on it.
+	b.side("steel", [0.132, 0.006, 0.124, 0.034, 0.106, 0.043, -0.176, 0.043, -0.206, 0.026, -0.206, 0.006], 0.050, 0.008)
+	b.side("steel", [0.122, 0.002, 0.112, -0.032, 0.020, -0.037, -0.002, 0.002], 0.044, 0.006)
+	b.side("sand", [-0.008, 0.002, -0.026, -0.034, -0.032, -0.060, -0.104, -0.060, -0.122, -0.030, -0.196, -0.024, -0.204, 0.002], 0.047, 0.007)
+	b.pair("sand", [0.110, 0.012, 0.094, 0.036, 0.018, 0.036, -0.002, 0.012], 0.0255, 0.005, 0.0018)
+	b.box("dark", Vector3(0.003, 0.018, 0.074), Vector3(0.0247, 0.020, -0.062))
+	b.pair("inlay", [0.004, 0.0035, 0.004, 0.0080, -0.190, 0.0080, -0.190, 0.0035], 0.0185, 0.003, 0.0)
+	_rail(b, 0.105, -0.165, 0.042)
+	# Barrel above, tube below, and the clamp that holds both.
+	b.tube("steel", 0.0150, -0.20, -0.560, 0.022)
+	b.tube("dark", 0.0125, -0.20, -0.500, -0.014)
+	b.side("dark", [-0.462, -0.030, -0.470, 0.040, -0.492, 0.040, -0.508, 0.020, -0.508, -0.018, -0.496, -0.030], 0.036, 0.006)
+	b.pair("inlay", [-0.474, -0.006, -0.478, 0.014, -0.488, 0.014, -0.492, -0.006], 0.0175, 0.002, 0.0)
+	# A crown with teeth around the muzzle.
+	b.side("dark", [-0.545, 0.002, -0.552, 0.042, -0.592, 0.042, -0.604, 0.034, -0.604, 0.010, -0.594, 0.002], 0.040, 0.006)
+	for i in 2:
+		var z := -0.560 - i * 0.018
+		b.side("steel", [z, 0.008, z - 0.006, 0.036, z - 0.013, 0.036, z - 0.007, 0.008], 0.0415, 0.0)
+	# What the hand pulls: a ribbed block around the lower tube.
+	pump.side("dark", [-0.222, 0.004, -0.236, -0.036, -0.372, -0.036, -0.392, 0.004], 0.044, 0.006)
+	pump.side("sand", [-0.226, 0.000, -0.240, -0.040, -0.300, -0.043, -0.374, -0.038, -0.396, -0.012, -0.390, 0.000], 0.054, 0.010)
+	for i in 5:
+		var z := -0.254 - i * 0.024
+		pump.pair("dark", [z, -0.034, z - 0.009, -0.006, z - 0.019, -0.006, z - 0.010, -0.034], 0.0267, 0.002, 0.0)
+	# A short, straight stock with a thick pad.
+	s.side("dark", [0.118, -0.004, 0.118, 0.028, 0.214, 0.026, 0.214, 0.000], 0.030, 0.005)
+	s.side("sand", [0.176, 0.036, 0.316, 0.034, 0.330, 0.026, 0.336, -0.092, 0.306, -0.094, 0.262, -0.026, 0.188, -0.010], 0.040, 0.008)
+	s.pair("dark", [0.216, 0.018, 0.290, 0.016, 0.300, -0.030, 0.268, -0.014, 0.224, 0.000], 0.0195, 0.003, 0.0)
+	s.side("dark", [0.330, 0.032, 0.352, 0.026, 0.356, -0.090, 0.334, -0.098], 0.040, 0.006)
+	_grip(b, "dark", 0.085, -0.032)
+	_trigger(b, 0.045, -0.036)
+	_posts(b, 0.05, -0.150, 0.049)
+	# A short and fat magazine.
+	b.box("dark", Vector3(0.034, 0.002, 0.058), Vector3(0, -0.0602, -0.068))
+	m.side("dark", [-0.036, -0.030, -0.096, -0.030, -0.100, -0.058, -0.038, -0.058], 0.031, 0.003)
+	m.side("accent", [-0.042, -0.030, -0.042, -0.018, -0.090, -0.018, -0.092, -0.030], 0.018, 0.003)
+	m.side("dark", [-0.036, -0.054, -0.100, -0.054, -0.116, -0.150, -0.052, -0.160], 0.034, 0.005)
+	for i in 3:
+		m.pair("steel", [-0.050 - i * 0.004, -0.074 - i * 0.024, -0.092 - i * 0.004, -0.070 - i * 0.024, -0.094 - i * 0.004, -0.080 - i * 0.024, -0.052 - i * 0.004, -0.084 - i * 0.024], 0.0172, 0.002, 0.0)
+	m.side("sand", [-0.048, -0.154, -0.118, -0.142, -0.123, -0.160, -0.052, -0.173], 0.039, 0.005)
+	return -0.608
 
 
 ## The one that everybody saves up for: white shells around a floating charge.

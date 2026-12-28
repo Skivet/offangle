@@ -75,6 +75,11 @@ adjustable! {
     slide_steer = 260.0, 0.0, 1000.0;
     /// Seconds on foot before a slide gets a push again.
     slide_wait = 2.0, 0.0, 10.0;
+    /// Holding jump, hands reach a ledge this far above the feet in the air. The
+    /// top of a jump adds 57, and 0 turns vaulting off.
+    vault_reach = 27.0, 0.0, 70.0;
+    /// How fast they pull you up.
+    vault_climb = 210.0, 50.0, 1000.0;
     /// How fast the eyes move between standing and ducking.
     duck_eye_speed = 180.0, 50.0, 1000.0;
     /// Shots per minute.

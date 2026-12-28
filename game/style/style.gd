@@ -49,8 +49,10 @@ static func dress_gun(gun: Node3D, colors: Dictionary, clip_scale := 1.0) -> voi
 	glow.set_shader_parameter("light_out", 1.6)
 	glow.set_shader_parameter("clip_scale", clip_scale)
 	var pistol: bool = gun.get_node("Slide").get_child_count() > 0
+	# As far out as the sides of each gun.
+	var out: float = {GunModels.PISTOL: 0.0142, GunModels.HEAVY: 0.0172, GunModels.SHOTGUN: 0.0247}.get(gun.get_meta("number"), 0.0215)
 	for side: float in [-1.0, 1.0]:
-		var at := Vector3(side * (0.0142 if pistol else 0.0215), 0.03 if pistol else 0.012, 0.01 if pistol else 0.055)
+		var at := Vector3(side * out, 0.03 if pistol else 0.012, 0.01 if pistol else 0.055)
 		var size := 0.55 if pistol else 1.0
 		_part(cell, _box(0.002, 0.022 * size, 0.064 * size), _gun_material("dark", colors, clip_scale), at)
 		for i in 4:

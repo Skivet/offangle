@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns, "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -207,11 +207,11 @@ func _controller() -> void:
 	var shop: Control = get_first_node_in_group("shop")
 	_check("the shop is open", shop.visible)
 	for i in 12:
-		if shop.marked == 4:
+		if shop.marked == 6:
 			break
-		await _pad_tap(JOY_BUTTON_DPAD_DOWN if shop.marked < 4 else JOY_BUTTON_DPAD_LEFT)
+		await _pad_tap(JOY_BUTTON_DPAD_DOWN if shop.marked < 5 else JOY_BUTTON_DPAD_LEFT)
 	await _pad_tap(JOY_BUTTON_A)
-	_check("buys the marked thing", player.get_shop()[4].owned == 1)
+	_check("buys the marked thing", player.get_shop()[6].owned == 1)
 	await _save("controller_shop")
 	await _pad_tap(JOY_BUTTON_B)
 	_check("and closes without ducking", not shop.visible and not Input.is_action_pressed("duck"))
@@ -432,6 +432,34 @@ func _weapons() -> void:
 	_key(KEY_W, false)
 	player.swung.disconnect(note)
 	_old_keys()
+	await _vault()
+
+
+## Onto a crate in the attackers' base, 80 units high, by holding jump.
+func _vault() -> void:
+	menu.play(player.start_throw_practice)
+	await _seconds(0.4)
+	player.teleport(Vector3(-380, 1, 1260), 0.0, 0.0)
+	await _seconds(0.3)
+	_key(KEY_W, true)
+	await _seconds(0.25)
+	_key(KEY_SPACE, true)
+	var seen := false
+	var highest := 0.0
+	for i in 400:
+		await process_frame
+		if player.is_vaulting() and not seen:
+			seen = true
+			if not out.is_empty():
+				await RenderingServer.frame_post_draw
+				root.get_texture().get_image().save_png(out.path_join("weapon_vault.png"))
+		highest = maxf(highest, player.get_fighters()[0].position.y / 0.0254)
+		if highest > 79.0 and player.is_on_ground():
+			break
+	_key(KEY_W, false)
+	_key(KEY_SPACE, false)
+	_check("holding jump vaults onto a crate (%.0f)" % highest, seen and highest > 79.0 and highest < 90.0)
+
 
 
 ## Keys chosen in an older version keep working.
@@ -463,23 +491,23 @@ func _old_keys() -> void:
 		settings._apply_bind(action)
 
 
-func _guns() -> void:
+func _guns(picks: Array) -> void:
 	menu.play(player.start_practice)
 	await _seconds(0.5)
 	var shop: Control = root.get_node("Main/Hud").shop
 	_check("the shop stays closed in practice", not shop.visible)
 	# Pick each gun with B and its number, then take the pistol.
-	for pick: Array in [[KEY_1, 1, "smg"], [KEY_3, 2, "marksman"], [KEY_2, 0, "rifle"], [0, 3, "pistol"]]:
+	for pick: Array in picks:
 		if pick[0]:
 			_tap(KEY_B)
 			await _seconds(0.1)
 			_check("B opens the shop", shop.visible)
-			if pick[2] == "smg":
+			if pick[2] == "smg" or pick[2] == "shotgun":
 				await _save("shop_free")
 			_tap(pick[0])
 			await _seconds(0.1)
 			_tap(KEY_B)
-		else:
+		if pick[1] in [3, 4]:
 			_tap(KEY_2)
 		await _seconds(0.7)
 		_check("%s in hand" % pick[2], player.get_gun() == pick[1] and not shop.visible)
@@ -489,7 +517,7 @@ func _guns() -> void:
 		await _seconds(0.5)
 		_mouse(false)
 		var automatic: bool = pick[1] < 2
-		_check("%s shoots (%d)" % [pick[2], shots.size()], shots.size() > 3 if automatic else shots.size() == 1)
+		_check("%s shoots (%d)" % [pick[2], shots.size()], shots.size() > 3 if automatic else shots.size() == (8 if pick[1] == 5 else 1))
 		_check("shots know their gun", shots.all(func(s: Dictionary) -> bool: return s.gun == pick[1]))
 		await _seconds(0.6)
 		_mouse(true, MOUSE_BUTTON_RIGHT)
@@ -520,20 +548,26 @@ func _shop() -> void:
 	await _seconds(1.0)
 	_check("the shop opens by itself with 800 points", shop.visible and player.get_points() == 800)
 	await _save("shop")
-	_tap(KEY_2)
+	_tap(KEY_4)
 	await _seconds(0.1)
 	_check("a rifle is too expensive", player.get_points() == 800 and player.get_main_gun() == -1)
-	_tap(KEY_5)
+	_tap(KEY_7)
 	await _seconds(0.1)
 	_check("a smoke costs 300", player.get_points() == 500 and player.carries(2))
 	_check("buying doesn't switch weapons", player.get_slot() == 7)
 	await _save("shop_bought")
-	_tap(KEY_5)
+	_tap(KEY_7)
 	await _seconds(0.1)
 	_check("two smokes fit", player.get_points() == 200)
-	_tap(KEY_5)
+	_tap(KEY_7)
 	await _seconds(0.1)
 	_check("pressing again returns them", player.get_points() == 800 and not player.carries(2))
+	_tap(KEY_1)
+	await _seconds(0.1)
+	_check("a heavy pistol costs 700", player.get_points() == 100 and player.get_gun() == 4)
+	_tap(KEY_1)
+	await _seconds(0.1)
+	_check("without it the small one is back", player.get_points() == 800 and player.get_gun() == 3)
 	_tap(KEY_B)
 	await _seconds(0.1)
 	_check("B closes the shop", not shop.visible)
@@ -813,7 +847,7 @@ func _portal_blast() -> void:
 	_check("the blast destroyed it", player.get_portals().is_empty())
 	menu.play(player.start_rounds.bind(5, 4, false, false))
 	await _seconds(0.5)
-	_check("two portals per round", player.get_portals_left() == 2)
+	_check("six portals per round", player.get_portals_left() == 6)
 	await _save("portal_limit")
 
 

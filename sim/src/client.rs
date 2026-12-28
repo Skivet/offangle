@@ -497,7 +497,10 @@ impl Client {
     fn keep_new(&mut self, shots: &[Shot], new_shots: &mut Vec<Shot>) {
         for shot in shots {
             let next = &mut self.next_shot[shot.shooter];
-            if shot.number >= *next {
+            // All bullets of a shot have the same number, and come together.
+            let last = new_shots.last();
+            let same = last.is_some_and(|l| (l.shooter, l.number) == (shot.shooter, shot.number));
+            if shot.number >= *next || (shot.pellet > 0 && same) {
                 *next = shot.number + 1;
                 new_shots.push(shot.clone());
             }

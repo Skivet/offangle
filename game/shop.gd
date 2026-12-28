@@ -3,12 +3,12 @@ extends PanelContainer
 ## buy, and pressing one again returns the item. Two smokes fit, so there the
 ## third press returns them.
 
-const NAMES := ["SMG", "Rifle", "Marksman rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair"]
-const HINTS := ["Fast, strong up close", "Good at everything", "Slow, two hits kill at any distance",
-	"Two portals each round", "Blocks the view. You can carry two", "Blinds", "Hurts, and destroys portals", "Two halves to throw, one portal each"]
-const ICONS := ["smg", "rifle", "marksman", "portal_gun", "smoke", "flash", "blast", "portal_pair"]
-const GUNS := 3
-const CARD := Vector2(236, 164)
+const NAMES := ["Heavy pistol", "SMG", "Shotgun", "Rifle", "Marksman rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair"]
+const HINTS := ["One careful shot to the head kills. Replaces the pistol", "Fast, strong up close", "One shot clears a room, useless across a street", "Good at everything", "Slow, two hits kill at any distance",
+	"Six portals each round", "Blocks the view. You can carry two", "Blinds", "Hurts, and destroys portals", "Two halves to throw, one portal each"]
+const ICONS := ["heavy", "smg", "shotgun", "rifle", "marksman", "portal_gun", "smoke", "flash", "blast", "portal_pair"]
+const GUNS := 5
+const CARD := Vector2(224, 164)
 
 var player: Player
 var grid := GridContainer.new()
@@ -20,7 +20,7 @@ var wanted := false
 var could := false
 var last_game := []
 ## The card that a controller is on.
-var marked := 1
+var marked := 3
 
 
 func setup(from: Player) -> void:
@@ -56,7 +56,7 @@ func _card(index: int) -> Dictionary:
 	column.add_theme_constant_override("separation", 3)
 	card.add_child(column)
 	var top := HBoxContainer.new()
-	var key := ScaledLayer.key_cap(str(index + 1), 16)
+	var key := ScaledLayer.key_cap(str((index + 1) % 10), 16)
 	top.add_child(key)
 	var price := ScaledLayer.plain(18, Color.WHITE, ScaledLayer.STRONG)
 	price.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -98,8 +98,9 @@ func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("buy") and player.can_shop():
 		wanted = not wanted
 		get_viewport().set_input_as_handled()
-	elif visible and event is InputEventKey and event.pressed and not event.echo:
-		var index: int = event.physical_keycode - KEY_1
+	elif visible and wanted and event is InputEventKey and event.pressed and not event.echo:
+		# The key 0 is the tenth.
+		var index: int = 9 if event.physical_keycode == KEY_0 else event.physical_keycode - KEY_1
 		if index >= 0 and index < _offered():
 			player.shop(index)
 			get_viewport().set_input_as_handled()
@@ -129,15 +130,15 @@ func _offered() -> int:
 
 func _fill() -> void:
 	var costs := player.is_competitive()
-	title.text = "Buy" if costs else "Pick your gun"
+	title.text = "Buy" if costs else "Pick your guns"
 	purse.text = "You have %d points" % player.get_points() if costs else ""
 	marked = mini(marked, _offered() - 1)
 	var close := Settings.bind_name("buy")
 	note.text = "Press a number to buy, and again to return it.   %s closes this." % close if costs \
-			else "Press a number. It stays your gun until you pick another.   %s closes this." % close
+			else "Press a number. You keep it until you pick another. The heavy pistol replaces the small one.   %s closes this." % close
 	if Pad.active:
 		note.text = "%s %s.   %s closes this." % [Settings.pad_name(JOY_BUTTON_A), "buys it, and again returns it" if costs else "picks it", Settings.pad_name(JOY_BUTTON_B)]
-	grid.columns = 4 if costs else 3
+	grid.columns = 5
 	var offers := player.get_shop()
 	for i in cards.size():
 		var offer: Dictionary = offers[i]

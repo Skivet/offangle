@@ -57,13 +57,14 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | WASD, mouse, Space | Move, look, jump |
 | Shift | Sprint: faster and louder, and only forward |
 | Ctrl / C | Duck / walk silently |
+| Hold Space, running at a ledge | Vault over it, if it is no higher than your head |
 | Ctrl while sprinting | Slide: a fast, loud second. Jump out of it to keep the speed |
 | Middle click | Mark what you look at for your team |
 | Y / U or Enter | Chat with everyone / with your team |
 | Left click / R | Fire / reload |
 | 1–4 | Main gun, pistol, knife, portal gun |
 | 5–8 | Smoke, flash, blast, portal pair |
-| B, then 1–8 | Buy before a round, or pick a gun |
+| B, then 1–9 and 0 | Buy before a round, or pick your guns |
 | Wheel, Q | Next weapon, previous one |
 | Guns: right click | Aim down the sights: steadier, but slower |
 | Knife: left / right click | Slash / stab, deadly from behind |
@@ -84,7 +85,7 @@ hints on the screen follow whatever you used last. There is no aim assist.
 | Left stick | Run, or walk silently if tilted less than half. Click: sprint |
 | Right stick | Look. Click: mark for your team |
 | RT / LT | Fire / sights, and whatever else the mouse buttons do |
-| A / B | Jump / duck, until pressed again |
+| A / B | Jump, or vault if you hold it / duck, until pressed again |
 | X | Reload. At a site or the bomb: hold to plant or defuse |
 | Y, LB, RB | Last weapon, previous one, next one |
 | D-pad | Up: shop. Left / right: send your team to A / B. Down: drop the bomb |
@@ -159,10 +160,10 @@ RX 5700 XT:
 
 | Level | Bomb round | Two portals in view | What it draws |
 | --- | --- | --- | --- |
-| Low | 450 fps | 440 fps | Flat surfaces, no reflections, no glow |
-| Medium | 410 fps | 320 fps | Detailed surfaces, reflections in puddles, glow |
-| High | 260 fps | 225 fps | Reflections all over the wet ground, shading in corners, smoother edges |
-| Ultra | 250 fps | 200 fps | Softer shadows and finer shading |
+| Low | 420 fps | 435 fps | Flat surfaces, no reflections, no glow |
+| Medium | 420 fps | 350 fps | Detailed surfaces, reflections in puddles, glow |
+| High | 285 fps | 240 fps | Reflections all over the wet ground, shading in corners, smoother edges |
+| Ultra | 260 fps | 220 fps | Softer shadows and finer shading |
 
 - You can also set each part yourself. If the game is still slow, lower the
   *Resolution*; menus and crosshair stay sharp.
@@ -181,16 +182,22 @@ RX 5700 XT:
 - The portal gun shoots through open portals, too: the new end opens where the
   shot comes out and lands. Aim at an open portal to reach a place you can only
   see through it. A single end without its partner stops the shot.
-- In bomb rounds, the portal gun opens two portals per round, one pair. Moving an
-  end counts as another one. Other modes have no limit.
+- In bomb rounds, the portal gun opens six portals per round. Only one pair of
+  them is open at a time, and moving an end counts as another one. Other modes
+  have no limit.
 - In competitive bomb rounds, everything but the pistol and the knife costs
-  points: SMG 1300, rifle 2700, marksman rifle 3200, portal gun 4750, smoke 300,
-  flash 200, blast 300, portal pair 1500. You start each half with 800, and
-  whoever survives keeps their things.
+  points: heavy pistol 700, SMG 1300, shotgun 1500, rifle 2700, marksman rifle
+  3200, portal gun 4750, smoke 300, flash 200, blast 300, portal pair 1500. You
+  start each half with 800, and whoever survives keeps their things.
 - A won round pays 3250, a lost one 1400 and more after several in a row. Kills
-  pay 300, with the SMG 600, the marksman rifle 200 and the knife 1500. Planting
-  and defusing pay 300.
+  pay 300, with the shotgun 900, the SMG 600, the marksman rifle 200 and the
+  knife 1500. Planting and defusing pay 300.
 - In casual bomb rounds and everywhere else, guns are free to pick.
+- The heavy pistol takes the pistol's place. One shot to the head kills, and so do
+  two to the body up to about 23 meters. It jumps a lot, so wait for it to settle.
+- The shotgun fires eight bullets in a fixed pattern, of which only the turn is
+  random. It kills with one shot across a small room, about five meters. At ten
+  meters it takes two, and across a street it hardly hurts.
 - Blasts destroy every portal they reach, yours too. It doesn't matter whose it
   is. Someone standing in it keeps it open until they step out.
 - A portal pair is two grenades that belong together. Throw them whenever you
@@ -199,6 +206,10 @@ RX 5700 XT:
   where a portal fits, also where the gun can't see, and bounce for 0.4 seconds
   before that. Where nothing fits, the half comes back to your hand.
 - The same throw always lands in the same place.
+- Vaulting gets you onto everything up to 84 units, about two meters, which
+  includes most single crates. You keep your speed but never gain any, you can't
+  aim well on the way, and others hear it like running. A short press of the jump
+  key is only a jump.
 - A slide starts with a push and slows down from there, over about ten meters. It
   goes further downhill. Holding it to the very end costs time, because you still
   have to get up. The next push is ready after two seconds on foot. Before that,
@@ -219,8 +230,8 @@ RX 5700 XT:
 
 ## Known limits
 
-- Bots don't chat. They use the portal gun only from places they worked out
-  before the match, not on the spur of the moment.
+- Bots don't chat, vault or use the shotgun. They use the portal gun only from
+  places they worked out before the match, not on the spur of the moment.
 - Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
   quality* under Settings, Video helps on slower machines.

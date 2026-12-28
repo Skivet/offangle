@@ -263,8 +263,8 @@ impl Bot {
         // Either enough for a proper gun, or a cheap one, or save up.
         let armed =
             my.main.is_some() || buy(Item::Gun(favorite), 300) || buy(Item::Gun(Gun::Rifle), 0);
-        if !armed && self.rng.chance(0.5) {
-            buy(Item::Gun(Gun::Smg), 0);
+        if !armed && self.rng.chance(0.5) && !buy(Item::Gun(Gun::Smg), 0) {
+            buy(Item::Gun(Gun::Heavy), 0);
         }
         let keep = if armed { 0 } else { 1000 };
         let has_portals = my.portal_gun || my.grenades[Kind::Portal as usize] > 0;
@@ -762,6 +762,8 @@ impl Bot {
 pub fn loudness(fighter: &Fighter) -> f32 {
     let speed = fighter.body.speed() / crate::Tuning::default().max_speed;
     match speed {
+        // Boots on the wall are as loud as running.
+        _ if fighter.body.vault.is_some() => 1.0,
         _ if !fighter.body.on_ground || speed <= LOUD_SPEED => 0.0,
         _ if fighter.body.sliding || speed > SPRINT_SPEED => SPRINT_LOUDNESS,
         _ => 1.0,

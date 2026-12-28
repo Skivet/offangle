@@ -201,6 +201,31 @@ impl Weapon {
         (dir + sideways * spread.to_radians().tan()).normalize()
     }
 
+    /// Where the bullets of one shot go: half of them close to the middle and
+    /// the rest around those. Only how the pattern is turned is left to chance, so that
+    /// the same shot at the same distance always does about the same.
+    pub(crate) fn fan(&self, dir: Vec3, seed: u64, number: u32) -> Vec<Vec3> {
+        let gun = self.gun.stats();
+        if gun.pellets == 1 {
+            return vec![dir];
+        }
+        let [_, turn] = random::pair(!((seed << 32) | number as u64));
+        let right = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let above = right.cross(dir);
+        let inner = gun.pellets / 2;
+        let pellet = |i: u8| {
+            let (share, place) = if i < inner {
+                (0.25, i as f32 / inner as f32)
+            } else {
+                (1.0, (i - inner) as f32 / (gun.pellets - inner) as f32)
+            };
+            let (sin, cos) = ((turn + place) * std::f32::consts::TAU).sin_cos();
+            let out = (gun.fan * share).to_radians().tan();
+            (dir + (right * cos + above * sin) * out).normalize()
+        };
+        (0..gun.pellets).map(pellet).collect()
+    }
+
     /// The largest angle, in degrees, a bullet can stray from the recoil.
     pub fn spread(&self, tuning: &Tuning, body: &State) -> f32 {
         let gun = self.gun.stats();

@@ -7,7 +7,7 @@ const Chat := preload("res://chat.gd")
 ## In the order of the number keys.
 const STRIP := [0, 7, 6, 1, 2, 3, 4, 5]
 const STRIP_NAMES := ["", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol"]
-const MAIN_NAMES := ["Rifle", "SMG", "Marksman rifle"]
+const GUN_NAMES := ["Rifle", "SMG", "Marksman rifle", "Pistol", "Heavy pistol", "Shotgun"]
 
 @onready var player: Player = $"../Player"
 @onready var camera: Camera3D = $"../Player/Camera"
@@ -425,7 +425,6 @@ func _add_to_strip(slot: int) -> void:
 
 func _show_slots() -> void:
 	var grenades := player.get_grenades()
-	var main := maxi(player.get_main_gun(), 0)
 	for slot: int in STRIP:
 		var row: Dictionary = strip_rows[slot]
 		row.back.visible = player.carries(slot)
@@ -441,10 +440,11 @@ func _show_slots() -> void:
 			style.border_width_right = 3 if held else 0
 			style.border_color = ACCENT
 			row.back.add_theme_stylebox_override("panel", style)
-		if slot == 0 and row.get("main", -1) != main:
-			row.main = main
-			set_icon(row.picture, MAIN_ICONS[main])
-		row.name.text = STRIP_NAMES[slot] if slot else MAIN_NAMES[main]
+		var gun := maxi(player.get_main_gun(), 0) if slot == 0 else player.get_sidearm() if slot == 7 else -1
+		if gun >= 0 and row.get("gun", -1) != gun:
+			row.gun = gun
+			set_icon(row.picture, GUN_ICONS[gun])
+		row.name.text = STRIP_NAMES[slot] if gun < 0 else GUN_NAMES[gun]
 		var left: int = grenades[slot - 2] if slot >= 2 and slot < 6 else player.get_portals_left() if slot == 1 else -1
 		row.count.text = "" if left < 0 else "×%d" % left
 		row.key.text = Settings.hint("slot_%d" % (slot + 1))
@@ -539,7 +539,8 @@ func _add_kill(fighters: Array, killer: int, victim: int, part: String) -> void:
 		arrow.text = "›"
 		row.add_child(arrow)
 	else:
-		row.add_child(icon(MAIN_ICONS[maxi(how.gun, 0)] if how.holding == 0 else SLOT_ICONS[how.holding], 24))
+		var gun: int = maxi(how.gun, 0) if how.holding == 0 else how.sidearm if how.holding == 7 else -1
+		row.add_child(icon(SLOT_ICONS[how.holding] if gun < 0 else GUN_ICONS[gun], 24))
 	if part == "head":
 		row.add_child(HeadMark.new())
 	who.call(victim)

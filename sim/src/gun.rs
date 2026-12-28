@@ -14,6 +14,11 @@ pub enum Gun {
     Marksman,
     /// Always there.
     Pistol,
+    /// Takes the pistol's place. One hit to the head or two to the body, but
+    /// only if you wait for it to settle.
+    Heavy,
+    /// Many small bullets at once. Deadly in a room, harmless across a street.
+    Shotgun,
 }
 
 #[derive(Debug)]
@@ -42,6 +47,11 @@ pub struct Stats {
     pub sights_pace: f32,
     /// Spread standing still with the sights up, on top of `still`.
     pub sights_still: f32,
+    /// Bullets per shot, and how far they fan out, in degrees.
+    pub pellets: u8,
+    pub fan: f32,
+    /// Damage to the head, times the usual.
+    pub head: f32,
 }
 
 const RIFLE: Stats = Stats {
@@ -61,6 +71,9 @@ const RIFLE: Stats = Stats {
     raise: 1.0,
     sights_pace: 1.0,
     sights_still: 1.0,
+    pellets: 1,
+    fan: 0.0,
+    head: 1.0,
 };
 
 const SMG: Stats = Stats {
@@ -119,8 +132,56 @@ const PISTOL: Stats = Stats {
     ..RIFLE
 };
 
+const HEAVY: Stats = Stats {
+    name: "Heavy pistol",
+    interval: 3.5,
+    magazine: 7,
+    reload_seconds: 2.2,
+    damage: 55.0,
+    falloff: 0.95,
+    pace: 230.0 / 215.0,
+    recoil: 3.6,
+    still: 1.2,
+    moving: 0.9,
+    bloom: 5.0,
+    raise: 0.85,
+    sights_pace: 1.3,
+    ..PISTOL
+};
+
+const SHOTGUN: Stats = Stats {
+    name: "Shotgun",
+    automatic: false,
+    interval: 8.5,
+    magazine: 6,
+    reload_seconds: 2.9,
+    damage: 19.0,
+    falloff: 0.7,
+    pace: 225.0 / 215.0,
+    recoil: 3.0,
+    // The fan is what limits it, so it doesn't matter much how you move.
+    still: 1.0,
+    moving: 0.15,
+    bloom: 0.5,
+    zoom: 1.15,
+    raise: 0.9,
+    sights_pace: 1.5,
+    pellets: 8,
+    fan: 3.5,
+    // Or a single stray one would kill from far away.
+    head: 0.5,
+    ..RIFLE
+};
+
 impl Gun {
-    pub const ALL: [Self; 4] = [Self::Rifle, Self::Smg, Self::Marksman, Self::Pistol];
+    pub const ALL: [Self; 6] = [
+        Self::Rifle,
+        Self::Smg,
+        Self::Marksman,
+        Self::Pistol,
+        Self::Heavy,
+        Self::Shotgun,
+    ];
 
     pub fn stats(self) -> &'static Stats {
         match self {
@@ -128,7 +189,14 @@ impl Gun {
             Gun::Smg => &SMG,
             Gun::Marksman => &MARKSMAN,
             Gun::Pistol => &PISTOL,
+            Gun::Heavy => &HEAVY,
+            Gun::Shotgun => &SHOTGUN,
         }
+    }
+
+    /// Whether it goes where the pistol is.
+    pub fn is_sidearm(self) -> bool {
+        matches!(self, Gun::Pistol | Gun::Heavy)
     }
 
     pub fn damage_at(self, distance: f32) -> f32 {

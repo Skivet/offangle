@@ -96,6 +96,9 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 	if body.fall:
 		body.fall.advance(delta)
 	body.in_head -= delta
+	if now.vaulting and not body.vaulting and index != 0:
+		body.since_step = STEP_DISTANCE * 1.01
+	body.vaulting = now.vaulting
 	if now.loudness > 0.0 and index != 0:
 		body.since_step += moved
 		body.step_sound.max_distance = Player.get_step_range() * now.loudness
@@ -204,10 +207,10 @@ func _show_held(body: Dictionary, now: Dictionary) -> int:
 	if now.holding == 1:
 		model = GunModels.PORTAL
 	elif now.holding == 7 or now.holding == 0:
-		model = GunModels.PISTOL if now.holding == 7 or now.gun < 0 else now.gun
+		model = now.sidearm if now.holding == 7 or now.gun < 0 else now.gun
 	if model != body.model:
 		body.model = model
-		for number in 5:
+		for number in GunModels.COUNT:
 			body.guns[number].visible = number == model
 		if model >= 0:
 			body.flash.reparent(body.guns[model].get_node("Muzzle"), false)
@@ -238,7 +241,7 @@ func _move_left_hand(body: Dictionary, model: int, reload: float, delta: float) 
 	if model < 0:
 		arm.reach(LeftArm.ON_GUARD, 14.0, delta)
 		return
-	var hold: Vector3 = LeftArm.ON_PISTOL if model == GunModels.PISTOL else arm.wrist
+	var hold: Vector3 = LeftArm.ON_PISTOL if GunModels.is_sidearm(model) else arm.wrist
 	var magazine: Node3D = body.guns[model].get_node("Magazine")
 	if reload < 0.0:
 		magazine.position = Vector3.ZERO
@@ -284,6 +287,8 @@ func _on_swung(info: Dictionary) -> void:
 
 
 func _on_shot(info: Dictionary) -> void:
+	if info.pellet > 0:
+		return
 	if info.shooter < bodies.size():
 		bodies[info.shooter].kick = 1.0
 	if info.shooter != 0 and info.shooter < bodies.size():
@@ -329,7 +334,7 @@ func _build(index: int) -> Dictionary:
 	gun.position = Vector3(0.12, 1.36, -0.15)
 	upper.add_child(gun)
 	var models: Array[Node3D] = []
-	for number in 5:
+	for number in GunModels.COUNT:
 		var model := GunModels.build(number)
 		model.position.z = -0.12
 		model.visible = number == 0
@@ -381,7 +386,7 @@ func _build(index: int) -> Dictionary:
 		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun, "gun_rest": gun.position, "guns": models, "arm": gun.get_node("LeftArm"), "holds": holds, "model": 0, "skin": -1,
 		"knife": knife, "knife_swing": 0.0, "kick": 0.0, "flinch": 0.0, "busy": 0.0,
 		"grenades": grenades, "flash": flash, "toon": toon, "shot_sound": shot_sound,
-		"step_sound": step_sound, "passages": 0, "hidden": false, "fall": null, "in_head": 0.0, "stride": 0.0, "way": 0.0, "turn": 0.0, "backwards": false, "hip_width": boxes[2][1].x / 4.0, "in_air": 0.0, "slide": 0.0, "was_sliding": false, "slide_sound": slide_sound, "since_step": 0.0, "reload": -1.0, "glow": 0.0,
+		"step_sound": step_sound, "passages": 0, "hidden": false, "fall": null, "in_head": 0.0, "stride": 0.0, "way": 0.0, "turn": 0.0, "backwards": false, "hip_width": boxes[2][1].x / 4.0, "in_air": 0.0, "slide": 0.0, "was_sliding": false, "vaulting": false, "slide_sound": slide_sound, "since_step": 0.0, "reload": -1.0, "glow": 0.0,
 	}
 
 

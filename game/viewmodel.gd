@@ -4,15 +4,21 @@ extends Node3D
 ## Draws them as if much closer to the camera, so walls don't cut into them.
 const CLIP_SCALE := 0.15
 const REST := Vector3(0.15, -0.17, -0.42)
-## Where each gun is held: rifle, SMG, marksman rifle, pistol.
-const HELD: Array[Vector3] = [Vector3(0.14, -0.165, -0.36), Vector3(0.14, -0.165, -0.34), Vector3(0.14, -0.175, -0.34), Vector3(0.16, -0.16, -0.44)]
+## Where each gun is held, in the order of GunModels.
+const HELD: Array[Vector3] = [Vector3(0.14, -0.165, -0.36), Vector3(0.14, -0.165, -0.34), Vector3(0.14, -0.175, -0.34), Vector3(0.16, -0.16, -0.44), Vector3(0.16, -0.165, -0.43), Vector3(0.14, -0.165, -0.35)]
 ## Distance from the eye with the sights up.
-const SIGHTS_AT: Array[float] = [-0.34, -0.32, -0.2, -0.42]
+const SIGHTS_AT: Array[float] = [-0.34, -0.32, -0.2, -0.42, -0.42, -0.33]
 const FLASH_SECONDS := 0.03
 ## Where the empty shells come out, and the seconds in which a shot throws the
 ## bolt back and it comes home again.
-const PORTS: Array[Vector3] = [Vector3(0.025, 0.024, -0.070), Vector3(0.024, 0.022, -0.052), Vector3(0.025, 0.026, -0.050), Vector3(0.010, 0.046, 0.000)]
-const CYCLES: Array[float] = [0.075, 0.065, 0.15, 0.09]
+const PORTS: Array[Vector3] = [Vector3(0.025, 0.024, -0.070), Vector3(0.024, 0.022, -0.052), Vector3(0.025, 0.026, -0.050), Vector3(0.010, 0.046, 0.000), Vector3(0.012, 0.050, -0.004), Vector3(0.028, 0.022, -0.062)]
+const CYCLES: Array[float] = [0.075, 0.065, 0.15, 0.09, 0.13, 0.36]
+## A pump is pulled by hand, so it takes a moment until it moves.
+const CYCLE_AFTER: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.20]
+## How hard each gun kicks and how far that may add up, and how it rolls.
+const KICKS: Array[float] = [0.75, 0.5, 1.6, 1.0, 1.7, 1.8]
+const MOST_KICK: Array[float] = [1.3, 1.3, 1.9, 1.3, 1.9, 1.9]
+const ROLLS: Array[float] = [0.022, 0.018, 0.035, 0.030, 0.045, 0.040]
 ## You can shoot this long after taking something in hand, so it is up by then.
 const DRAW_SECONDS := 0.3
 ## After a throw the arm follows through, and the rest is for what comes next.
@@ -86,6 +92,7 @@ var hands := Hands.new()
 ## Seconds since the last shot, and which way it rolled the gun.
 var since_shot := 1.0
 var roll := 0.0
+var vault := 0.0
 ## How far landing has pushed everything down, and how fast it moves.
 var dip := 0.0
 var dip_speed := 0.0
@@ -111,7 +118,7 @@ var last_view := Vector3.ZERO
 
 
 func _ready() -> void:
-	for number in 5:
+	for number in GunModels.COUNT:
 		var model := GunModels.build(number)
 		for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -219,19 +226,24 @@ func _process(delta: float) -> void:
 	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.22 - carry * 0.04 + dip * (1.0 - 0.85 * sights), kick * 0.055)
 	position += Hands.GUNS[gun].moved * work + Vector3(0, 0.010 * pushed, 0.014 * pulled)
 	# With the sights up the view shows all recoil already, so they stay put.
-	rotation = Vector3(kick * (0.07 if gun == GunModels.PISTOL else 0.045) * hip - lowered * 0.5 - carry * 0.15 + dip * 1.8 * hip, sway.x * 0.8 * hip + carry * 0.6, lowered * 0.45 + roll * hip)
+	rotation = Vector3(kick * (0.07 if GunModels.is_sidearm(gun) else 0.045) * hip - lowered * 0.5 - carry * 0.15 + dip * 1.8 * hip, sway.x * 0.8 * hip + carry * 0.6, lowered * 0.45 + roll * hip)
 	rotation += Hands.GUNS[gun].turned * work + Vector3(0.030 * pushed - 0.020 * pulled, 0.0, 0.0)
 	# Held at an angle while sliding.
 	slide = move_toward(slide, 1.0 if player.is_sliding() else 0.0, delta / 0.14)
 	rotation.z += smoothstep(0.0, 1.0, slide) * 0.42 * hip
 	position.y -= slide * 0.012 * hip
+	# Out of the way while you pull yourself over something.
+	vault = move_toward(vault, 1.0 if player.is_vaulting() else 0.0, delta / (0.07 if player.is_vaulting() else 0.20))
+	var climbing := smoothstep(0.0, 1.0, vault) * hip
+	position += Vector3(0.02, -0.10, 0.03) * climbing
+	rotation += Vector3(-0.25, 0.20, 0.50) * climbing
 	if player.is_sliding() != slide_sound.playing and (slide_sound.playing or slide < 0.2):
 		slide_sound.playing = player.is_sliding()
 
 	# The stock is at your shoulder then, below what you see.
 	guns[gun].get_node("Stock").visible = sights < 0.4
 	# Each shot throws the bolt or the slide back, and the last one leaves it there.
-	var cycle := clampf(since_shot / CYCLES[gun], 0.0, 1.0)
+	var cycle := clampf((since_shot - CYCLE_AFTER[gun]) / CYCLES[gun], 0.0, 1.0)
 	var back := smoothstep(0.0, 0.25, cycle) * (1.0 - smoothstep(0.35, 1.0, cycle))
 
 	since_slash += delta
@@ -333,7 +345,7 @@ func _show_slot(delta: float) -> void:
 		gun = held
 		raise = 0.0
 		muzzle.reparent(guns[gun].get_node("Muzzle"), false)
-	for number in 4:
+	for number in GunModels.PORTAL:
 		guns[number].visible = number == held and throwing <= 0.0
 	portal_gun.visible = slot == 1 and throwing <= 0.0
 	if portal_gun.visible:
@@ -387,11 +399,11 @@ func _light_portal_gun(color: Color) -> void:
 
 
 func _on_shot(info: Dictionary) -> void:
-	if info.shooter != 0:
+	if info.shooter != 0 or info.pellet > 0:
 		return
-	kick = minf(kick + [0.75, 0.5, 1.6, 1.0][info.gun], 1.9 if info.gun == GunModels.MARKSMAN else 1.3)
+	kick = minf(kick + KICKS[info.gun], MOST_KICK[info.gun])
 	since_shot = 0.0
-	roll = randf_range(-1.0, 1.0) * [0.022, 0.018, 0.035, 0.030][info.gun]
+	roll = randf_range(-1.0, 1.0) * ROLLS[info.gun]
 	flash_left = FLASH_SECONDS
 	flash.rotation.z = randf() * TAU
 	flash.scale = Vector3(1, 1, 1.8) * randf_range(0.8, 1.25)

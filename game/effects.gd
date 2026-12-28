@@ -5,8 +5,8 @@ const TRACER_SPEED := 450.0
 const TRACER_LENGTH := 4.0
 const METERS := 0.0254
 const STEP := preload("res://fighters.gd").STEP_DISTANCE
-## How loud your own rifle, SMG, marksman rifle and pistol are.
-const OWN_SHOTS: Array[float] = [-6.0, -7.0, -4.0, -6.0]
+## How loud your own guns are, in the order of GunModels.
+const OWN_SHOTS: Array[float] = [-6.0, -7.0, -4.0, -6.0, -5.0, -4.5]
 
 @onready var player: Player = $"../Player"
 @onready var viewmodel: Node3D = $"../Player/Camera/Viewmodel"
@@ -26,6 +26,7 @@ var reload := -1.0
 var since_step := 0.0
 var falling := 0.0
 var on_ground := true
+var vaulting := false
 var slot := -1
 var scoped := false
 var pin := false
@@ -69,15 +70,16 @@ func clear_holes() -> void:
 
 func _on_shot(info: Dictionary) -> void:
 	var yours: bool = info.shooter == 0
-	if yours:
+	var first: bool = info.pellet == 0
+	if yours and first:
 		Sound.play(Sound.SHOTS[info.gun], OWN_SHOTS[info.gun], randf_range(0.98, 1.02))
-		shells.eject(info.gun, viewmodel.port(info.gun), viewmodel.camera.global_transform, viewmodel.carried)
+		_eject(info.gun)
 	for i in range(0, info.legs.size(), 2):
 		var start: Vector3 = info.legs[i]
 		if i == 0:
 			start = viewmodel.muzzle.global_position if yours else fighters.muzzle(info.shooter, info.from)
 		_fire_tracer(start, info.legs[i + 1])
-		if not yours:
+		if not yours and first:
 			_hear_bullet(info.legs[i], info.legs[i + 1])
 
 	if info.target >= 0 or info.fighter >= 0:
@@ -90,7 +92,18 @@ func _on_shot(info: Dictionary) -> void:
 		else:
 			_spark(info.to, info.normal, Color(0.30, 0.28, 0.33), 0.7)
 			dust.chip(info.to, info.normal)
-		Sound.play_at("impact_metal" if ringing else "impact", info.to, -6.0, 3.0, randf_range(0.92, 1.08), 30.0)
+		if info.pellet % 3 == 0:
+			Sound.play_at("impact_metal" if ringing else "impact", info.to, -6.0, 3.0, randf_range(0.92, 1.08), 30.0)
+
+
+## The shell comes out when the bolt is back, on the shotgun a moment later.
+func _eject(gun: int) -> void:
+	var wait: float = viewmodel.CYCLE_AFTER[gun]
+	if wait > 0.0:
+		await get_tree().create_timer(wait + 0.08).timeout
+		if player.get_gun() != gun:
+			return
+	shells.eject(gun, viewmodel.port(gun), viewmodel.camera.global_transform, viewmodel.carried)
 
 
 func _on_swung(info: Dictionary) -> void:
@@ -140,7 +153,10 @@ func _hear_yourself(delta: float) -> void:
 		since_step = 0.0
 	elif on_ground and not grounded and Input.is_action_pressed("jump"):
 		Sound.play("jump", -15.0)
-	falling = 0.0 if grounded else falling + delta
+	if player.is_vaulting() and not vaulting:
+		Sound.play("land", -11.0, randf_range(1.10, 1.20))
+	vaulting = player.is_vaulting()
+	falling = 0.0 if grounded or vaulting else falling + delta
 	on_ground = grounded
 
 	if player.get_slot() != slot:

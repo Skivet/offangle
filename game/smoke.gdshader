@@ -17,8 +17,10 @@ uniform vec3 size;
 uniform float reach;
 uniform float front;
 uniform float left_over = 1.0;
+uniform int gap_count = 0;
 uniform vec4 gaps[MAX_GAPS];
 // Holes that bullets leave for a moment: start with width, and end.
+uniform int tunnel_count = 0;
 uniform vec4 tunnel_from[MAX_TUNNELS];
 uniform vec3 tunnel_to[MAX_TUNNELS];
 uniform vec3 light : source_color = vec3(0.86, 0.87, 0.88);
@@ -46,10 +48,10 @@ float density_at(vec3 p, bool detailed) {
 		// Only the edge breaks up into billows; the middle stays solid.
 		body = smoothstep(0.0, 0.4, body - (1.0 - puffs) * 0.9 * (1.0 - body * 0.3));
 	}
-	for (int i = 0; i < MAX_GAPS; i++) {
+	for (int i = 0; i < gap_count; i++) {
 		body *= 1.0 - gaps[i].w * smoothstep(GAP_RADIUS, GAP_RADIUS * 0.7, distance(p, gaps[i].xyz));
 	}
-	for (int i = 0; i < MAX_TUNNELS; i++) {
+	for (int i = 0; i < tunnel_count; i++) {
 		float width = tunnel_from[i].w;
 		if (width > 0.0) {
 			vec3 along = tunnel_to[i] - tunnel_from[i].xyz;

@@ -38,6 +38,7 @@ const BOLT := 0.84
 #   magazine, bolt: the hold on each, before it moves
 #   well: the way the magazine slides out, and how far until it is free
 #   loads: the part that moves for the first round, how far, and with which hand
+#   pump: the left hand rests on that part and moves along
 #   turned, moved: how the gun is held up during a reload
 const GUNS := [
 	{
@@ -71,6 +72,22 @@ const GUNS := [
 		"bolt": [Vector3(-0.064, 0.045, 0.105), Vector3(-30, 14, 48), OVER_SLIDE, 10.0],
 		"well": Vector3(0.0, -0.979, 0.205), "free": 0.115, "loads": "Slide", "travel": 0.036, "with": 0,
 		"turned": Vector3(0.22, 0.10, -0.30), "moved": Vector3(-0.075, 0.060, -0.02),
+	},
+	{
+		"right": [Vector3(0.032, -0.062, 0.142), Vector3(4, -6, -90), AROUND_PISTOL, -20.0],
+		"left": [Vector3(-0.049, -0.090, 0.114), Vector3(-26, 14, 84), AROUND_HAND, SIDE_TWIST],
+		"magazine": [Vector3(-0.036, -0.178, 0.142), Vector3(-10, 14, 76), AROUND_MAGAZINE, SIDE_TWIST],
+		"bolt": [Vector3(-0.067, 0.049, 0.108), Vector3(-30, 14, 48), OVER_SLIDE, 10.0],
+		"well": Vector3(0.0, -0.979, 0.205), "free": 0.115, "loads": "Slide", "travel": 0.044, "with": 0,
+		"turned": Vector3(0.22, 0.10, -0.30), "moved": Vector3(-0.075, 0.060, -0.02),
+	},
+	{
+		"right": [Vector3(0.031, -0.078, 0.158), Vector3(4, -10, -90), AROUND_GRIP, -20.0],
+		"left": [Vector3(-0.060, -0.074, -0.216), Vector3(-50, 8, 180), UNDER_BARREL, UNDER_TWIST],
+		"magazine": [Vector3(-0.036, -0.138, 0.000), Vector3(-6, 14, 90), AROUND_MAGAZINE, SIDE_TWIST],
+		"bolt": [Vector3(-0.060, -0.074, -0.216), Vector3(-50, 8, 180), UNDER_BARREL, UNDER_TWIST],
+		"well": Vector3(0.0, -0.985, -0.17), "free": 0.065, "loads": "Bolt", "travel": 0.085, "with": 0, "pump": true,
+		"turned": Vector3(0.20, -0.10, -0.38), "moved": Vector3(-0.045, 0.040, 0.0),
 	},
 	{
 		"right": [Vector3(0.031, -0.082, 0.198), Vector3(4, -10, -90), AROUND_GRIP, -20.0],
@@ -130,6 +147,9 @@ func hold_gun(number: int, gun: Node3D, reload: float, sights: float, view: Tran
 		if empty and reload < BOLT + 0.02:
 			pulled = 1.0
 		moving.position.z = how.travel * maxf(pulled, cycle)
+		if how.has("pump"):
+			# The hand that holds the gun up also does the loading.
+			rest[1][0].origin.z += moving.position.z
 		if reload >= 0.0:
 			var on_magazine := _hold(how.magazine, magazine.transform)
 			var on_bolt := _hold(how.bolt, moving.transform)
@@ -148,7 +168,7 @@ func hold_gun(number: int, gun: Node3D, reload: float, sights: float, view: Tran
 		left = rest[1] if left[0].is_equal_approx(rest[1][0]) else _between(left, rest[1], 1.0 - exp(-22.0 * delta))
 
 	var eye := view.affine_inverse()
-	var elbow := Vector3(-0.12, -0.44, -0.12) if number == GunModels.PISTOL else Vector3(-0.13, -0.42, -0.30)
+	var elbow := Vector3(-0.12, -0.44, -0.12) if GunModels.is_sidearm(number) else Vector3(-0.13, -0.42, -0.30)
 	_place(0, left, eye * elbow.lerp(Vector3(-0.20, -0.36, -0.28), sights))
 	_place(1, rest[0], eye * Vector3(0.27, -0.42, -0.02).lerp(Vector3(0.22, -0.36, 0.02), sights))
 
