@@ -344,16 +344,17 @@ pub fn place(
         .map(|(x, y)| shifted(x, y))
         .find(|p| fits(p))?;
 
-    // Close to the floor, stand on it, so walking in needs no jump.
+    // Close to the floor, stand on it, so walking in needs no jump. It may also
+    // have ended up slightly inside the floor, where nobody could walk out.
     if normal.y == 0.0 {
-        let bottom = portal.unfold(vec3(0.0, -HALF_HEIGHT, 2.0));
-        let floor = world.trace(bottom, bottom - Vec3::Y * 24.0, point);
+        let middle = portal.unfold(Vec3::Z * 2.0);
+        let floor = world.trace(middle, middle - Vec3::Y * (HALF_HEIGHT + 24.0), point);
         if floor.hit() && !floor.start_solid {
-            let lowered = Portal {
-                center: portal.center + (floor.end - bottom),
+            let standing = Portal {
+                center: portal.center.with_y(floor.end.y + HALF_HEIGHT),
                 ..portal
             };
-            portal = if fits(&lowered) { lowered } else { portal };
+            portal = if fits(&standing) { standing } else { portal };
         }
     }
     Some(portal)

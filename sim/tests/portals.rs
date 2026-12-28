@@ -306,6 +306,36 @@ fn random_portal_play_never_gets_stuck_or_escapes() {
     assert!(passages > 20 && relayed > 20);
 }
 
+/// Wherever a shot lands low on a wall, people can walk out of the portal.
+#[test]
+fn portals_near_the_floor_can_be_walked_through() {
+    let w = room();
+    let entry = shoot(&w, [0.0, 50.0, 0.0], [0.0, 0.0, -1.0]);
+    let mut rng = sim::random::Rng::new(3);
+    let (mut blocked, mut sunk) = (0, 0);
+    for _ in 0..2000 {
+        let from = [
+            rng.range(-300.0, 300.0),
+            rng.range(40.0, 70.0),
+            rng.range(-300.0, 300.0),
+        ];
+        let to = [500.0, rng.range(1.0, 75.0), rng.range(-460.0, 460.0)];
+        let dir = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        let exit = shoot(&w, from, dir);
+        assert_eq!(exit.normal, Vec3::NEG_X);
+        sunk += (exit.center.y < 56.0) as u32;
+        let pairs = [[Some(entry), Some(exit)]];
+        let space = Space {
+            world: &w,
+            portals: &pairs,
+        };
+        let start = State::at(Vec3::new(rng.range(-14.0, 14.0), 0.1, -400.0));
+        let out = run(space, start, FORWARD, 96);
+        blocked += (out.passages != 1) as u32;
+    }
+    assert_eq!((blocked, sunk), (0, 0), "blocked and sunk into the floor");
+}
+
 /// Fires the portal gun once and gives back the game after it.
 fn fire(
     level: &sim::Level,
