@@ -10,3 +10,5 @@ game/bin/
 dist/
 out/
 run/
+
+.env

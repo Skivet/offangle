@@ -77,11 +77,16 @@ you play. A dedicated one runs without Godot:
 OFFANGLE_PASSWORD=... cargo run --release -p server -- --mode rounds --team-size 5 --bots normal
 ```
 
-`--help` lists the options. It listens on UDP port 27128. `deploy/` has a
-container for it; `OFFANGLE_ADDRESS` is the address it listens on:
+`--help` lists the options. It listens on UDP port 27128.
+
+`deploy/` runs it in a locked-down container: only the server program, no rights,
+read-only, with limits on CPU and memory. Load `firewall.nft` as well, at every
+start of the machine. It stops the container from opening connections itself.
 
 ```sh
-OFFANGLE_ADDRESS=... OFFANGLE_PASSWORD=... docker compose -f deploy/compose.yaml up -d --build
+cd deploy && cp .env.example .env   # and fill it in
+sudo nft -f firewall.nft
+docker compose up -d --build
 ```
 
 - Players and server must be built from the same source, or they refuse each

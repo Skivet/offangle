@@ -1,7 +1,10 @@
-# OFFANGLE_ADDRESS is the address of this machine that players reach, such as its
-# Tailscale address. There is no default, so it never opens up by accident.
+# Settings come from the environment or an .env file; see .env.example. There
+# are no defaults for the address and the password, so the server never opens up
+# by accident.
+name: offangle
 services:
-  offangle:
+  server:
+    image: offangle-server
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -10,8 +13,24 @@ services:
       OFFANGLE_PASSWORD: "${OFFANGLE_PASSWORD:?set a password}"
     ports:
       - "${OFFANGLE_ADDRESS:?set the address to listen on}:27128:27128/udp"
+    networks: [players]
     restart: unless-stopped
+
+    # If someone breaks in, there is nothing to use and nowhere to go.
+    # firewall.nft stops connections that the server itself starts.
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    # And neither an attack nor a bug can slow down the rest of the machine.
+    cpus: 1.0
     mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 32
+    logging:
+      driver: local
+      options: { max-size: 5m, max-file: "3" }
+
+networks:
+  players:
+    driver_opts:
+      com.docker.network.bridge.name: br-offangle

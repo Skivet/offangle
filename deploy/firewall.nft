@@ -1,0 +1,16 @@
+# The server may answer players, but never start a connection: not to this
+# machine, the local network, other containers or the internet.
+#   nft -f deploy/firewall.nft
+destroy table inet offangle
+table inet offangle {
+    chain forward {
+        type filter hook forward priority -5; policy accept;
+        iifname "br-offangle" ct state established,related accept
+        iifname "br-offangle" counter drop
+    }
+    chain input {
+        type filter hook input priority -5; policy accept;
+        iifname "br-offangle" ct state established,related accept
+        iifname "br-offangle" counter drop
+    }
+}
