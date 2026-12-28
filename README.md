@@ -3,10 +3,25 @@
 Shooter chess: Counter-Strike-style rounds with portals, thinking smoke and
 team plans. Fluid gunplay and movement come before everything else.
 
+![Site A at night, with containers, neon signs and the city behind it](docs/images/site-a.jpg)
+
+It is an early version, and everything may still change.
+
+## What it does differently
+
+| | |
+|---|---|
+| ![An orange portal that shows the other end of the street](docs/images/portals.jpg) | **Portals.** People, bullets, grenades, smoke and sight all go through, and everyone can use everyone's. Blasts destroy them. |
+| ![A green portal with a view of site B behind the wall](docs/images/portal-pair.jpg) | **Portal pairs.** Two grenades that belong together. Throw one over a wall now and the other when you need it. |
+| ![Smoke with a large hole blown into its front](docs/images/smoke.jpg) | **Smoke** fills the space it lands in, pours through portals, and is torn open by blasts. |
+| ![The gun held at an angle during a slide](docs/images/slide.jpg) | **Movement.** Counter-strafing and air-strafing as in Counter-Strike, plus a slide out of a sprint. |
+| ![The shop with its prices before a round](docs/images/shop.jpg) | **Bomb rounds** with points to spend, and bots on both sides that follow a team plan. |
+
 ## Download
 
-Ready-made versions for Linux, Windows and Mac are under *Releases* on GitHub,
-with instructions. To build it yourself, read on.
+Ready-made versions for Linux and Windows are under *Releases* on GitHub, with
+instructions. Mac needs to be built from source for now, as below. A release can
+only join servers of the same version.
 
 ## Play
 
@@ -55,6 +70,23 @@ All keys can be changed under Settings.
 | T / V | Practice: back to the start / clear bullet holes |
 | F1 | Live tuning panel |
 
+## Find your way
+
+The light strips and signs show which part of the map you are in: pink for A,
+teal for B, yellow for the middle, violet for the attackers' base and blue for
+the defenders' base. The tower with the rings is always in the north.
+
+Enemies glow orange at the edges and teammates blue, and so do collars, visors
+and light strips. No skin changes that. The portal gun looks the same for
+everyone, too.
+
+![Two people with visors, one in orange and one in blue](docs/images/people.jpg)
+
+Pick a skin for your own guns under Settings, Video: Service, Nightshift or
+Redline. Skins only change colors.
+
+![The guns in their three skins](docs/images/skins.jpg)
+
 ## Good to know
 
 - People, bullets, grenades, smoke and sight all go through portals, and
@@ -78,12 +110,28 @@ All keys can be changed under Settings.
   where a portal fits, also where the gun can't see, and bounce for 0.4 seconds
   before that. Where nothing fits, the half comes back to your hand.
 - The same throw always lands in the same place.
+- A slide starts with a push, at most every two seconds, and slows down from
+  there. It goes further downhill. Holding it to the very end costs time, because
+  you still have to get up.
 - Smoke fills the space it lands in, up to a fixed volume. It hides you from
   bots exactly where it looks thick. Blasts push it aside for a moment.
 - Bots see and shoot through portals, but don't open them or plan routes through
   them yet.
 - There is no friendly fire, but your own blast hurts you and flashes blind
   everyone.
+
+## Known limits
+
+- Jumping out of every slide is about a quarter faster than sprinting, for as
+  long as you keep it up. That is more than intended.
+- Bots don't slide, and don't use portals of their own.
+- Online, everyone gets a place in the team with fewer people. You can't choose
+  a side yet, so two friends end up against each other.
+- There is no chat and no way to mark a spot for your team.
+- Your skin is only visible to you. Others see your gun in a skin that the game
+  picks.
+- Portals cost frames, since each visible one draws the scene again. *Portal
+  picture quality* under Settings, Video helps on slower machines.
 
 ## Online
 
@@ -116,8 +164,9 @@ docker compose up -d --build
 - Bots fill empty places and take over for people who leave.
 - The server only tells you where an enemy is if you could see or hear them now
   or within a quarter of a second. Smoke doesn't count as cover for this, so a
-  modified game could still see through smoke. Right after a new portal opens,
-  enemies behind it appear one round trip later.
+  modified game could still see through smoke. It could also tell who carries the
+  bomb and where a dropped one lies. Right after a new portal opens, enemies
+  behind it appear one round trip later.
 - Set a password for a server that strangers can reach. It is never sent, only a
   proof of knowing it. Eight wrong ones lock an address out for a minute. The
   rest of the traffic is not encrypted.
@@ -140,6 +189,10 @@ docker compose up -d --build
 - `bridge/`: connects `sim` to Godot.
 - `game/`: the Godot project. The sounds are placeholders written by
   `game/tools/make_sounds.py`.
+  - `style/`: the look of everything. `scenery` builds the city and the signs,
+    `style` people, skins and grenades. `gun_models.gd` builds the guns. All of
+    it is made in code, so there are no model files.
+- `docs/images/`: the pictures on this page.
 
 ## Test
 
@@ -159,12 +212,12 @@ project. If a finished run doesn't close, kill the process.
 Set `config/version` in `game/project.godot`, commit, then tag it:
 
 ```sh
-git tag v0.1.0 && git push github v0.1.0
+git tag v0.2.0 && git push origin v0.2.0
 ```
 
 `.github/workflows/build.yml` tests and packs the game, and starts each package
-once before publishing it. The Mac version follows when GitHub has a Mac free. Versions below 1.0 are marked as
-pre-releases.
+once before publishing it. The Mac version follows when GitHub has a Mac free.
+Versions below 1.0 are marked as pre-releases.
 
 ## License
 
