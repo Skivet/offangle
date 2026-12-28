@@ -83,6 +83,7 @@ pub struct Link {
     pieces: BTreeMap<u32, Pieces>,
     raw: VecDeque<(u32, Vec<u8>)>,
     have: u32,
+    have_since: f64,
     latest: Option<Snapshot>,
     is_new: bool,
     match_number: u32,
@@ -128,6 +129,7 @@ impl Link {
             pieces: BTreeMap::new(),
             raw: VecDeque::new(),
             have: 0,
+            have_since: 0.0,
             latest: None,
             is_new: false,
             match_number: 0,
@@ -328,6 +330,9 @@ impl Link {
                 self.upcoming.push_back((time, shot.clone()));
             }
         }
+        let landed = snapshot.landed.iter();
+        let new = landed.filter(|(at, _)| *at > self.shots_until);
+        self.hits.extend(new.map(|(_, hit)| *hit));
         self.shots_until = tick;
         self.input_pace.measure(snapshot.early as f64 * TICK as f64);
         self.latest = Some(snapshot);
@@ -352,6 +357,7 @@ impl Link {
 
         let mut new_match = false;
         if std::mem::take(&mut self.is_new) {
+            self.have_since = self.now;
             new_match = self.apply_snapshot(client);
         }
         let online = client.online.as_mut()?;
@@ -372,7 +378,7 @@ impl Link {
 
         let speed = self.input_pace.rate as f32;
         let (mut now, mut shots) = client.advance(delta * speed, keys);
-        self.send_inputs(client);
+        self.send_inputs(client, delta);
         self.send_chat();
         self.show_others(client, &mut now, view);
         self.correction *= (-FADE * delta).exp();
@@ -458,7 +464,8 @@ impl Link {
         new_match
     }
 
-    fn send_inputs(&mut self, client: &mut Client) {
+    fn send_inputs(&mut self, client: &mut Client, delta: f32) {
+        let leftover = client.leftover();
         let Some(online) = &mut client.online else {
             return;
         };
@@ -501,11 +508,20 @@ impl Link {
             if inputs.is_empty() {
                 break;
             }
+            // A click gets the time of the frame before it. On average it
+            // happened half a frame later, which must not favor slow machines.
+            let newer = (self.next_input - end) as f32 * TICK;
+            let age = (leftover + newer - delta / 2.0).clamp(-0.09, 0.99);
             packets.push(FromPlayer::Play {
                 session: self.session,
                 have: self.have,
                 first,
                 inputs: inputs.into(),
+                times: Times {
+                    now: self.now,
+                    kept: (self.now - self.have_since).min(0.99) as f32,
+                    age,
+                },
             });
             end = first;
         }

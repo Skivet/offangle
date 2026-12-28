@@ -1008,6 +1008,10 @@ func _rounds() -> void:
 	hud._say(place, [["#line", "Killed by %s" % hud._name_of({"name": "a|@x|b"})]])
 	var words := place.find_children("*", "Label", true, false)
 	_check("a name can't pretend to be a key", words.size() == 1 and words[0].text == "Killed by a\u00a6@x\u00a6b")
+	var two := [{"name": "me"}, {"name": "foe"}]
+	var told: Array = hud._about_death(two, {"killer": 1, "late_by": 11.6})
+	_check("you are told how late your shot was", told.size() == 2 and told[1][1] == "Your last shot was 12 ms late")
+	_check("and nothing if there was none", hud._about_death(two, {"killer": 1, "late_by": 0.0}).size() == 1)
 	place.free()
 	print("average fps in rounds: %d" % ((Engine.get_process_frames() - frames) / ((Time.get_ticks_msec() - started) / 1000.0)))
 

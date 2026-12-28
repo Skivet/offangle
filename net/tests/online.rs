@@ -122,7 +122,11 @@ impl Net {
                 let (_, to, from, bytes) = self.flying.swap_remove(index);
                 match to {
                     Some(who) => self.people[who].link.receive(&bytes),
-                    None => self.server.receive(self.people[from].address, &bytes),
+                    None => {
+                        let since = self.time - (self.next_tick - TICK as f64);
+                        self.server
+                            .receive(self.people[from].address, &bytes, since);
+                    }
                 }
             } else if self.next_tick <= self.time {
                 self.server.advance();
@@ -568,7 +572,7 @@ fn garbage_is_ignored() {
             bytes
         };
         for from in [friend, stranger] {
-            net.server.receive(from, &bytes);
+            net.server.receive(from, &bytes, 0.0);
             for (to, answer) in net.server.outgoing.drain(..) {
                 assert!(to != stranger || answer.len() <= bytes.len(), "amplified");
             }
@@ -632,7 +636,7 @@ fn other_versions_are_turned_away() {
         name: "Old".into(),
     });
     hello.resize(HELLO_SIZE, 0);
-    server.receive(SocketAddr::from(([1, 2, 3, 4], 5)), &hello);
+    server.receive(SocketAddr::from(([1, 2, 3, 4], 5)), &hello, 0.0);
     let answer = unpack::<FromServer>(&server.outgoing[0].1);
     let refused = matches!(answer, Some(FromServer::Refused(Refusal::OtherVersion)));
     assert!(refused && server.players() == 0);
@@ -1362,4 +1366,78 @@ fn names_and_chat_cannot_hide_or_smear() {
     ] {
         assert_eq!(clean_text(text, 100), text);
     }
+}
+
+/// Two people click at almost the same time, over and over. Whoever does it
+/// first must win, both shots must be heard, and never do both die.
+fn close_calls(pings: [f64; 2]) {
+    let far = |ping: f64| Weather {
+        ping: ping / 1000.0,
+        jitter: 0.003,
+        loss: 0.0,
+    };
+    let people = vec![
+        person(0, far(pings[0]), 300.0),
+        person(1, far(pings[1]), 290.0),
+    ];
+    let mut net = Net::new(DUEL, people);
+    net.wait(4.0);
+    let seats = [0, 1].map(|who| net.seat_of(who));
+    let spots = [-560.0, -300.0].map(|x| Vec3::new(x, 0.05, -900.0));
+    for turn in 0..24 {
+        for who in 0..2 {
+            let fighter = &mut net.server.game.fighters[seats[who]];
+            fighter.body = State::at(spots[who]);
+            fighter.main = Some(sim::rifle::Weapon::new(sim::gun::Gun::Rifle));
+            fighter.slot = Slot::Main;
+            fighter.health = 100.0;
+            let way = spots[1 - who] - spots[who] - Vec3::Y * 18.0;
+            net.people[who].client.aim = Aim::towards(way);
+        }
+        net.wait(0.45 + turn as f64 * 0.0013);
+        for who in 0..2 {
+            net.server.game.fighters[seats[who]].health = 1.0;
+            net.people[who].shots.clear();
+        }
+        // By how much the first is later: more than a frame, either way.
+        let late = [6.0, 9.0, 14.0, 25.0][turn / 2 % 4] / 1000.0 * [1.0, -1.0][turn % 2];
+        let start = net.time + 0.15;
+        let at = [start + late, start];
+        let mut clicked = [false; 2];
+        while net.time < start + 0.35 {
+            net.frame(|who, me| {
+                if !clicked[who] && me.next_frame >= at[who] {
+                    clicked[who] = true;
+                    if me.screen.as_ref().unwrap().fighters[YOU].is_alive() {
+                        me.client.press_trigger();
+                        me.client.release_trigger();
+                    }
+                }
+                Keys::default()
+            });
+        }
+        let alive = seats.map(|seat| net.server.game.fighters[seat].is_alive());
+        assert_eq!(
+            alive,
+            [late < 0.0, late > 0.0],
+            "{pings:?} ms, {late} s later"
+        );
+        for who in 0..2 {
+            let shots = |who: usize, own: bool| {
+                let shots = net.people[who].shots.iter();
+                shots.filter(|s| (s.shooter == YOU) == own).count()
+            };
+            assert_eq!(shots(who, true), shots(1 - who, false), "{pings:?} {late}");
+        }
+    }
+}
+
+#[test]
+fn the_first_click_wins_when_the_other_is_closer() {
+    close_calls([90.0, 20.0]);
+}
+
+#[test]
+fn the_first_click_wins_when_the_other_is_further() {
+    close_calls([20.0, 90.0]);
 }

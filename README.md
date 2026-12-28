@@ -280,6 +280,18 @@ docker compose up -d --build
   place.
 - Hits count where you saw the enemy, up to 0.3 seconds back. In return, you can
   be hit just after reaching cover.
+- Whoever clicks first wins, whatever their ping. The server works out when each
+  player really clicked. If your shot would kill someone with a slower
+  connection, it waits until an earlier click of theirs would have arrived: about
+  half the difference between your pings, and never more than 50 ms. Two people
+  never kill each other with guns or knives.
+- Every shot you see yourself fire is heard by everyone, even if you had already
+  lost by then. It hurts nobody, and the death screen says how late it was.
+- Clicks are only known to the frame, so at 300 fps the order is certain from
+  about 3 ms apart, and at 60 fps from about 10 ms. Whoever is more than 50 ms
+  further from the server than their opponent can still lose close calls. The
+  server has to believe a player's clock within limits, so a modified game could
+  claim to have clicked a little earlier.
 - Bots fill empty places and take over for people who leave.
 - You pick a team after joining. *Change team* in the menu (Esc) switches later,
   before the next round. If the other team has no bot left to replace, you trade
@@ -305,8 +317,10 @@ docker compose up -d --build
     shots appear on the next frame.
   - `crew`: all bots of a game. `past`: where everyone was a moment ago.
     `awareness`: what a player could see or hear. `loose`: dropped guns.
+    `duel`: who wins when two people shoot at once.
 - `net/`: the server, a player's connection to it, and what they send. Contains
   no sockets except in `socket`, so tests can simulate bad connections.
+  `clock` works out when a player clicked.
 - `server/`: the dedicated server program.
 - `bridge/`: connects `sim` to Godot.
 - `game/`: the Godot project.

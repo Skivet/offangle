@@ -3,6 +3,7 @@
 
 use crate::arena::{Level, Spawn};
 use crate::body::{self, HEALTH, Part, Pose};
+use crate::duel::{Blow, Fallen, Held, LAST_SHOTS_SECONDS};
 use crate::grenade::{self, Gap, Grenade, Kind, Smoke};
 use crate::gun::Gun;
 use crate::loose::Loose;
@@ -158,6 +159,13 @@ pub struct Input {
     /// The moment of the game, at the start of the tick, in which this player
     /// sees everyone else. `None` is the present.
     pub sees: Option<f64>,
+    /// Shots of this tick were on the player's screen. If they turn out to be
+    /// dead already, everyone hears them all the same.
+    pub shown: bool,
+    /// How long ago the player really did all this, in seconds. Only the
+    /// server knows.
+    #[serde(skip)]
+    pub lead: f32,
 }
 
 impl Input {
@@ -327,6 +335,11 @@ pub struct Fighter {
     pub(crate) ready_at: f64,
     portal_ready_at: f64,
     knife_ready_at: f64,
+    /// Your last shot would have hit, but you had lost this many seconds
+    /// before it. Negative if it was in time but took too long to arrive.
+    pub late_by: Option<f32>,
+    #[serde(skip)]
+    pub(crate) fallen: Option<Fallen>,
 }
 
 impl Fighter {
@@ -368,6 +381,8 @@ impl Fighter {
             ready_at: 0.0,
             portal_ready_at: 0.0,
             knife_ready_at: 0.0,
+            late_by: None,
+            fallen: None,
         }
     }
 
@@ -390,6 +405,23 @@ impl Fighter {
             Slot::Pistol => Some(&mut self.pistol),
             _ => None,
         }
+    }
+
+    /// The gun that can still fire: the one in hand, or what the dead held for
+    /// shots that were on their screen.
+    fn firing(&self, input: &Input) -> Option<&Weapon> {
+        match &self.fallen {
+            _ if self.is_alive() => self.gun(),
+            Some(fallen) if input.shown => fallen.gun.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn firing_mut(&mut self) -> Option<&mut Weapon> {
+        if self.is_alive() {
+            return self.gun_mut();
+        }
+        self.fallen.as_mut()?.gun.as_mut()
     }
 
     /// How far bullets currently land from the aim, in degrees right and up.
@@ -517,6 +549,13 @@ pub struct Game {
     pub loose: Vec<Loose>,
     /// The latest of each person; only their team knows about them.
     pub marks: Vec<Mark>,
+    /// Kills that wait for an earlier shot of the victim. Players never hear
+    /// of them.
+    #[serde(skip)]
+    pub(crate) held: Vec<Held>,
+    /// Those that became certain in this tick, with who shot.
+    #[serde(skip)]
+    pub landed: Vec<(usize, Hit)>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -575,6 +614,8 @@ impl Game {
             next_id: 0,
             loose: Vec::new(),
             marks: Vec::new(),
+            held: Vec::new(),
+            landed: Vec::new(),
         };
         // Place them one at a time, so each keeps away from the ones before.
         for fighter in &mut game.fighters {
@@ -887,6 +928,7 @@ impl Game {
 
     /// Puts a fighter somewhere, as good as new.
     pub(crate) fn arrive(&mut self, who: usize, spawn: Spawn) {
+        self.held.retain(|h| h.blow.by != who && h.blow.who != who);
         let fighter = &mut self.fighters[who];
         fighter.body = State::at(spawn.pos);
         fighter.aim = Aim {
@@ -902,6 +944,8 @@ impl Game {
         fighter.kept = None;
         fighter.health = HEALTH;
         fighter.last_hurt = None;
+        fighter.late_by = None;
+        fighter.fallen = None;
         fighter.slot = Slot::Main;
         fighter.grenades = self.loadout;
         fighter.portals_left = self.portal_limit.unwrap_or(0);
@@ -982,18 +1026,40 @@ pub fn step_with(
     let mut next = game.clone();
     let mut shots = Vec::new();
     let mut advanced = vec![0.0f32; game.fighters.len()];
+    let mut swung = vec![0; game.fighters.len()];
+    next.landed.clear();
 
     for (fighter, input) in next.fighters.iter_mut().zip(inputs) {
         let clicked = input.trigger.is_none_or(|t| t.click_aim.is_some());
-        if let Some(gun) = fighter.gun_mut().filter(|_| clicked) {
+        if let Some(gun) = fighter.firing_mut().filter(|_| clicked) {
             gun.spent = false;
         }
     }
 
-    // Fire in the order the shots happen, so whoever shoots first wins.
-    while let Some((at, who)) = next_shot(&next, inputs, &advanced, dt) {
+    // Fire in the order the shots happen, so whoever shoots first wins. Knives
+    // are as fast as guns, and kills that waited come in between.
+    loop {
+        let shot = next_shot(&next, inputs, &advanced, dt);
+        let swing = next_swing(&next, inputs, &swung, dt);
+        let first = [shot.map(|s| s.0), swing.map(|s| s.0)];
+        let first = first.into_iter().flatten().fold(dt, f32::min);
+        if next
+            .next_due()
+            .is_some_and(|due| due <= game.time + first as f64)
+        {
+            next.settle_next();
+            continue;
+        }
+        if let Some((at, who, index)) = swing.filter(|s| shot.is_none_or(|shot| s.0 <= shot.0)) {
+            swung[who] = index + 1;
+            let press = &inputs[who].presses[index];
+            debug_assert_eq!(press.at, at);
+            act(world, tuning, game, &mut next, inputs, past, who, press, dt);
+            continue;
+        }
+        let Some((at, who)) = shot else { break };
         let sights = game.fighters[who].body.sights;
-        let gun = next.fighters[who].gun_mut().expect("only guns shoot");
+        let gun = next.fighters[who].firing_mut().expect("only guns shoot");
         gun.advance(tuning, sights, at - advanced[who]);
         advanced[who] = at;
         if gun.ammo == 0 {
@@ -1009,6 +1075,16 @@ pub fn step_with(
     }
     for (i, fighter) in next.fighters.iter_mut().enumerate() {
         let sights = game.fighters[i].body.sights;
+        let gone = |f: &Fallen| {
+            let other = inputs[i].presses.iter();
+            game.time > f.until || other.clone().any(|p| matches!(p.act, Act::Switch(_)))
+        };
+        if fighter.fallen.as_ref().is_some_and(gone) {
+            fighter.fallen = None;
+        }
+        if let Some(gun) = fighter.fallen.as_mut().and_then(|f| f.gun.as_mut()) {
+            gun.advance(tuning, sights, dt - advanced[i]);
+        }
         let (slot, done) = (fighter.slot, advanced[i]);
         let elapsed = |held| if slot == held { dt - done } else { dt };
         if let Some(main) = &mut fighter.main {
@@ -1035,7 +1111,8 @@ pub fn step_with(
         };
     }
     for who in 0..next.fighters.len() {
-        for press in inputs[who].presses.iter().filter(|p| p.at < dt) {
+        let presses = inputs[who].presses.iter().skip(swung[who]);
+        for press in presses.filter(|p| p.at < dt) {
             if next.fighters[who].is_alive() {
                 act(world, tuning, game, &mut next, inputs, past, who, press, dt);
             }
@@ -1052,15 +1129,11 @@ pub fn step_with(
 }
 
 fn next_shot(game: &Game, inputs: &[Input], advanced: &[f32], dt: f32) -> Option<(f32, usize)> {
-    let ready = game
-        .fighters
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.is_alive());
+    let ready = game.fighters.iter().enumerate();
     ready
         .filter_map(|(i, fighter)| {
             let trigger = inputs[i].trigger?;
-            let gun = fighter.gun()?;
+            let gun = fighter.firing(&inputs[i])?;
             if gun.spent && !gun.gun.stats().automatic {
                 return None;
             }
@@ -1073,6 +1146,25 @@ fn next_shot(game: &Game, inputs: &[Input], advanced: &[f32], dt: f32) -> Option
             let end = switched.map_or(dt, |p| p.at.min(dt));
             let ready = at < end && at <= trigger.until;
             ready.then_some((at, i))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The next cut with a knife, and which press it is. Only those that come
+/// before anything else a player does, such as taking the knife in hand.
+fn next_swing(
+    game: &Game,
+    inputs: &[Input],
+    swung: &[usize],
+    dt: f32,
+) -> Option<(f32, usize, usize)> {
+    let alive = game.fighters.iter().enumerate();
+    alive
+        .filter(|(_, f)| f.is_alive() && f.slot == Slot::Knife)
+        .filter_map(|(i, _)| {
+            let press = inputs[i].presses.get(swung[i])?;
+            let cuts = matches!(press.act, Act::Swing(_)) && press.at < dt;
+            cuts.then_some((press.at, i, swung[i]))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
@@ -1200,15 +1292,25 @@ fn act(
                         next.targets[i].hurt_by(damage, time);
                         (damage, !next.targets[i].is_up())
                     }
-                    Victim::Fighter(i) => hurt(
-                        next,
-                        who,
-                        i,
-                        damage,
-                        from,
-                        time,
-                        shop::reward(Slot::Knife, None),
-                    ),
+                    Victim::Fighter(i) => {
+                        let blow = Blow {
+                            by: who,
+                            who: i,
+                            hit: Hit {
+                                victim,
+                                part,
+                                damage: 0.0,
+                                killed: false,
+                            },
+                            damage,
+                            from,
+                            reward: shop::reward(Slot::Knife, None),
+                            slot: Slot::Knife,
+                            click: time - inputs[who].lead as f64,
+                            at: time,
+                        };
+                        next.land(blow, inputs[i].lead)
+                    }
                 };
                 Hit {
                     victim,
@@ -1388,13 +1490,15 @@ fn shoot(
         .or(inputs[who].aim_at(at))
         .map_or(next.fighters[who].aim, |aim| aim.turned(body.turn));
 
+    let click = time - inputs[who].lead as f64;
+    let late = !next.fighters[who].is_alive() || next.lost_before(who, click).is_some();
     let shooter = &mut next.fighters[who];
     let number = shooter.shots_fired;
     let seed = shooter.seed;
     shooter.shots_fired += 1;
     let from = body.eye();
     let slot = shooter.slot;
-    let weapon = shooter.gun_mut().expect("only guns shoot");
+    let weapon = shooter.firing_mut().expect("only guns shoot");
     let gun = weapon.gun;
     let dir = weapon.fire(tuning, &body, aim, seed, number);
     let fan = weapon.fan(dir, seed, number);
@@ -1406,9 +1510,32 @@ fn shoot(
     for (pellet, dir) in fan.into_iter().enumerate() {
         let pierce = gun.stats().pierce;
         let (path, wood) = game.space(world).bullet(from, dir, MAX_RANGE, pierce);
-        let (legs, hit) = strike(
-            next, past, &bodies, who, slot, gun, path.legs, &wood, dir, time,
+        let path_end = path.legs.last().map(|l| l.to);
+        let blow = Blow {
+            by: who,
+            who,
+            hit: Hit {
+                victim: Victim::Fighter(who),
+                part: Part::Chest,
+                damage: 0.0,
+                killed: false,
+            },
+            damage: 0.0,
+            from,
+            reward: shop::reward(slot, Some(gun)),
+            slot,
+            click,
+            at: time,
+        };
+        let harmless = past.harmless || late;
+        let (legs, mut hit) = strike(
+            next, inputs, &bodies, blow, harmless, gun, path.legs, &wood, dir,
         );
+        // Everyone hears it and sees where it went, but it hurts nobody.
+        if late && hit.take().is_some() {
+            next.note_late(who, click);
+        }
+        let stopped = legs.last().map(|l| l.to) != path_end;
         shots.push(Shot {
             shooter: who,
             number,
@@ -1416,11 +1543,7 @@ fn shoot(
             pellet: pellet as u8,
             aim,
             legs,
-            normal: if hit.is_some() {
-                Vec3::ZERO
-            } else {
-                path.normal
-            },
+            normal: if stopped { Vec3::ZERO } else { path.normal },
             hit,
         });
     }
@@ -1431,16 +1554,16 @@ fn shoot(
 #[allow(clippy::too_many_arguments)]
 fn strike(
     next: &mut Game,
-    past: &Past,
+    inputs: &[Input],
     bodies: &[(Victim, Pose)],
-    who: usize,
-    slot: Slot,
+    blow: Blow,
+    harmless: bool,
     gun: Gun,
     path: Vec<Leg>,
     wood: &Wood,
     dir: Vec3,
-    time: f64,
 ) -> (Vec<Leg>, Option<Hit>) {
+    let (who, time) = (blow.by, blow.at);
     // Another bullet of the same shot may have been faster.
     let stands = |victim: Victim| match victim {
         Victim::Target(i) => next.targets[i].is_up(),
@@ -1476,15 +1599,24 @@ fn strike(
         let travelled = travelled + distance;
         let base = gun.damage_at(travelled) * wood.left_at(travelled) * head;
         let (damage, killed) = match victim {
-            _ if past.harmless => (0.0, false),
+            _ if harmless => (0.0, false),
             Victim::Target(i) => {
                 let damage = next.targets[i].hurt(part, base, time);
                 (damage, !next.targets[i].is_up())
             }
             Victim::Fighter(i) => {
-                let damage = base * part.damage_scale();
-                let reward = shop::reward(slot, Some(gun));
-                hurt(next, who, i, damage, leg.from, time, reward)
+                let blow = Blow {
+                    who: i,
+                    hit: Hit {
+                        victim,
+                        part,
+                        ..blow.hit
+                    },
+                    damage: base * part.damage_scale(),
+                    from: leg.from,
+                    ..blow
+                };
+                next.land(blow, inputs[i].lead)
             }
         };
         let hit = Hit {
@@ -1520,6 +1652,11 @@ pub(crate) fn hurt(
         return (damage, false);
     }
     victim.deaths += 1;
+    victim.fallen = Some(Fallen {
+        gun: victim.gun().cloned(),
+        click: None,
+        until: time + LAST_SHOTS_SECONDS,
+    });
     victim.respawn_at = if no_respawn {
         f64::INFINITY
     } else {

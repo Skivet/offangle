@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sim::crew::Intel;
-use sim::game::Input;
+use sim::game::{Hit, Input};
 use sim::{Game, Map, Shot};
 
 /// Different builds don't understand each other.
@@ -38,6 +38,7 @@ pub enum FromPlayer {
         /// The number of the first input; the others follow it.
         first: u32,
         inputs: Vec<Input>,
+        times: Times,
     },
     Bye {
         session: u64,
@@ -50,6 +51,25 @@ pub enum FromPlayer {
         team: bool,
         text: String,
     },
+}
+
+/// Tells the server when a player did something, all in seconds.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Times {
+    /// What the player's clock shows.
+    pub now: f64,
+    /// How long they have had the latest snapshot.
+    pub kept: f32,
+    /// How long ago the last of the inputs ended. Slightly negative at low
+    /// frame rates, where clicks are known less exactly.
+    pub age: f32,
+}
+
+impl Times {
+    pub fn is_sane(&self) -> bool {
+        let kept = (0.0..1.0).contains(&self.kept);
+        self.now.is_finite() && kept && (-0.1..1.0).contains(&self.age)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -102,6 +122,8 @@ pub struct Snapshot {
     pub game: Game,
     /// Shots since the last snapshot the player confirmed, with their tick.
     pub shots: Vec<(u32, Shot)>,
+    /// The same for kills that were only certain some time after the shot.
+    pub landed: Vec<(u32, (usize, Hit))>,
     /// The number of the last chat message received from this player.
     pub said: u32,
     /// What was said in the last seconds.

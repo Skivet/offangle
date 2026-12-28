@@ -66,6 +66,8 @@ pub struct Client {
     pin_strength: f32,
     /// Your shots in the unfinished tick, as of the last frame.
     shots_ahead: u32,
+    /// Shots of this tick are on screen.
+    shown: bool,
     next_shot: Vec<u32>,
     /// The bots, unless a server runs them or there are none.
     crew: Option<Crew>,
@@ -212,6 +214,7 @@ impl Client {
             pin: [false; 2],
             pin_strength: 1.0,
             shots_ahead: 0,
+            shown: false,
             next_shot: vec![0; game.fighters.len()],
             crew,
             watching: false,
@@ -377,13 +380,15 @@ impl Client {
             let (game, shots) = self.run(&inputs, TICK);
             self.game = game;
             self.obey_calls();
-            if let Some(online) = &mut self.online {
-                online.finished.push(inputs[YOU].clone());
-            }
             self.measure_stop(&inputs[YOU].movement);
             #[cfg(test)]
             self.confirmed.extend(shots.iter().cloned());
-            self.keep_new(&shots, &mut new_shots);
+            self.show(&shots, &mut new_shots);
+            let shown = std::mem::take(&mut self.shown);
+            if let Some(online) = &mut self.online {
+                let input = inputs[YOU].clone();
+                online.finished.push(Input { shown, ..input });
+            }
 
             self.leftover -= TICK;
             self.jump_pressed = false;
@@ -404,7 +409,7 @@ impl Client {
 
         let inputs = self.inputs(keys);
         let (now, shots) = self.run(&inputs, self.leftover);
-        self.keep_new(&shots, &mut new_shots);
+        self.show(&shots, &mut new_shots);
         let fired = |game: &Game| game.fighters[YOU].shots_fired;
         self.shots_ahead = fired(&now) - fired(&self.game);
         let slot = now.fighters[YOU].slot;
@@ -503,6 +508,17 @@ impl Client {
         after.body.pos - before.body.pos
     }
 
+    fn show(&mut self, shots: &[Shot], new_shots: &mut Vec<Shot>) {
+        let before = new_shots.len();
+        self.keep_new(shots, new_shots);
+        self.shown |= new_shots[before..].iter().any(|s| s.shooter == YOU);
+    }
+
+    /// Time that isn't part of a finished tick yet.
+    pub fn leftover(&self) -> f32 {
+        self.leftover
+    }
+
     fn keep_new(&mut self, shots: &[Shot], new_shots: &mut Vec<Shot>) {
         for shot in shots {
             let next = &mut self.next_shot[shot.shooter];
@@ -548,6 +564,7 @@ impl Client {
             presses: self.presses.clone(),
             aims: self.aims.clone(),
             sees: self.online.as_ref().map(|o| o.view - self.leftover as f64),
+            ..Input::default()
         }
     }
 

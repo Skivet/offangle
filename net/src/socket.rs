@@ -38,7 +38,9 @@ pub fn serve(socket: &UdpSocket, server: &mut Server, stop: &AtomicBool) -> io::
             }
             socket.set_read_timeout(Some(left))?;
             if let Some((size, from)) = read(socket, &mut buffer) {
-                server.receive(from, &buffer[..size]);
+                let left = next.saturating_duration_since(Instant::now());
+                let since = tick.saturating_sub(left).as_secs_f64();
+                server.receive(from, &buffer[..size], since);
             }
         }
         server.advance();

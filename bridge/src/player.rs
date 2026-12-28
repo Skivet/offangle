@@ -826,6 +826,8 @@ impl Player {
                     "deaths" => f.deaths,
                     "protected" => f.is_protected(time),
                     "respawn_in" => f.respawn_at - time,
+                    // Milliseconds, or 0 if there was no such shot.
+                    "late_by" => f.late_by.map_or(0.0, |late| late * 1000.0),
                     "position" => to_meters(pose.feet),
                     // Dead, and what they held lies on the ground.
                     "empty" => !f.is_alive() && match f.slot {

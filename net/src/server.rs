@@ -1,9 +1,11 @@
 //! Runs the real game and decides everything that matters.
 
+use crate::clock::Clock;
 use crate::delta;
 use crate::protocol::*;
 use sim::crew::Crew;
-use sim::game::{Act, Input, Press, Trigger, step_with};
+use sim::duel;
+use sim::game::{Act, Hit, Input, Press, Trigger, step_with};
 use sim::past::Past;
 use sim::rounds::{Bomb, Phase};
 use sim::{BotSkill, Game, Level, Map, Shot, TICK, TICK_RATE, Tuning, Vec3};
@@ -68,6 +70,8 @@ const MAX_HELLOS: u32 = 32;
 const LOOK_EVERY: u32 = 4;
 /// Enemies stay known for this long after they were last in sight.
 const KNOWN_TICKS: u32 = TICK_RATE / 2;
+/// No click is believed to be older than this, in seconds.
+const MAX_LEAD: f64 = 0.25;
 
 struct Peer {
     address: SocketAddr,
@@ -81,7 +85,13 @@ struct Peer {
     moves: u32,
     moved_at: u32,
     name: String,
-    waiting: BTreeMap<u32, Input>,
+    /// Inputs to come, and when the player made them, by their clock.
+    waiting: BTreeMap<u32, (Input, f64)>,
+    clock: Clock,
+    /// How long ago the inputs used now were made.
+    lead: f32,
+    /// When the oldest rescued click was made.
+    rescued_at: Option<f64>,
     /// The number of the input for the next tick, once they started.
     next: Option<u32>,
     last: Input,
@@ -134,6 +144,8 @@ pub struct Server {
     peers: Vec<Peer>,
     /// Shots of the last moments, with their tick.
     shots: VecDeque<(u32, Shot)>,
+    /// Kills that became certain after the shot, and when.
+    landed: Vec<(u32, (usize, Hit))>,
     chat: VecDeque<Said>,
     lines: u32,
     secret: RandomState,
@@ -183,6 +195,7 @@ impl Server {
             seed,
             peers: Vec::new(),
             shots: VecDeque::new(),
+            landed: Vec::new(),
             chat: VecDeque::new(),
             lines: 0,
             secret: RandomState::new(),
@@ -210,7 +223,8 @@ impl Server {
         self.outgoing.push((address, pack(message)));
     }
 
-    pub fn receive(&mut self, address: SocketAddr, bytes: &[u8]) {
+    /// Takes a packet that came `since` seconds after the last tick.
+    pub fn receive(&mut self, address: SocketAddr, bytes: &[u8], since: f64) {
         let Some(message) = unpack::<FromPlayer>(bytes) else {
             return;
         };
@@ -231,10 +245,12 @@ impl Server {
                 have,
                 first,
                 inputs,
+                times,
             } => {
+                let at = (self.tick as f64 - 1.0) * TICK as f64 + since;
                 let known = |p: &&mut Peer| p.address == address && p.session == session;
                 match self.peers.iter_mut().find(known) {
-                    Some(peer) => peer.listen(self.tick, have, first, inputs),
+                    Some(peer) => peer.listen(self.tick, at, have, first, inputs, times),
                     None => self.send(address, &FromServer::Refused(Refusal::Closed)),
                 }
             }
@@ -352,6 +368,9 @@ impl Server {
             moved_at: 0,
             name,
             waiting: BTreeMap::new(),
+            clock: Clock::default(),
+            lead: 0.0,
+            rescued_at: None,
             next: None,
             last: Input::default(),
             missed: Vec::new(),
@@ -488,7 +507,7 @@ impl Server {
         self.hellos = 0;
         let mut people = vec![Input::default(); self.game.fighters.len()];
         for peer in &mut self.peers {
-            people[peer.seat] = peer.next_input(&self.game);
+            people[peer.seat] = peer.next_input(&self.game, self.tick);
             for press in &people[peer.seat].presses {
                 match press.act {
                     Act::Call(site) => {
@@ -510,6 +529,8 @@ impl Server {
             self.game = game;
             self.game.end_tick(&self.level);
             self.shots.extend(shots.into_iter().map(|s| (self.tick, s)));
+            let landed = self.game.landed.iter();
+            self.landed.extend(landed.map(|hit| (self.tick, *hit)));
             self.think();
         } else if self.tick - *self.over_since.get_or_insert(self.tick) > PAUSE_AFTER_MATCH {
             self.start_match();
@@ -517,6 +538,7 @@ impl Server {
         self.change_teams();
         let oldest = self.tick.saturating_sub(KEPT as u32);
         self.shots.retain(|(tick, _)| *tick >= oldest);
+        self.landed.retain(|(tick, _)| *tick >= oldest);
         let now = self.tick;
         self.chat.retain(|said| now - said.at < CHAT_TICKS);
 
@@ -541,6 +563,7 @@ impl Server {
         self.match_number += 1;
         self.over_since = None;
         self.shots.clear();
+        self.landed.clear();
         self.past = Past::new();
         (self.map, self.level, self.game, self.crew) = new_game(&self.settings, self.seed);
         for peer in &self.peers {
@@ -636,6 +659,7 @@ impl Server {
         let seat = peer.seat;
         // They have everything up to and including `have`.
         let missed = self.shots.iter().filter(|(tick, _)| *tick > peer.have);
+        let landed = self.landed.iter().filter(|(tick, _)| *tick > peer.have);
         let snapshot = Snapshot {
             match_number: self.match_number,
             map: self.map,
@@ -647,6 +671,9 @@ impl Server {
             intel: self.crew.intel(seat, &self.level, &self.game).seen_by(seat),
             game: self.view_of(peer),
             shots: missed.map(|(tick, s)| (*tick, s.seen_by(seat))).collect(),
+            landed: landed
+                .map(|(tick, hit)| (*tick, duel::seen_by(hit, seat)))
+                .collect(),
             said: peer.said,
             chat: self.chat_for(peer),
         };
@@ -719,15 +746,25 @@ impl Peer {
         self.last = Input::default();
         self.missed.clear();
         self.rescued = Input::default();
+        self.rescued_at = None;
         self.known_until.fill(0);
         self.bomb_until = 0;
         self.seen_guns.clear();
     }
 
-    fn listen(&mut self, now: u32, have: u32, first: u32, inputs: Vec<Input>) {
+    /// Takes inputs that arrived `at`, in seconds since the server started.
+    fn listen(
+        &mut self,
+        now: u32,
+        at: f64,
+        have: u32,
+        first: u32,
+        inputs: Vec<Input>,
+        times: Times,
+    ) {
         self.packets += 1;
         let too_many = self.packets > MAX_PACKETS_WAITING || inputs.len() > MAX_REPEATS;
-        if too_many || !inputs.iter().all(Input::is_sane) {
+        if too_many || !times.is_sane() || !inputs.iter().all(Input::is_sane) {
             return;
         }
         self.heard = now;
@@ -736,22 +773,29 @@ impl Peer {
             let round_trip = (now - have) as f32 * TICK * 1000.0;
             self.ping += (round_trip - self.ping) * 0.05;
         }
+        if have > 0 && have < now {
+            let sent = have as f64 * TICK as f64;
+            self.clock.measure(at, times.now, sent, times.kept as f64);
+        }
         if self.have < self.moved_at {
             return;
         }
         let count = inputs.len() as u32;
         for (number, input) in (first..first.saturating_add(count)).zip(inputs) {
+            // When this input began.
+            let later = (first + count - number) as f64 * TICK as f64;
+            let made = times.now - times.age as f64 - later;
             match self.next {
                 // Too late, but a click must not get lost.
                 Some(next) if number < next => {
                     // Inputs arrive several times; count each click once.
                     if let Some(index) = self.missed.iter().position(|m| *m == number) {
                         self.missed.remove(index);
-                        self.rescue(input);
+                        self.rescue(input, made);
                     }
                 }
                 _ => {
-                    self.waiting.entry(number).or_insert(input);
+                    self.waiting.entry(number).or_insert((input, made));
                 }
             }
         }
@@ -760,7 +804,11 @@ impl Peer {
         }
     }
 
-    fn rescue(&mut self, late: Input) {
+    fn rescue(&mut self, late: Input, made: f64) {
+        if let Some(click) = late.trigger.filter(|t| t.click_aim.is_some()) {
+            self.rescued_at.get_or_insert(made + click.from as f64);
+        }
+        self.rescued.shown |= late.shown;
         let presses = late.presses.iter().map(|p| Press { at: 0.0, ..*p });
         self.rescued.presses.extend(presses);
         let clicked = late.trigger.filter(|t| t.click_aim.is_some());
@@ -770,10 +818,15 @@ impl Peer {
     }
 
     /// Adds rescued clicks to the input that is about to be used.
-    fn with_rescued(&mut self, mut input: Input) -> Input {
+    fn with_rescued(&mut self, mut input: Input, tick: u32) -> Input {
+        if let Some(made) = self.rescued_at.take() {
+            self.lead_at(tick, made);
+        }
+        input.lead = self.lead;
         let rescued = std::mem::take(&mut self.rescued);
         input.presses.splice(0..0, rescued.presses);
         input.reload |= rescued.reload;
+        input.shown |= rescued.shown;
         input.movement.jump_pressed |= rescued.movement.jump_pressed;
         if let Some(click) = rescued.trigger {
             let until = input.trigger.map_or(0.0, |t| t.until);
@@ -786,14 +839,22 @@ impl Peer {
         input
     }
 
+    /// Works out how long before this tick something was done.
+    fn lead_at(&mut self, tick: u32, made: f64) {
+        if let Some(made) = self.clock.here(made) {
+            let lead = tick as f64 * TICK as f64 - made;
+            self.lead = lead.clamp(0.0, MAX_LEAD) as f32;
+        }
+    }
+
     /// The input for this tick. If it hasn't arrived, the last one goes on.
-    fn next_input(&mut self, game: &Game) -> Input {
+    fn next_input(&mut self, game: &Game, tick: u32) -> Input {
         self.packets = self.packets.saturating_sub(2);
         let Some(next) = self.next else {
             // Begin with a small reserve.
             if self.waiting.len() >= 3 {
                 self.next = self.waiting.keys().next().copied();
-                return self.next_input(game);
+                return self.next_input(game, tick);
             }
             return Input {
                 aims: vec![(0.0, game.fighters[self.seat].aim)],
@@ -803,7 +864,8 @@ impl Peer {
         self.next = Some(next.wrapping_add(1));
         let newest = self.waiting.keys().last();
         self.early = newest.map_or(self.early.min(0) - 1, |n| (*n).saturating_sub(next) as i32);
-        if let Some(input) = self.waiting.remove(&next) {
+        if let Some((input, made)) = self.waiting.remove(&next) {
+            self.lead_at(tick, made);
             self.last = Input {
                 presses: Vec::new(),
                 reload: false,
@@ -814,7 +876,7 @@ impl Peer {
                 (trigger.from, trigger.click_aim) = (0.0, None);
             }
             self.last.movement.jump_pressed = false;
-            return self.with_rescued(input);
+            return self.with_rescued(input, tick);
         }
         self.missed.push(next);
         if self.missed.len() > 32 {
@@ -828,6 +890,6 @@ impl Peer {
             self.last.movement.side = 0.0;
         }
         self.last.sees = self.last.sees.map(|t| t + TICK as f64);
-        self.with_rescued(input)
+        self.with_rescued(input, tick)
     }
 }

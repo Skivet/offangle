@@ -7,6 +7,7 @@
 //! `Server` and `Link` do no I/O themselves; packets go in and out as bytes.
 //! That lets tests put them on a simulated bad connection.
 
+mod clock;
 pub mod delta;
 pub mod link;
 pub mod pace;
