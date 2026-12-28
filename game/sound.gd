@@ -24,7 +24,7 @@ func _ready() -> void:
 	# Many sounds at once get quieter together instead of crackling. Unlike a
 	# limiter, this adds no delay.
 	var squeeze := AudioEffectCompressor.new()
-	squeeze.threshold = -5.0
+	squeeze.threshold = -2.0
 	squeeze.ratio = 20.0
 	squeeze.attack_us = 20.0
 	squeeze.release_ms = 120.0
