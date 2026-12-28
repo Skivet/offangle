@@ -145,8 +145,8 @@ Set `config/version` in `game/project.godot`, commit, then tag it:
 git tag v0.1.0 && git push github v0.1.0
 ```
 
-`.github/workflows/build.yml` tests and packs the game for all three systems and
-starts each package once before publishing it. Versions below 1.0 are marked as
+`.github/workflows/build.yml` tests and packs the game, and starts each package
+once before publishing it. The Mac version follows when GitHub has a Mac free. Versions below 1.0 are marked as
 pre-releases.
 
 ## License

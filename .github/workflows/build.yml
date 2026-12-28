@@ -23,7 +23,6 @@ jobs:
           # An old Linux, so that the game runs on others at least as new.
           - { system: linux, runner: ubuntu-22.04 }
           - { system: windows, runner: windows-latest }
-          - { system: macos, runner: macos-latest }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     defaults:
@@ -47,11 +46,6 @@ jobs:
               # Without this, players need Microsoft's C++ runtime.
               RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked -p bridge
               cp target/release/bridge.dll out/ ;;
-            macos)
-              rustup target add aarch64-apple-darwin x86_64-apple-darwin
-              export MACOSX_DEPLOYMENT_TARGET=11.0
-              cargo build --release --locked -p bridge --target aarch64-apple-darwin --target x86_64-apple-darwin
-              lipo -create target/{aarch64,x86_64}-apple-darwin/release/libbridge.dylib -output out/libbridge.dylib ;;
           esac
           cargo run --release --locked -p net --example fingerprint | tee out/fingerprint-${{ matrix.system }}.txt
       - uses: actions/upload-artifact@v7
@@ -88,22 +82,9 @@ jobs:
           key: godot-${{ env.GODOT }}
       - name: Get Godot
         if: steps.godot.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/godot && cd ~/godot
-          from=https://github.com/godotengine/godot/releases/download/$GODOT
-          curl -fsSLO $from/SHA512-SUMS.txt
-          for file in Godot_v${GODOT}_linux.x86_64.zip Godot_v${GODOT}_export_templates.tpz; do
-            curl -fsSLO $from/$file
-            grep " $file\$" SHA512-SUMS.txt | sha512sum -c
-            unzip -q $file && rm $file
-          done
-          mv Godot_v${GODOT}_linux.x86_64 godot
-          cd templates && ls | grep -vxE "linux_release.x86_64|windows_release_x86_64.exe|macos.zip|version.txt" | xargs -d '\n' rm -rf
-          for file in LICENSE COPYRIGHT; do
-            curl -fsSL -o ~/godot/$file.txt https://raw.githubusercontent.com/godotengine/godot/$GODOT/$file.txt
-          done
+        run: bash release/get_godot.sh ~/godot
       - name: Export
-        run: bash release/export.sh ~/godot libraries
+        run: bash release/export.sh ~/godot libraries linux windows
       - uses: actions/upload-artifact@v7
         with:
           name: packages
@@ -120,7 +101,6 @@ jobs:
         include:
           - { system: linux, runner: ubuntu-22.04 }
           - { system: windows, runner: windows-latest }
-          - { system: macos, runner: macos-latest }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     defaults:
@@ -153,3 +133,88 @@ jobs:
         run: |
           case $GITHUB_REF_NAME in v0.*) early=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --title "Offangle ${GITHUB_REF_NAME#v}" --notes-file release/NOTES.md $early
+
+  # GitHub has few Mac machines, and waiting for one can take hours. So this
+  # only happens for releases or when started by hand, and nothing waits for it.
+  mac:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test
+        run: cargo test --locked -p sim -p net
+      - name: Build
+        run: |
+          mkdir out
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          cargo build --release --locked -p bridge --target aarch64-apple-darwin --target x86_64-apple-darwin
+          lipo -create target/{aarch64,x86_64}-apple-darwin/release/libbridge.dylib -output out/libbridge.dylib
+          cargo run --release --locked -p net --example fingerprint | tee out/fingerprint-macos.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-library
+          path: out
+          if-no-files-found: error
+
+  mac-package:
+    needs: [mac, rust]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "*library*"
+          path: libraries
+          merge-multiple: true
+      - name: Compare the systems
+        run: test "$(grep -h rules libraries/fingerprint-*.txt | sort -u | wc -l)" = 1
+      - uses: actions/cache@v5
+        id: godot
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT }}
+      - name: Get Godot
+        if: steps.godot.outputs.cache-hit != 'true'
+        run: bash release/get_godot.sh ~/godot
+      - name: Export
+        run: bash release/export.sh ~/godot libraries macos
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-package
+          path: dist
+          if-no-files-found: error
+
+  mac-start:
+    needs: mac-package
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-package
+          path: dist
+      - run: bash release/start.sh macos
+
+  mac-release:
+    needs: [mac-start, release]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-package
+          path: dist
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/Offangle-macos.zip

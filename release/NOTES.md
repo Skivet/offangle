@@ -6,7 +6,7 @@ Early test version. Everyone, including the server, needs this same version.
 about an unknown publisher, because the game isn't signed: choose *More info*,
 then *Run anyway*.
 
-**Mac:** unpack `Offangle-macos.zip` and move Offangle to Applications. macOS
+**Mac:** this one can appear a few hours after the others. Unpack `Offangle-macos.zip` and move Offangle to Applications. macOS
 blocks it the first time, because the game isn't signed: try to open it once,
 then go to *System Settings → Privacy & Security* and choose *Open Anyway*.
 
