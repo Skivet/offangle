@@ -52,6 +52,12 @@ const int MAX_BOXES = 96;
 uniform int box_count = 0;
 uniform vec4 box_low[MAX_BOXES];
 uniform vec4 box_high[MAX_BOXES];
+// Boxes that stand together form a group. A ray that misses the space around
+// one skips its boxes. w is the first box, and the one after the last.
+const int MAX_GROUPS = 32;
+uniform int group_count = 0;
+uniform vec4 group_low[MAX_GROUPS];
+uniform vec4 group_high[MAX_GROUPS];
 // Ramps are the boxes after the others, each cut by a plane.
 const int MAX_RAMPS = 12;
 uniform int ramp_count = 0;
@@ -145,16 +151,27 @@ vec3 mirror(vec3 from, vec3 dir, float blur) {
 	float nearest = 1000.0;
 	int found = -1;
 	vec3 entry = vec3(0.0);
-	for (int i = 0; i < box_count; i++) {
-		vec3 a = (box_low[i].xyz - from) * inverse;
-		vec3 b = (box_high[i].xyz - from) * inverse;
-		vec3 low = min(a, b);
-		vec3 high = max(a, b);
-		float enter = max(low.x, max(low.y, low.z));
-		if (enter > 0.0 && enter < nearest && enter < min(high.x, min(high.y, high.z))) {
-			nearest = enter;
-			found = i;
-			entry = low;
+	for (int g = 0; g < group_count; g++) {
+		vec3 near_side = (group_low[g].xyz - from) * inverse;
+		vec3 far_side = (group_high[g].xyz - from) * inverse;
+		vec3 first = min(near_side, far_side);
+		vec3 last = max(near_side, far_side);
+		float arrive = max(max(first.x, 0.0), max(first.y, first.z));
+		if (arrive > min(nearest, min(last.x, min(last.y, last.z)))) {
+			continue;
+		}
+		int end = int(group_high[g].w);
+		for (int i = int(group_low[g].w); i < end; i++) {
+			vec3 a = (box_low[i].xyz - from) * inverse;
+			vec3 b = (box_high[i].xyz - from) * inverse;
+			vec3 low = min(a, b);
+			vec3 high = max(a, b);
+			float enter = max(low.x, max(low.y, low.z));
+			if (enter > 0.0 && enter < nearest && enter < min(high.x, min(high.y, high.z))) {
+				nearest = enter;
+				found = i;
+				entry = low;
+			}
 		}
 	}
 	for (int i = 0; i < ramp_count; i++) {

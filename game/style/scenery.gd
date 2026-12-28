@@ -25,6 +25,8 @@ const SPACING := 3.4
 ## As in world.gdshader.
 const MAX_MIRRORED := 96
 const MAX_RAMPS := 12
+const MAX_GROUPS := 32
+const GROUP_SIZE := 6
 
 @onready var player: Player = $"../Player"
 
@@ -95,7 +97,7 @@ func _apply_quality() -> void:
 	air.glow_enabled = values.glow
 	air.ssao_enabled = values.shading > 0
 	RenderingServer.environment_set_ssao_quality(
-			RenderingServer.ENV_SSAO_QUALITY_LOW if values.shading < 2 else RenderingServer.ENV_SSAO_QUALITY_HIGH,
+			RenderingServer.ENV_SSAO_QUALITY_LOW if values.shading < 2 else RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
 			true, 0.5, 2, 40.0, 90.0)
 	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096, 4096][values.shadows], true)
 	RenderingServer.directional_soft_shadow_filter_set_quality([
@@ -209,17 +211,31 @@ func _give_mirror(surface: ShaderMaterial, boxes: Array) -> void:
 	var low := PackedVector4Array()
 	var high := PackedVector4Array()
 	var cuts := PackedVector4Array()
-	for ramps: bool in [false, true]:
-		for i in boxes.size():
+	# The floor doesn't mirror itself.
+	var seen := range(boxes.size()).filter(func(i: int) -> bool: return boxes[i].end.y >= 0.1)
+	var ramps := seen.filter(func(i: int) -> bool: return slopes[i] != Vector4.ZERO).slice(0, MAX_RAMPS)
+	var others := seen.filter(func(i: int) -> bool: return slopes[i] == Vector4.ZERO).slice(0, MAX_MIRRORED - ramps.size())
+	var groups: Array[Array] = []
+	_group(boxes, others, groups)
+	var group_low := PackedVector4Array()
+	var group_high := PackedVector4Array()
+	for group in groups + [ramps]:
+		var around: AABB = boxes[group[0]] if group else AABB()
+		var first := low.size()
+		for i: int in group:
 			var box: AABB = boxes[i]
-			var is_ramp := slopes[i] != Vector4.ZERO
-			# The floor doesn't mirror itself.
-			if box.end.y < 0.1 or is_ramp != ramps or low.size() == MAX_MIRRORED or cuts.size() == MAX_RAMPS:
-				continue
+			around = around.merge(box)
 			low.append(Vector4(box.position.x, box.position.y, box.position.z, looks[i].r * 4.0))
 			high.append(Vector4(box.end.x, box.end.y, box.end.z, looks[i].g))
-			if is_ramp:
+			if slopes[i] != Vector4.ZERO:
 				cuts.append(slopes[i])
+		group_low.append(Vector4(around.position.x, around.position.y, around.position.z, first))
+		group_high.append(Vector4(around.end.x, around.end.y, around.end.z, low.size()))
+	surface.set_shader_parameter("group_count", groups.size())
+	group_low.resize(MAX_GROUPS)
+	group_high.resize(MAX_GROUPS)
+	surface.set_shader_parameter("group_low", group_low)
+	surface.set_shader_parameter("group_high", group_high)
 	surface.set_shader_parameter("box_count", low.size() - cuts.size())
 	surface.set_shader_parameter("ramp_count", cuts.size())
 	low.resize(MAX_MIRRORED)
@@ -228,6 +244,22 @@ func _give_mirror(surface: ShaderMaterial, boxes: Array) -> void:
 	surface.set_shader_parameter("box_low", low)
 	surface.set_shader_parameter("box_high", high)
 	surface.set_shader_parameter("ramp_slope", cuts)
+
+
+## Halves the boxes where they are spread the most until each group is small.
+func _group(boxes: Array, which: Array, groups: Array[Array]) -> void:
+	if which.size() <= GROUP_SIZE:
+		if which:
+			groups.append(which)
+		return
+	var centers := AABB(boxes[which[0]].get_center(), Vector3.ZERO)
+	for i: int in which:
+		centers = centers.expand(boxes[i].get_center())
+	var axis := centers.get_longest_axis_index()
+	which.sort_custom(func(a: int, b: int) -> bool: return boxes[a].get_center()[axis] < boxes[b].get_center()[axis])
+	var half := which.size() / 2
+	_group(boxes, which.slice(0, half), groups)
+	_group(boxes, which.slice(half), groups)
 
 
 ## Room in front of the wall, and wall behind it.
