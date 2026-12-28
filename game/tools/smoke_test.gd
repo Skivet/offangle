@@ -513,7 +513,9 @@ func _shop() -> void:
 	# As from the menu, where the practice range is already running.
 	menu.play(player.start_practice)
 	await _seconds(0.3)
+	var asked := Time.get_ticks_msec()
 	menu.play(player.start_rounds.bind(5, 4, true, false))
+	_check("a new map is there within a second", Time.get_ticks_msec() - asked < 1000)
 	var shop: Control = root.get_node("Main/Hud").shop
 	await _seconds(1.0)
 	_check("the shop opens by itself with 800 points", shop.visible and player.get_points() == 800)

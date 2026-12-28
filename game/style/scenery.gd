@@ -28,6 +28,14 @@ const MAX_RAMPS := 12
 
 @onready var player: Player = $"../Player"
 
+## What the pieces are made of. Godot reads a shape back from the graphics card,
+## which takes long while the card is busy, so each is only read once.
+var box_shape := BoxMesh.new().get_mesh_arrays()
+var quad_shape := QuadMesh.new().get_mesh_arrays()
+var lantern_shape := Style._ball(0.13).get_mesh_arrays()
+var tank_shape := _cylinder(0.95, 0.95, 1.7)
+var lid_shape := _cylinder(0.1, 1.05, 0.45)
+
 ## Portals cut holes in these, see portals.gd.
 var wall_materials: Array[ShaderMaterial] = []
 var pieces: Node3D
@@ -169,7 +177,6 @@ func _dress_walls() -> void:
 			_billboards(box, luck)
 	surface.set_shader_parameter("fronts", ImageTexture.create_from_image(fronts))
 	for color: Color in by_color:
-		var tool: SurfaceTool = by_color[color]
 		var material := ShaderMaterial.new()
 		material.shader = WALL_PIECE
 		material.set_shader_parameter("color", color)
@@ -178,18 +185,17 @@ func _dress_walls() -> void:
 		material.set_shader_parameter("light_out", 1.25 if color in NEON or color in LANTERN or color == RED else 0.0)
 		wall_materials.append(material)
 		var part := MeshInstance3D.new()
-		part.mesh = tool.commit()
+		part.mesh = by_color[color].finish()
 		part.material_override = material
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		pieces.add_child(part)
 	for color: Color in halos:
-		var tool: SurfaceTool = halos[color]
 		var material := ShaderMaterial.new()
 		material.shader = HALO
 		material.set_shader_parameter("color", color)
 		wall_materials.append(material)
 		var part := MeshInstance3D.new()
-		part.mesh = tool.commit()
+		part.mesh = halos[color].finish()
 		part.material_override = material
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		pieces.add_child(part)
@@ -245,15 +251,24 @@ func _area_color(at: Vector3) -> Color:
 	return NEON[0 if x > 319.0 else 1 if x < -319.0 else 2]
 
 
-func _add(color: Color, mesh: Mesh, place: Transform3D) -> void:
+func _add(color: Color, shape: Array, place: Transform3D, size := Vector3.ONE) -> void:
 	if not by_color.has(color):
-		by_color[color] = SurfaceTool.new()
-		by_color[color].begin(Mesh.PRIMITIVE_TRIANGLES)
-	by_color[color].append_from(mesh, 0, place)
+		by_color[color] = Pile.new()
+	by_color[color].add(shape, place, size)
 
 
 func _box(color: Color, size: Vector3, place: Transform3D, at: Vector3) -> void:
-	_add(color, Style._box(size.x, size.y, size.z), place.translated_local(at))
+	_add(color, box_shape, place.translated_local(at), size)
+
+
+static func _cylinder(top: float, bottom: float, height: float) -> Array:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top
+	mesh.bottom_radius = bottom
+	mesh.height = height
+	mesh.radial_segments = 14
+	mesh.rings = 1
+	return mesh.get_mesh_arrays()
 
 
 func _pick_front(luck: RandomNumberGenerator, last: int) -> int:
@@ -286,15 +301,13 @@ func _cooler(place: Transform3D, top: float) -> void:
 ## Plants that hang down from the roof.
 func _vines(place: Transform3D, top: float, luck: RandomNumberGenerator) -> void:
 	top = minf(top, 6.4)
-	var leaf := QuadMesh.new()
-	leaf.size = Vector2(0.16, 0.13)
 	for strand in 7:
 		var x := (strand - 3) * 0.20 + luck.randf_range(-0.07, 0.07)
 		var long := luck.randf_range(0.7, minf(top - 2.6, 3.0)) * (1.0 - absf(strand - 3) * 0.14)
 		for i in int(long / 0.09):
 			var spot := place.translated_local(Vector3(x + 0.05 * sin(i * 0.7), top - i * 0.09, luck.randf_range(0.03, 0.12)))
 			spot = spot.rotated_local(Vector3.FORWARD, luck.randf_range(-1.0, 1.0)).rotated_local(Vector3.RIGHT, luck.randf_range(-0.9, 0.1))
-			_add(LEAF[luck.randi() % 2], leaf, spot)
+			_add(LEAF[luck.randi() % 2], quad_shape, spot, Vector3(0.16, 0.13, 1.0))
 
 
 ## A cable to the wall across the street, with lanterns.
@@ -312,15 +325,14 @@ func _cable(boxes: Array, place: Transform3D, luck: RandomNumberGenerator) -> vo
 	var sag := 0.045 * across
 	var before := from
 	var color: Color = LANTERN[luck.randi() % 2]
-	var ball := Style._ball(0.13)
 	for i in range(1, parts + 1):
 		var t := float(i) / parts
 		var next := from + out * across * t + Vector3.DOWN * sag * 4.0 * t * (1.0 - t)
 		var piece := Transform3D(Basis.looking_at(next - before), (before + next) / 2.0)
-		_add(DARK, Style._box(0.025, 0.025, before.distance_to(next)), piece)
+		_add(DARK, box_shape, piece, Vector3(0.025, 0.025, before.distance_to(next)))
 		if i < parts:
-			_add(color, ball, Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.15, 1.0)), next + Vector3.DOWN * 0.22))
-			_add(DARK, Style._box(0.12, 0.04, 0.12), Transform3D(Basis.IDENTITY, next + Vector3.DOWN * 0.06))
+			_add(color, lantern_shape, Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.15, 1.0)), next + Vector3.DOWN * 0.22))
+			_add(DARK, box_shape, Transform3D(Basis.IDENTITY, next + Vector3.DOWN * 0.06), Vector3(0.12, 0.04, 0.12))
 		before = next
 
 
@@ -333,20 +345,8 @@ func _roof(box: AABB, luck: RandomNumberGenerator) -> void:
 		var place := Transform3D(Basis.IDENTITY, at)
 		match luck.randi_range(0, 3):
 			0:
-				var tank := CylinderMesh.new()
-				tank.top_radius = 0.95
-				tank.bottom_radius = 0.95
-				tank.height = 1.7
-				tank.radial_segments = 14
-				tank.rings = 1
-				_add(METAL, tank, place.translated_local(Vector3(0, 1.9, 0)))
-				var lid := CylinderMesh.new()
-				lid.top_radius = 0.1
-				lid.bottom_radius = 1.05
-				lid.height = 0.45
-				lid.radial_segments = 14
-				lid.rings = 1
-				_add(DARK, lid, place.translated_local(Vector3(0, 2.95, 0)))
+				_add(METAL, tank_shape, place.translated_local(Vector3(0, 1.9, 0)))
+				_add(DARK, lid_shape, place.translated_local(Vector3(0, 2.95, 0)))
 				for leg: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
 					_box(DARK, Vector3(0.1, 1.1, 0.1), place, Vector3(leg.x * 0.6, 0.55, leg.y * 0.6))
 			1:
@@ -446,11 +446,8 @@ func _lamp(place: Transform3D, color: Color) -> void:
 
 func _halo(color: Color, size: Vector2, place: Transform3D, at: Vector3) -> void:
 	if not halos.has(color):
-		halos[color] = SurfaceTool.new()
-		halos[color].begin(Mesh.PRIMITIVE_TRIANGLES)
-	var quad := QuadMesh.new()
-	quad.size = size
-	halos[color].append_from(quad, 0, place.translated_local(at))
+		halos[color] = Pile.new()
+	halos[color].add(quad_shape, place.translated_local(at), Vector3(size.x, size.y, 1.0))
 
 
 func _tower(parent: Node3D, size: Vector3, at: Vector3, far: float, luck: float) -> void:
@@ -525,3 +522,30 @@ func _build_skyline() -> void:
 		Style._part(spire, ring, cyan, Vector3(0, part[0], 0)).rotation = Vector3(0.12, 0, 0.08)
 	for part: MeshInstance3D in city.find_children("*", "MeshInstance3D", true, false):
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Many small shapes in one mesh.
+class Pile:
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var spots := PackedVector2Array()
+	var corners := PackedInt32Array()
+
+	func add(shape: Array, place: Transform3D, size: Vector3) -> void:
+		var start := points.size()
+		points.append_array(place.scaled_local(size) * (shape[Mesh.ARRAY_VERTEX] as PackedVector3Array))
+		normals.append_array(Transform3D(place.basis, Vector3.ZERO) * (shape[Mesh.ARRAY_NORMAL] as PackedVector3Array))
+		spots.append_array(shape[Mesh.ARRAY_TEX_UV])
+		for corner: int in shape[Mesh.ARRAY_INDEX]:
+			corners.append(start + corner)
+
+	func finish() -> ArrayMesh:
+		var shape := []
+		shape.resize(Mesh.ARRAY_MAX)
+		shape[Mesh.ARRAY_VERTEX] = points
+		shape[Mesh.ARRAY_NORMAL] = normals
+		shape[Mesh.ARRAY_TEX_UV] = spots
+		shape[Mesh.ARRAY_INDEX] = corners
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, shape)
+		return mesh
