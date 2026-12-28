@@ -178,6 +178,9 @@ RX 5700 XT:
 - People, bullets, grenades, smoke and sight all go through portals, and
   everyone can use everyone's portals. Speed is kept: fall into a floor portal
   to fly out of a wall.
+- The portal gun shoots through open portals, too: the new end opens where the
+  shot comes out and lands. Aim at an open portal to reach a place you can only
+  see through it. A single end without its partner stops the shot.
 - In bomb rounds, the portal gun opens two portals per round, one pair. Moving an
   end counts as another one. Other modes have no limit.
 - In competitive bomb rounds, everything but the pistol and the knife costs

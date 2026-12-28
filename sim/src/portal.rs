@@ -138,6 +138,8 @@ pub struct Leg {
 #[derive(Clone, Debug)]
 pub struct Path {
     pub legs: Vec<Leg>,
+    /// Which way it goes in the end.
+    pub dir: Vec3,
     /// The surface at the end; zero if nothing was hit.
     pub normal: Vec3,
 }
@@ -229,6 +231,7 @@ impl<'a> Space<'a> {
                     legs.push(Leg { from, to: wall.end });
                     return Path {
                         legs,
+                        dir,
                         normal: wall.normal,
                     };
                 }

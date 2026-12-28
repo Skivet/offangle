@@ -242,7 +242,7 @@ fn random_portal_play_never_gets_stuck_or_escapes() {
     let level = sim::arena::yard();
     let w = &level.world;
     let mut rng = sim::random::Rng::new(5);
-    let mut passages = 0;
+    let (mut passages, mut relayed) = (0, 0);
     let tuning = Tuning {
         auto_bhop: true,
         ..Tuning::default()
@@ -271,8 +271,14 @@ fn random_portal_play_never_gets_stuck_or_escapes() {
                 let slot = rng.index(2);
                 let other = pairs[0][1 - slot];
                 let mut changed = pairs;
-                changed[0][slot] =
-                    place(w, s.eye(), aim.dir(), other.into_iter()).or(pairs[0][slot]);
+                let path = Space {
+                    world: w,
+                    portals: &pairs,
+                }
+                .ray(s.eye(), aim.dir(), 8192.0);
+                let from = path.legs[path.legs.len() - 1].from;
+                relayed += (path.legs.len() > 1) as u32;
+                changed[0][slot] = place(w, from, path.dir, other.into_iter()).or(pairs[0][slot]);
                 // The game never closes a hole around someone.
                 if (Space {
                     world: w,
@@ -296,6 +302,75 @@ fn random_portal_play_never_gets_stuck_or_escapes() {
         }
         passages += s.passages;
     }
-    println!("{passages} passages");
-    assert!(passages > 20);
+    println!("{passages} passages, {relayed} portals shot through portals");
+    assert!(passages > 20 && relayed > 20);
+}
+
+/// Fires the portal gun once and gives back the game after it.
+fn fire(
+    level: &sim::Level,
+    game: &sim::game::Game,
+    aim: sim::rifle::Aim,
+    end: usize,
+) -> sim::game::Game {
+    let mut inputs = vec![sim::game::Input::default(); game.fighters.len()];
+    inputs[0].aims = vec![(0.0, aim)];
+    inputs[0].presses.push(sim::game::Press {
+        at: 0.0,
+        aim,
+        act: sim::game::Act::Portal(end),
+    });
+    let mut next = sim::game::step(level, &Tuning::default(), game, &inputs, TICK).0;
+    next.end_tick(level);
+    next
+}
+
+#[test]
+fn the_portal_gun_shoots_through_portals() {
+    let mut level = sim::arena::yard();
+    level.world = room();
+    let mut game = sim::game::Game::bomb_rounds(&level, 1, 4, false);
+    // Portals never change around someone who is stuck, so both stand free.
+    game.fighters[0].body = State::at(Vec3::new(0.0, 0.05, 200.0));
+    game.fighters[1].body = State::at(Vec3::new(300.0, 0.05, 300.0));
+    game.fighters[0].portals_left = 2;
+    let eye = game.fighters[0].body.eye();
+    // In through the north wall, out of the east wall, looking west from there.
+    let entry = shoot(&level.world, [0.0, 50.0, 0.0], [0.0, 0.0, -1.0]);
+    let exit = shoot(&level.world, [0.0, 50.0, 100.0], [1.0, 0.0, 0.0]);
+    let aim = sim::rifle::Aim::towards(entry.center + Vec3::Y * 20.0 - eye);
+
+    for owner in [1, 0] {
+        for closed in [false, true] {
+            let mut before = game.clone();
+            before.portals[owner] = [Some(entry), (!closed).then_some(exit)];
+            if owner == 0 && closed {
+                continue;
+            }
+            // Orange replaces your own exit, after the shot has left it.
+            let after = fire(&level, &before, aim, 1);
+            let (end, to, opened) = after.fighters[0].portal_shot.expect("shot");
+            let new = after.portals[0][1].expect("opened");
+            assert!(opened && end == 1, "{owner} {closed}");
+            if closed {
+                // Half a pair is only a picture on the wall.
+                assert!(new.normal == Vec3::Z && to.z < -499.0, "{new:?}");
+                assert!((new.center - entry.center).length() > 63.0, "{new:?}");
+            } else {
+                assert!(new.normal == Vec3::X && to.x < -499.0, "{new:?} {to}");
+                assert!((new.center.z - exit.center.z).abs() < 5.0, "{new:?}");
+            }
+        }
+    }
+
+    // Two that face each other: it ends somewhere, and nothing breaks.
+    let mut facing = game.clone();
+    let behind = shoot(&level.world, [0.0, 50.0, 0.0], [0.0, 0.0, 1.0]);
+    facing.portals[1] = [Some(entry), Some(behind)];
+    let straight = sim::rifle::Aim::towards(Vec3::NEG_Z);
+    let after = fire(&level, &facing, straight, 0);
+    let new = after.portals[0][0].expect("opened");
+    for other in [entry, behind] {
+        assert!((new.center - other.center).length() > 63.0, "{new:?}");
+    }
 }

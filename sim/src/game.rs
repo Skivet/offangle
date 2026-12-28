@@ -1196,21 +1196,16 @@ fn act(
                 return;
             }
             let limited = next.portal_limit.is_some();
+            // Like everything else, the shot goes through portals on its way.
+            let path = next.space(world).ray(body.eye(), aim.dir(), MAX_RANGE);
+            let last = path.legs[path.legs.len() - 1];
             let opened = (!limited || next.fighters[who].portals_left > 0)
-                && open_portal(world, next, who, end, body.eye(), aim.dir());
-            let to = next.space(world).world.trace(
-                body.eye(),
-                body.eye() + aim.dir() * MAX_RANGE,
-                crate::Hull {
-                    mins: Vec3::ZERO,
-                    maxs: Vec3::ZERO,
-                },
-            );
+                && open_portal(world, next, who, end, last.from, path.dir);
             let fighter = &mut next.fighters[who];
             fighter.portal_ready_at = time + PORTAL_SECONDS;
             fighter.portal_shots += 1;
             fighter.portals_left -= (limited && opened) as u8;
-            fighter.portal_shot = Some((end, to.end, opened));
+            fighter.portal_shot = Some((end, last.to, opened));
             fighter.protected_until = 0.0;
         }
         Act::Throw(strength) => {

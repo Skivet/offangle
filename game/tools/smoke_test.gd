@@ -642,6 +642,7 @@ func _portals() -> void:
 	_check("came out of the other wall (z %.0f)" % (camera.global_position.z / 0.0254),
 			camera.global_position.z / 0.0254 < 1590 and camera.global_position.z / 0.0254 > 1300)
 	await _save("portal_out")
+	await _portal_through_portal()
 	# Portals facing each other, with yourself in between.
 	player.teleport(Vector3(0, 1, 1500), 180.0, 0.0)
 	await _seconds(0.3)
@@ -649,6 +650,23 @@ func _portals() -> void:
 	await _seconds(1.0)
 	print("fps with a portal filling the view: %d" % (Engine.get_process_frames() - frames))
 	await _save("portal_close")
+
+
+## The portal gun's shot goes in at one portal and on from the other.
+func _portal_through_portal() -> void:
+	player.teleport(Vector3(1300, 1, 1000), -90.0, 0.0)
+	await _seconds(0.3)
+	var portal: Dictionary = player.get_portals()[1]
+	var turned: Transform3D = portal.exit * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO) * portal.place.affine_inverse()
+	var eye := turned * camera.global_transform
+	_mouse(true)
+	_mouse(false)
+	await _seconds(0.5)
+	var now: Transform3D = player.get_portals()[0].place
+	var nearest := Geometry3D.get_closest_point_to_segment(now.origin, eye.origin, eye.origin - eye.basis.z * 200.0)
+	_check("a portal shot goes through a portal (%.2f m off)" % nearest.distance_to(now.origin),
+			player.get_portal_shot()[3] and now.origin.distance_to(portal.exit.origin) > 2.0 and nearest.distance_to(now.origin) < 1.5)
+	await _save("portal_through")
 
 
 ## Marks of bullets end where the wall does, and aren't seen in open portals.
