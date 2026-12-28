@@ -8,7 +8,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    command: ["--mode", "rounds", "--team-size", "5", "--first-to", "7"]
+    command: ["--mode", "competitive", "--team-size", "5", "--first-to", "7"]
     environment:
       OFFANGLE_PASSWORD: "${OFFANGLE_PASSWORD:?set a password}"
     ports:

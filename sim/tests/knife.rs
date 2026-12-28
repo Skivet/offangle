@@ -47,7 +47,13 @@ fn run(level: &Level, game: &mut Game, first: &Input, then: &Input, seconds: f32
 fn meet(level: &Level, distance: f32, yaw: f32) -> Game {
     let mut game = Game::deathmatch(level, 2, 1e9);
     let wait = Input::default();
-    run(level, &mut game, &press(Act::Switch(Slot::Knife)), &wait, 2.0);
+    run(
+        level,
+        &mut game,
+        &press(Act::Switch(Slot::Knife)),
+        &wait,
+        2.0,
+    );
     game.fighters[0].body = State::at(Vec3::new(0.0, 0.1, 0.0));
     game.fighters[1].body = State::at(Vec3::new(0.0, 0.1, -distance));
     for fighter in &mut game.fighters {
@@ -61,7 +67,13 @@ fn health_after(distance: f32, yaw: f32, cut: Cut, times: usize) -> f32 {
     let level = level();
     let mut game = meet(&level, distance, yaw);
     for _ in 0..times {
-        run(&level, &mut game, &press(Act::Swing(cut)), &Input::default(), 0.1);
+        run(
+            &level,
+            &mut game,
+            &press(Act::Swing(cut)),
+            &Input::default(),
+            0.1,
+        );
     }
     game.fighters[1].health
 }
@@ -78,16 +90,36 @@ fn a_knife_kills_from_behind_and_hurts_from_the_front() {
     ] {
         assert_eq!(health_after(50.0, yaw, cut, 1), health, "{yaw} {cut:?}");
     }
-    assert_eq!(health_after(100.0, 0.0, Cut::Stab, 1), 100.0, "out of reach");
-    assert_eq!(health_after(50.0, 180.0, Cut::Slash, 4), 60.0, "not that fast");
+    assert_eq!(
+        health_after(100.0, 0.0, Cut::Stab, 1),
+        100.0,
+        "out of reach"
+    );
+    assert_eq!(
+        health_after(50.0, 180.0, Cut::Slash, 4),
+        60.0,
+        "not that fast"
+    );
 }
 
 #[test]
 fn a_knife_needs_to_be_in_hand() {
     let level = level();
     let mut game = meet(&level, 50.0, 0.0);
-    run(&level, &mut game, &press(Act::Switch(Slot::Rifle)), &Input::default(), 1.0);
-    run(&level, &mut game, &press(Act::Swing(Cut::Stab)), &Input::default(), 0.1);
+    run(
+        &level,
+        &mut game,
+        &press(Act::Switch(Slot::Main)),
+        &Input::default(),
+        1.0,
+    );
+    run(
+        &level,
+        &mut game,
+        &press(Act::Swing(Cut::Stab)),
+        &Input::default(),
+        0.1,
+    );
     assert_eq!(game.fighters[1].health, 100.0);
     // And a knife doesn't shoot.
     let mut game = meet(&level, 50.0, 0.0);
@@ -100,16 +132,17 @@ fn a_knife_needs_to_be_in_hand() {
         ..Input::default()
     };
     run(&level, &mut game, &held, &held, 1.0);
-    assert_eq!(game.fighters[0].rifle.shots_fired, 0);
+    assert_eq!(game.fighters[0].shots_fired, 0);
 }
 
 #[test]
 fn what_you_carry_decides_how_fast_you_are() {
     let level = level();
     for (slot, speed) in [
-        (Slot::Rifle, 215.0),
+        (Slot::Main, 215.0),
         (Slot::Knife, 250.0),
-        (Slot::PortalGun, 235.0),
+        (Slot::Pistol, 240.0),
+        (Slot::PortalGun, 220.0),
     ] {
         let mut game = meet(&level, 3000.0, 0.0);
         let forward = Input {

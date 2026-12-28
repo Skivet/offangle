@@ -13,6 +13,8 @@ const FORWARD: Input = Input {
     sprint: false,
     aim: false,
     pace: 1.0,
+    raise: 1.0,
+    sights_pace: 1.0,
 };
 const IDLE: Input = Input {
     forward: 0.0,

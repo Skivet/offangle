@@ -4,15 +4,17 @@
 use crate::arena::{Level, Spawn};
 use crate::body::{self, HEALTH, Part, Pose};
 use crate::grenade::{self, Gap, Grenade, Kind, Smoke};
+use crate::gun::Gun;
 use crate::movement::{self, STAND_EYE, State};
 use crate::past::{MAX_REWIND, Past};
 use crate::portal::{self, Leg, Pair, Space};
 use crate::random;
-use crate::rifle::{Aim, Rifle, damage_at};
+use crate::rifle::{Aim, Weapon};
 use crate::rounds::{Bomb, Phase, Rounds};
+use crate::shop::{self, Item};
 use crate::target::Target;
 use crate::{TICK, Tuning, World};
-use glam::{Vec3, vec2};
+use glam::{Vec2, Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 /// The most a single tick of input may contain.
@@ -20,6 +22,8 @@ pub const MAX_PRESSES: usize = 16;
 pub const MAX_AIMS: usize = 48;
 /// One pair: every portal is a decision.
 const PORTALS_PER_ROUND: u8 = 2;
+/// Points for a kill with a blast.
+const BLAST_REWARD: u32 = 300;
 /// Blasts destroy portals up to this far away.
 const PORTAL_BLAST_RADIUS: f32 = 170.0;
 /// Where fighters are who are hidden.
@@ -39,8 +43,10 @@ const PORTAL_SECONDS: f64 = 0.3;
 /// What a fighter is holding.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Slot {
+    /// The big gun, if there is one.
     #[default]
-    Rifle,
+    Main,
+    Pistol,
     PortalGun,
     Grenade(Kind),
     Knife,
@@ -48,26 +54,16 @@ pub enum Slot {
 
 impl Slot {
     /// The order in which scrolling goes through them.
-    pub const ORDER: [Self; 7] = [
-        Self::Rifle,
-        Self::PortalGun,
+    pub const ORDER: [Self; 8] = [
+        Self::Main,
+        Self::Pistol,
         Self::Knife,
+        Self::PortalGun,
         Self::Grenade(Kind::Smoke),
         Self::Grenade(Kind::Flash),
         Self::Grenade(Kind::Blast),
         Self::Grenade(Kind::Portal),
     ];
-
-    /// Running speed with this in hand, as a share of the speed with the
-    /// rifle. Like in Counter-Strike: 250 with a knife, 215 with the rifle.
-    pub fn pace(self) -> f32 {
-        match self {
-            Slot::Rifle => 1.0,
-            Slot::PortalGun => 235.0 / 215.0,
-            Slot::Grenade(_) => 245.0 / 215.0,
-            Slot::Knife => 250.0 / 215.0,
-        }
-    }
 }
 
 /// The two ways to use a knife. Both hurt far more from behind.
@@ -111,6 +107,9 @@ pub enum Act {
     Swing(Cut),
     /// Tells the bots of the team which site to go to.
     Call(usize),
+    /// Buys something, or gives it back. Where nothing costs points, picks the
+    /// main gun.
+    Shop(Item),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,7 +156,7 @@ impl Input {
             let act = match p.act {
                 Act::Portal(end) | Act::Call(end) => end < 2,
                 Act::Throw(strength) => (0.0..=1.0).contains(&strength),
-                Act::Switch(_) | Act::DropBomb | Act::Swing(_) => true,
+                Act::Switch(_) | Act::DropBomb | Act::Swing(_) | Act::Shop(_) => true,
             };
             time(p.at) && aim(&p.aim) && act
         };
@@ -207,6 +206,7 @@ pub struct Shot {
     pub shooter: usize,
     /// Counts up from zero for each shooter.
     pub number: u32,
+    pub gun: Gun,
     pub aim: Aim,
     /// The way the bullet went, with one piece more than portals passed.
     pub legs: Vec<Leg>,
@@ -261,7 +261,18 @@ pub struct Fighter {
     pub team: Option<usize>,
     pub body: State,
     pub aim: Aim,
-    pub rifle: Rifle,
+    pub main: Option<Weapon>,
+    pub pistol: Weapon,
+    pub portal_gun: bool,
+    /// The main gun wanted where guns are free.
+    pub pick: Gun,
+    pub points: u32,
+    /// Bought before this round, and the gun that was there before.
+    pub bought: Vec<Item>,
+    pub kept: Option<Gun>,
+    /// Shots since the game started.
+    pub shots_fired: u32,
+    seed: u64,
     pub health: f32,
     pub kills: u32,
     pub deaths: u32,
@@ -270,6 +281,7 @@ pub struct Fighter {
     pub respawn_at: f64,
     /// How often this fighter was placed somewhere new.
     pub arrivals: u32,
+    pub(crate) arrived_at: f64,
     pub slot: Slot,
     /// How many of each kind of grenade are left.
     pub grenades: [u8; 4],
@@ -300,7 +312,15 @@ impl Fighter {
             work: 0.0,
             body: State::at(Vec3::ZERO),
             aim: Aim::default(),
-            rifle: Rifle::new(seed),
+            main: None,
+            pistol: Weapon::new(Gun::Pistol),
+            portal_gun: false,
+            pick: Gun::default(),
+            points: 0,
+            bought: Vec::new(),
+            kept: None,
+            shots_fired: 0,
+            seed,
             health: HEALTH,
             kills: 0,
             deaths: 0,
@@ -308,7 +328,8 @@ impl Fighter {
             last_shot_at: f64::NEG_INFINITY,
             respawn_at: 0.0,
             arrivals: 0,
-            slot: Slot::Rifle,
+            arrived_at: 0.0,
+            slot: Slot::Main,
             grenades: [0; 4],
             portals_left: 0,
             portal_shots: 0,
@@ -327,6 +348,49 @@ impl Fighter {
 
     pub fn is_alive(&self) -> bool {
         self.health > 0.0
+    }
+
+    /// The gun in hand.
+    pub fn gun(&self) -> Option<&Weapon> {
+        match self.slot {
+            Slot::Main => self.main.as_ref(),
+            Slot::Pistol => Some(&self.pistol),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn gun_mut(&mut self) -> Option<&mut Weapon> {
+        match self.slot {
+            Slot::Main => self.main.as_mut(),
+            Slot::Pistol => Some(&mut self.pistol),
+            _ => None,
+        }
+    }
+
+    /// How far bullets currently land from the aim, in degrees right and up.
+    pub fn punch(&self) -> Vec2 {
+        self.gun().map_or(Vec2::ZERO, |gun| gun.punch)
+    }
+
+    /// Whether there is anything in this slot.
+    pub fn carries(&self, slot: Slot) -> bool {
+        match slot {
+            Slot::Main => self.main.is_some(),
+            Slot::Pistol | Slot::Knife => true,
+            Slot::PortalGun => self.portal_gun,
+            Slot::Grenade(kind) => self.grenades[kind as usize] > 0,
+        }
+    }
+
+    /// Running speed with what is in hand, as a share of the speed with the
+    /// rifle. Like in Counter-Strike: 250 with a knife, 215 with a rifle.
+    fn pace(&self) -> f32 {
+        match self.slot {
+            Slot::Main | Slot::Pistol => self.gun().map_or(1.0, |w| w.gun.stats().pace),
+            Slot::PortalGun => 220.0 / 215.0,
+            Slot::Grenade(_) => 245.0 / 215.0,
+            Slot::Knife => 250.0 / 215.0,
+        }
     }
 
     /// Removes what an enemy may not know: health, ammo and grenades, and with
@@ -355,6 +419,7 @@ impl Fighter {
             self.body = known.body;
             self.aim = known.aim;
             self.slot = known.slot;
+            self.main = known.main.map(|main| Weapon::new(main.gun));
             self.last_shot_at = known.last_shot_at;
             self.portal_shots = known.portal_shots;
             self.portal_shot = known.portal_shot;
@@ -441,13 +506,14 @@ impl Game {
     }
 
     /// Two teams on a level with bomb sites. The first team is yours.
-    pub fn bomb_rounds(level: &Level, team_size: usize, first_to: u32) -> Self {
+    /// In a `competitive` match, everything but the pistol costs points.
+    pub fn bomb_rounds(level: &Level, team_size: usize, first_to: u32, competitive: bool) -> Self {
         let mut game = Self::new(level, team_size * 2, None);
         game.portal_limit = Some(PORTALS_PER_ROUND);
         for (i, fighter) in game.fighters.iter_mut().enumerate() {
             fighter.team = Some(i / team_size);
         }
-        game.rounds = Some(Rounds::new(first_to));
+        game.rounds = Some(Rounds::new(first_to, competitive));
         game.update_rounds(level);
         game
     }
@@ -658,7 +724,9 @@ impl Game {
             ..
         } = grenade;
         if kind == Kind::Portal {
-            let end = grenade::PORTAL_END;
+            // Without a portal gun, two grenades make a pair.
+            let first = !self.fighters[owner].portal_gun && self.portals[owner][0].is_none();
+            let end = if first { 0 } else { grenade::PORTAL_END };
             let worked = grenade
                 .stuck
                 .is_some_and(|into| open_portal(world, self, owner, end, pos, into));
@@ -712,7 +780,7 @@ impl Game {
                 if let Some(distance) = seen {
                     let damage = grenade::blast_damage(distance);
                     if damage > 0.0 {
-                        hurt(self, owner, i, damage, pos, self.time);
+                        hurt(self, owner, i, damage, pos, self.time, BLAST_REWARD);
                     }
                 }
             }
@@ -767,12 +835,17 @@ impl Game {
         };
         fighter.arrivals = fighter.arrivals.wrapping_add(1);
         fighter.work = 0.0;
-        fighter.rifle.refill();
+        fighter.main = Some(Weapon::new(fighter.pick));
+        fighter.pistol = Weapon::new(Gun::Pistol);
+        fighter.portal_gun = true;
+        fighter.bought.clear();
+        fighter.kept = None;
         fighter.health = HEALTH;
         fighter.last_hurt = None;
-        fighter.slot = Slot::Rifle;
+        fighter.slot = Slot::Main;
         fighter.grenades = self.loadout;
         fighter.portals_left = self.portal_limit.unwrap_or(0);
+        fighter.arrived_at = self.time;
         fighter.blind_until = 0.0;
         fighter.protected_until = self.time + PROTECTED_SECONDS;
     }
@@ -798,13 +871,15 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
             input.trigger = None;
             input
                 .presses
-                .retain(|p| matches!(p.act, Act::Switch(_) | Act::Call(_)));
+                .retain(|p| matches!(p.act, Act::Switch(_) | Act::Call(_) | Act::Shop(_)));
         }
-        let rifle_ready = fighter.slot == Slot::Rifle && fighter.rifle.reload_left == 0.0;
-        input.movement.aim &= rifle_ready;
+        let gun = fighter.gun();
+        input.movement.aim &= gun.is_some_and(|w| w.reload_left == 0.0);
         // Shooting comes first, without any delay.
         input.movement.sprint &= input.trigger.is_none();
-        input.movement.pace = fighter.slot.pace();
+        input.movement.pace = fighter.pace();
+        let stats = gun.unwrap_or(&fighter.pistol).gun.stats();
+        (input.movement.raise, input.movement.sights_pace) = (stats.raise, stats.sights_pace);
     }
     inputs
 }
@@ -839,17 +914,21 @@ pub fn step_with(
     let mut shots = Vec::new();
     let mut advanced = vec![0.0f32; game.fighters.len()];
 
+    for (fighter, input) in next.fighters.iter_mut().zip(inputs) {
+        let clicked = input.trigger.is_none_or(|t| t.click_aim.is_some());
+        if let Some(gun) = fighter.gun_mut().filter(|_| clicked) {
+            gun.spent = false;
+        }
+    }
+
     // Fire in the order the shots happen, so whoever shoots first wins.
     while let Some((at, who)) = next_shot(&next, inputs, &advanced, dt) {
-        let rifle = &mut next.fighters[who].rifle;
-        rifle.advance(
-            tuning,
-            game.fighters[who].body.sights,
-            at - advanced[who],
-        );
+        let sights = game.fighters[who].body.sights;
+        let gun = next.fighters[who].gun_mut().expect("only guns shoot");
+        gun.advance(tuning, sights, at - advanced[who]);
         advanced[who] = at;
-        if rifle.ammo == 0 {
-            rifle.start_reload();
+        if gun.ammo == 0 {
+            gun.start_reload();
             continue;
         }
         shots.push(shoot(world, tuning, game, &mut next, inputs, past, who, at));
@@ -861,10 +940,17 @@ pub fn step_with(
     }
     for (i, fighter) in next.fighters.iter_mut().enumerate() {
         let sights = game.fighters[i].body.sights;
-        fighter.rifle.advance(tuning, sights, dt - advanced[i]);
+        let (slot, done) = (fighter.slot, advanced[i]);
+        let elapsed = |held| if slot == held { dt - done } else { dt };
+        if let Some(main) = &mut fighter.main {
+            main.advance(tuning, sights, elapsed(Slot::Main));
+        }
+        let left = elapsed(Slot::Pistol);
+        fighter.pistol.advance(tuning, sights, left);
         // After the shots, so pressing reload can't cancel one already fired.
-        if inputs[i].reload && fighter.is_alive() && fighter.slot == Slot::Rifle {
-            fighter.rifle.start_reload();
+        let alive = fighter.is_alive();
+        if let Some(gun) = fighter.gun_mut().filter(|_| inputs[i].reload && alive) {
+            gun.start_reload();
         }
         fighter.body = body_at(world, tuning, game, inputs, i, dt);
         if game.fighters[i].is_alive()
@@ -902,17 +988,18 @@ fn next_shot(game: &Game, inputs: &[Input], advanced: &[f32], dt: f32) -> Option
     ready
         .filter_map(|(i, fighter)| {
             let trigger = inputs[i].trigger?;
+            let gun = fighter.gun()?;
+            if gun.spent && !gun.gun.stats().automatic {
+                return None;
+            }
             let drawn = (fighter.ready_at - game.time) as f32;
-            let at = trigger
-                .from
-                .max(advanced[i] + fighter.rifle.wait())
-                .max(drawn);
+            let at = trigger.from.max(advanced[i] + gun.wait()).max(drawn);
             let switched = inputs[i]
                 .presses
                 .iter()
                 .find(|p| matches!(p.act, Act::Switch(_)));
             let end = switched.map_or(dt, |p| p.at.min(dt));
-            let ready = fighter.slot == Slot::Rifle && at < end && at <= trigger.until;
+            let ready = at < end && at <= trigger.until;
             ready.then_some((at, i))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -956,6 +1043,7 @@ fn act(
     match press.act {
         // Handled by whoever runs the bots.
         Act::Call(_) => {}
+        Act::Shop(item) => next.shop(who, item),
         Act::DropBomb => {
             if let Some(rounds) = &mut next.rounds
                 && rounds.bomb == Bomb::Carried(who)
@@ -969,14 +1057,12 @@ fn act(
         }
         Act::Switch(slot) => {
             let fighter = &mut next.fighters[who];
-            let has = match slot {
-                Slot::Grenade(kind) => fighter.grenades[kind as usize] > 0,
-                _ => true,
-            };
-            if has && fighter.slot != slot {
+            if fighter.carries(slot) && fighter.slot != slot {
+                if let Some(gun) = fighter.gun_mut() {
+                    gun.cancel_reload();
+                }
                 fighter.slot = slot;
                 fighter.ready_at = time + DRAW_SECONDS;
-                fighter.rifle.cancel_reload();
             }
         }
         Act::Swing(cut) => {
@@ -995,7 +1081,12 @@ fn act(
             let cuts = cuts.flat_map(|x| [0.0, -12.0, 12.0].map(|y| aim.offset(vec2(x, y))));
             let found = cuts.into_iter().find_map(|aim| {
                 let mut reached = 0.0;
-                for (n, leg) in space.ray(body.eye(), aim.dir(), reach).legs.iter().enumerate() {
+                for (n, leg) in space
+                    .ray(body.eye(), aim.dir(), reach)
+                    .legs
+                    .iter()
+                    .enumerate()
+                {
                     let dir = (leg.to - leg.from).normalize_or(aim.dir());
                     let length = leg.from.distance(leg.to);
                     let near = bodies
@@ -1027,7 +1118,15 @@ fn act(
                         next.targets[i].hurt_by(damage, time);
                         (damage, !next.targets[i].is_up())
                     }
-                    Victim::Fighter(i) => hurt(next, who, i, damage, from, time),
+                    Victim::Fighter(i) => hurt(
+                        next,
+                        who,
+                        i,
+                        damage,
+                        from,
+                        time,
+                        shop::reward(Slot::Knife, None),
+                    ),
                 };
                 Hit {
                     victim,
@@ -1045,7 +1144,7 @@ fn act(
             });
         }
         Act::Portal(end) => {
-            if time < next.fighters[who].portal_ready_at {
+            if time < next.fighters[who].portal_ready_at || !next.fighters[who].portal_gun {
                 return;
             }
             let limited = next.portal_limit.is_some();
@@ -1078,7 +1177,7 @@ fn act(
                 fighter.grenades[kind as usize] -= 1;
             }
             if fighter.grenades[kind as usize] == 0 {
-                fighter.slot = Slot::Rifle;
+                fighter.slot = fighter.best_slot();
             }
             fighter.ready_at = time + DRAW_SECONDS * 1.5;
             fighter.protected_until = 0.0;
@@ -1195,9 +1294,14 @@ fn shoot(
         .map_or(next.fighters[who].aim, |aim| aim.turned(body.turn));
 
     let shooter = &mut next.fighters[who];
-    let number = shooter.rifle.shots_fired;
+    let number = shooter.shots_fired;
+    let seed = shooter.seed;
+    shooter.shots_fired += 1;
     let from = body.eye();
-    let dir = shooter.rifle.fire(tuning, &body, aim);
+    let slot = shooter.slot;
+    let weapon = shooter.gun_mut().expect("only guns shoot");
+    let gun = weapon.gun;
+    let dir = weapon.fire(tuning, &body, aim, seed, number);
     shooter.last_shot_at = time;
     shooter.protected_until = 0.0;
 
@@ -1224,14 +1328,18 @@ fn shoot(
             from: leg.from,
             to: leg.from + dir * distance,
         });
-        let base = damage_at(travelled + distance);
+        let base = gun.damage_at(travelled + distance);
         let (damage, killed) = match victim {
             _ if past.harmless => (0.0, false),
             Victim::Target(i) => {
                 let damage = next.targets[i].hurt(part, base, time);
                 (damage, !next.targets[i].is_up())
             }
-            Victim::Fighter(i) => hurt(next, who, i, base * part.damage_scale(), leg.from, time),
+            Victim::Fighter(i) => {
+                let damage = base * part.damage_scale();
+                let reward = shop::reward(slot, Some(gun));
+                hurt(next, who, i, damage, leg.from, time, reward)
+            }
         };
         let hit = Some(Hit {
             victim,
@@ -1242,6 +1350,7 @@ fn shoot(
         return Shot {
             shooter: who,
             number,
+            gun,
             aim,
             legs,
             normal: Vec3::ZERO,
@@ -1251,6 +1360,7 @@ fn shoot(
     Shot {
         shooter: who,
         number,
+        gun,
         aim,
         legs,
         normal: path.normal,
@@ -1266,6 +1376,7 @@ pub(crate) fn hurt(
     damage: f32,
     from: Vec3,
     time: f64,
+    reward: u32,
 ) -> (f32, bool) {
     let harmless = by != who && !game.are_enemies(by, who);
     let no_respawn = game.fighters[who].team.is_some();
@@ -1286,6 +1397,9 @@ pub(crate) fn hurt(
     };
     if by != who {
         game.fighters[by].kills += 1;
+        if game.is_competitive() {
+            game.fighters[by].earn(reward);
+        }
     }
     (damage, true)
 }

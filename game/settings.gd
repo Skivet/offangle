@@ -21,6 +21,10 @@ const DEFAULTS := {
 	"crosshair_gap": 3.0,
 	"crosshair_thickness": 2.0,
 	"crosshair_dot": false,
+	"crosshair_dot_size": 2.0,
+	"crosshair_top": true,
+	"crosshair_circle": 0.0,
+	"crosshair_sights_dot": 2.0,
 	"crosshair_outline": true,
 	"crosshair_color": Color(0.2, 1.0, 0.4),
 	"bots": 5,
@@ -28,6 +32,7 @@ const DEFAULTS := {
 	"minutes": 5,
 	"team_size": 5,
 	"first_to": 7,
+	"competitive": true,
 	"name": "",
 	"address": "",
 	"password": "",
@@ -46,15 +51,17 @@ const ACTIONS := [
 	["sprint", "Sprint", [KEY_SHIFT]],
 	["walk", "Walk silently", [KEY_C]],
 	["fire", "Fire", [-MOUSE_BUTTON_LEFT]],
-	["alt_fire", "Aim / 2nd portal / soft throw", [-MOUSE_BUTTON_RIGHT]],
+	["alt_fire", "Sights / other use", [-MOUSE_BUTTON_RIGHT]],
 	["reload", "Reload", [KEY_R]],
-	["slot_1", "Rifle", [KEY_1]],
-	["slot_2", "Portal gun", [KEY_2]],
-	["slot_3", "Smoke", [KEY_3]],
-	["slot_4", "Flash", [KEY_4]],
-	["slot_5", "Blast", [KEY_5]],
-	["slot_6", "Portal grenade", [KEY_6]],
-	["slot_7", "Knife", [KEY_F]],
+	["slot_1", "Main gun", [KEY_1]],
+	["slot_8", "Pistol", [KEY_2]],
+	["slot_7", "Knife", [KEY_3]],
+	["slot_2", "Portal gun", [KEY_4]],
+	["slot_3", "Smoke", [KEY_5]],
+	["slot_4", "Flash", [KEY_6]],
+	["slot_5", "Blast", [KEY_7]],
+	["slot_6", "Portal grenade", [KEY_8]],
+	["buy", "Buy / pick a gun", [KEY_B]],
 	["use", "Plant / defuse", [KEY_E]],
 	["drop_bomb", "Drop bomb", [KEY_G]],
 	["call_a", "Tell team: go to A", [KEY_Z]],
@@ -85,7 +92,7 @@ func _ready() -> void:
 		InputMap.add_action(action[0])
 		binds[action[0]] = file.get_value("binds", action[0], action[2]) if loaded else action[2]
 		_apply_bind(action[0])
-	if loaded and not file.has_section_key("binds", "sprint"):
+	if loaded and not file.has_section_key("binds", "buy"):
 		_make_room(file)
 	apply()
 
@@ -93,6 +100,16 @@ func _ready() -> void:
 ## Settings from before there was sprinting and scrolling through weapons: Shift
 ## was for walking, and scrolling down jumped.
 func _make_room(file: ConfigFile) -> void:
+	# The number keys moved when there came more guns. Whoever never changed
+	# them gets the new order.
+	var old := {"slot_2": KEY_2, "slot_3": KEY_3, "slot_4": KEY_4, "slot_5": KEY_5, "slot_6": KEY_6, "slot_7": KEY_F}
+	var untouched := func(action: String) -> bool:
+		return file.get_value("binds", action, [old[action]]) in [[old[action]], []]
+	if not file.has_section_key("binds", "slot_8") and old.keys().all(untouched):
+		for action: Array in ACTIONS:
+			if action[0].begins_with("slot_") and action[0] != "slot_1":
+				binds[action[0]] = action[2]
+				file.set_value("binds", action[0], action[2])
 	for action: Array in ACTIONS:
 		if file.has_section_key("binds", action[0]):
 			continue
@@ -169,13 +186,10 @@ func vertical_fov() -> float:
 	return rad_to_deg(2.0 * atan(tan(deg_to_rad(values.fov) / 2.0) * 3.0 / 4.0))
 
 
-## How much smaller the view gets with the sights up.
-const SIGHTS_ZOOM := 1.35
-
-
-## The field of view with the sights raised that far, from 0 to 1.
-func zoomed_fov(sights: float) -> float:
-	var zoom := lerpf(1.0, SIGHTS_ZOOM, sights)
+## The field of view with sights that zoom this much raised that far, from 0
+## to 1.
+func zoomed_fov(sights: float, zoom: float) -> float:
+	zoom = lerpf(1.0, zoom, sights)
 	return rad_to_deg(2.0 * atan(tan(deg_to_rad(vertical_fov()) / 2.0) / zoom))
 
 

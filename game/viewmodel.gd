@@ -1,10 +1,12 @@
 extends Node3D
-## The rifle in your hands. Purely visual: it never affects where bullets go.
+## What you hold in your hands. Purely visual: it never affects where bullets go.
 
 const REST := Vector3(0.15, -0.17, -0.42)
+## Where each gun is held: rifle, SMG, marksman rifle, pistol.
+const HELD: Array[Vector3] = [Vector3(0.14, -0.165, -0.36), Vector3(0.14, -0.165, -0.34), Vector3(0.14, -0.175, -0.34), Vector3(0.16, -0.16, -0.44)]
+## Distance from the eye with the sights up.
+const SIGHTS_AT: Array[float] = [-0.34, -0.32, -0.2, -0.42]
 const FLASH_SECONDS := 0.03
-## Puts the tip of the front sight in the middle of the screen.
-const SIGHTS := Vector3(0.0, -0.0625, -0.3)
 
 @onready var player: Player = $"../.."
 @onready var camera: Camera3D = $".."
@@ -12,8 +14,8 @@ const SIGHTS := Vector3(0.0, -0.0625, -0.3)
 var muzzle := Node3D.new()
 var flash := MeshInstance3D.new()
 var flash_light := OmniLight3D.new()
-var magazine: MeshInstance3D
-var rifle := Node3D.new()
+var guns: Array[Node3D] = []
+var gun := 0
 var portal_gun := Node3D.new()
 var knife := Node3D.new()
 var crosshair: Control
@@ -35,7 +37,12 @@ var last_view := Vector3.ZERO
 
 
 func _ready() -> void:
-	add_child(rifle)
+	for number in 4:
+		var model := GunModels.build(number, _material)
+		for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(model)
+		guns.append(model)
 	_build_portal_gun()
 	_build_knife()
 	crosshair = get_tree().root.find_child("Crosshair", true, false)
@@ -46,22 +53,7 @@ func _ready() -> void:
 		grenade.scale = Vector3.ONE * 0.9
 		add_child(grenade)
 		grenades.append(grenade)
-	var metal := _material(Color(0.13, 0.135, 0.15), 0.45)
-	var wood := _material(Color(0.36, 0.2, 0.1), 0.7)
-	_box(metal, Vector3(0.045, 0.07, 0.28), Vector3(0, 0, 0))
-	_box(metal, Vector3(0.038, 0.02, 0.24), Vector3(0, 0.043, 0.01))
-	_box(wood, Vector3(0.046, 0.05, 0.17), Vector3(0, 0.0, -0.225))
-	_box(metal, Vector3(0.018, 0.018, 0.3), Vector3(0, 0.012, -0.42))
-	_box(metal, Vector3(0.01, 0.045, 0.012), Vector3(0, 0.04, -0.53))
-	_box(metal, Vector3(0.024, 0.024, 0.05), Vector3(0, 0.012, -0.585))
-	_box(wood, Vector3(0.04, 0.075, 0.2), Vector3(0, -0.02, 0.24))
-	_box(wood, Vector3(0.036, 0.1, 0.045), Vector3(0, -0.075, 0.1), 20.0)
-	for side in [-1.0, 1.0]:
-		_box(metal, Vector3(0.005, 0.016, 0.01), Vector3(side * 0.0085, 0.056, -0.07))
-	magazine = _box(metal, Vector3(0.03, 0.17, 0.065), Vector3(0, -0.1, -0.07), -18.0)
-
-	muzzle.position = Vector3(0, 0.012, -0.62)
-	rifle.add_child(muzzle)
+	guns[0].get_node("Muzzle").add_child(muzzle)
 
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -107,7 +99,7 @@ func _process(delta: float) -> void:
 	if progress >= 0.0:
 		lowered = smoothstep(0.0, 0.12, progress) * (1.0 - smoothstep(0.88, 1.0, progress))
 	# Out with the old magazine, in with the new one.
-	magazine.visible = not (progress > 0.15 and progress < 0.52)
+	guns[gun].get_node("Magazine").visible = not (progress > 0.15 and progress < 0.52)
 
 	visible = player.get_fighters()[0].alive
 	_show_slot(delta)
@@ -116,15 +108,25 @@ func _process(delta: float) -> void:
 		# Arm back, ready to throw.
 		kick = lerpf(kick, 1.2, 1.0 - exp(-20.0 * delta))
 	var sights := smoothstep(0.0, 1.0, player.get_sights())
-	camera.fov = Settings.zoomed_fov(sights)
+	var zoom := player.get_sights_zoom()
+	camera.fov = Settings.zoomed_fov(sights, zoom)
 	crosshair.sights = sights
+	# Through a scope you see no gun.
+	crosshair.scope = zoom > 2.0 and sights > 0.85 and player.get_fighters()[player.get_watched()].alive
+	visible = visible and not crosshair.scope
 	var hip := 1.0 - sights
 	sprint = move_toward(sprint, 1.0 if player.is_sprinting() and slot != 6 else 0.0, delta / 0.15)
 	var carry := smoothstep(0.0, 1.0, sprint) * hip
-	position = REST.lerp(SIGHTS, sights) + bob * (1.0 - 0.85 * sights)
+	var eye := Vector3(0, -(GunModels.SCOPE_SIGHT if gun == GunModels.MARKSMAN else GunModels.SIGHT), SIGHTS_AT[gun])
+	position = (HELD[gun] if slot in [0, 7] else REST).lerp(eye, sights) + bob * (1.0 - 0.85 * sights)
 	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.05 - carry * 0.04, kick * 0.055)
 	# With the sights up the view shows all recoil already, so they stay put.
 	rotation = Vector3(kick * 0.045 * hip - lowered * 0.25 - carry * 0.15, sway.x * 0.8 * hip + carry * 0.6, lowered * 0.45)
+
+	# The stock is at your shoulder then, below what you see.
+	guns[gun].get_node("Stock").visible = sights < 0.4
+	# A pistol's slide jumps back with each shot.
+	guns[GunModels.PISTOL].get_node("Slide").position.z = clampf(kick - 0.35, 0.0, 0.5) * 0.07
 
 	swing = maxf(swing - delta / (0.5 if stabbing else 0.28), 0.0)
 	var arc := sin(swing * PI)
@@ -146,7 +148,13 @@ func _show_slot(delta: float) -> void:
 		slot = now
 		raise = 0.0
 	raise = minf(raise + delta / 0.22, 1.0)
-	rifle.visible = slot == 0
+	var held := player.get_gun()
+	if held >= 0 and held != gun:
+		gun = held
+		raise = 0.0
+		muzzle.reparent(guns[gun].get_node("Muzzle"), false)
+	for number in 4:
+		guns[number].visible = number == held
 	portal_gun.visible = slot == 1
 	knife.visible = slot == 6
 	for kind in 4:
@@ -202,7 +210,7 @@ func _build_portal_gun() -> void:
 func _on_shot(info: Dictionary) -> void:
 	if info.shooter != 0:
 		return
-	kick = minf(kick + 0.75, 1.3)
+	kick = minf(kick + [0.75, 0.5, 1.6, 1.0][info.gun], 1.9 if info.gun == GunModels.MARKSMAN else 1.3)
 	flash_left = FLASH_SECONDS
 	flash.rotation.z = randf() * TAU
 	flash.scale = Vector3(1, 1, 1.8) * randf_range(0.8, 1.25)
@@ -220,7 +228,7 @@ func _material(color: Color, roughness: float) -> StandardMaterial3D:
 	return material
 
 
-func _box(material: Material, size: Vector3, at: Vector3, tilt := 0.0, parent: Node3D = rifle) -> MeshInstance3D:
+func _box(material: Material, size: Vector3, at: Vector3, tilt := 0.0, parent: Node3D = self) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size

@@ -39,9 +39,11 @@ All keys can be changed under Settings.
 | Shift | Sprint: faster and louder, and only forward |
 | Ctrl / C | Duck / walk silently |
 | Left click / R | Fire / reload |
-| 1–6, F | Rifle, portal gun, smoke, flash, blast, portal grenade; knife |
+| 1–4 | Main gun, pistol, knife, portal gun |
+| 5–8 | Smoke, flash, blast, portal grenade |
+| B, then 1–8 | Buy before a round, or pick a gun |
 | Wheel, Q | Next weapon, previous one |
-| Rifle: right click | Aim down the sights: steadier, but slower |
+| Guns: right click | Aim down the sights: steadier, but slower |
 | Knife: left / right click | Slash / stab, deadly from behind |
 | Portal gun: left / right click | Blue / orange portal |
 | Mouse back / forward | Blue / orange portal without switching |
@@ -59,11 +61,20 @@ All keys can be changed under Settings.
   to fly out of a wall.
 - In bomb rounds, the portal gun opens two portals per round, one pair. Moving an
   end counts as another one. Other modes have no limit.
+- In competitive bomb rounds, everything but the pistol and the knife costs
+  points: SMG 1300, rifle 2700, marksman rifle 3200, portal gun 4750, smoke 300,
+  flash 200, blast 300, portal grenade 1000. You start each half with 800, and
+  whoever survives keeps their things.
+- A won round pays 3250, a lost one 1400 and more after several in a row. Kills
+  pay 300, with the SMG 600, the marksman rifle 200 and the knife 1500. Planting
+  and defusing pay 300.
+- In casual bomb rounds and everywhere else, guns are free to pick.
 - Blasts destroy every portal they reach, yours too. It doesn't matter whose it
   is. Someone standing in it keeps it open until they step out.
 - A portal grenade opens your orange portal on the first surface where one fits,
   also where the gun can't see. It bounces for 0.4 seconds before it can stick.
-  Shoot the blue end yourself. You get one per life or round.
+  Shoot the blue end yourself. Without a portal gun, a second grenade makes the
+  pair.
 - The same throw always lands in the same place.
 - Smoke fills the space it lands in, up to a fixed volume. It hides you from
   bots exactly where it looks thick. Blasts push it aside for a moment.
@@ -78,7 +89,7 @@ All keys can be changed under Settings.
 you play. A dedicated one runs without Godot:
 
 ```sh
-OFFANGLE_PASSWORD=... cargo run --release -p server -- --mode rounds --team-size 5 --bots normal
+OFFANGLE_PASSWORD=... cargo run --release -p server -- --mode competitive --team-size 5 --bots normal
 ```
 
 `--help` lists the options. It listens on UDP port 27128.

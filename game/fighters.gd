@@ -5,6 +5,8 @@ const ENEMY := Color(0.8, 0.3, 0.22)
 const FRIEND := Color(0.22, 0.45, 0.8)
 const HEAD := Color(0.95, 0.72, 0.55)
 const STEP_DISTANCE := 2.1
+const SHOTS := [preload("res://sounds/shot.wav"), preload("res://sounds/shot_smg.wav"),
+	preload("res://sounds/shot_marksman.wav"), preload("res://sounds/shot_pistol.wav")]
 
 @onready var player: Player = $"../Player"
 
@@ -81,8 +83,14 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 		material.albedo_color.a = 0.45 if now.protected else 1.0
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if now.protected else BaseMaterial3D.TRANSPARENCY_DISABLED
 
-	body.gun.visible = now.holding != 6
-	body.knife.visible = not body.gun.visible
+	body.knife.visible = now.holding == 6
+	body.gun.visible = not body.knife.visible
+	var model: int = GunModels.PISTOL if now.holding == 7 or now.gun < 0 else now.gun
+	if model != body.model:
+		body.model = model
+		for number in 4:
+			body.guns[number].visible = number == model
+		body.flash.reparent(body.guns[model].get_node("Muzzle"), false)
 	body.knife_swing = maxf(body.knife_swing - delta / 0.25, 0.0)
 	body.knife.rotation.x = now.pitch - sin(body.knife_swing * PI) * 1.2
 	if now.loudness > 0.0 and index != 0:
@@ -116,6 +124,7 @@ func _on_shot(info: Dictionary) -> void:
 		if not body.root.visible:
 			# Out of sight, but shots are heard from afar.
 			body.root.position = info.from + Vector3.DOWN * 1.6
+		body.shot_sound.stream = SHOTS[info.gun]
 		body.shot_sound.pitch_scale = randf_range(0.95, 1.05)
 		body.shot_sound.play()
 		body.flash.show()
@@ -165,9 +174,13 @@ func _build(index: int) -> Dictionary:
 	var gun := Node3D.new()
 	gun.position = Vector3(0.12, 1.36, -0.15)
 	upper.add_child(gun)
-	_box(gun, Vector3(0.05, 0.09, 0.5), dark, Vector3(0, 0, -0.15))
-	_box(gun, Vector3(0.025, 0.025, 0.35), dark, Vector3(0, 0.01, -0.55))
-	_box(gun, Vector3(0.035, 0.18, 0.07), dark, Vector3(0, -0.12, -0.18))
+	var models: Array[Node3D] = []
+	for number in 4:
+		var model := GunModels.build(number, _gun_material)
+		model.position.z = -0.12
+		model.visible = number == 0
+		gun.add_child(model)
+		models.append(model)
 
 	var knife := Node3D.new()
 	knife.position = Vector3(0.2, 1.3, -0.25)
@@ -181,7 +194,7 @@ func _build(index: int) -> Dictionary:
 	var ball_of_fire := SphereMesh.new()
 	ball_of_fire.radius = 0.07
 	ball_of_fire.height = 0.14
-	var flash := _mesh(gun, ball_of_fire, glow, Vector3(0, 0.01, -0.75))
+	var flash := _mesh(models[0].get_node("Muzzle"), ball_of_fire, glow, Vector3.ZERO)
 	flash.hide()
 
 	var shot_sound := _sound(upper, "shot", 0.0, 14.0, 6)
@@ -190,7 +203,7 @@ func _build(index: int) -> Dictionary:
 	step_sound.max_distance = Player.get_step_range()
 	add_child(root)
 	return {
-		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun,
+		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun, "guns": models, "model": 0,
 		"knife": knife, "knife_swing": 0.0, "knife_sound": knife_sound,
 		"flash": flash, "materials": [cloth, skin], "shot_sound": shot_sound,
 		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "since_step": 0.0, "glow": 0.0,
@@ -204,6 +217,13 @@ func _material(color: Color) -> StandardMaterial3D:
 	material.emission_enabled = true
 	material.emission = Color(1, 0.9, 0.8)
 	material.emission_energy_multiplier = 0.0
+	return material
+
+
+func _gun_material(color: Color, roughness: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = roughness
 	return material
 
 

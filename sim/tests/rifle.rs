@@ -1,10 +1,14 @@
 use sim::arena::{Level, Spawn};
 use sim::body::Part;
-use sim::game::{Input, Trigger, step};
+use sim::game::{Act, Input, Press, Slot, Trigger, step};
+use sim::gun::Gun;
 use sim::movement;
-use sim::rifle::{Aim, MAGAZINE, climb};
+use sim::rifle::{Aim, climb};
+use sim::shop::Item;
 use sim::target::Target;
 use sim::{Brush, Game, Shot, TICK, Tuning, Vec3, World};
+
+const MAGAZINE: u32 = 30;
 
 const HELD: Option<Trigger> = Some(Trigger {
     from: 0.0,
@@ -114,14 +118,17 @@ fn a_spray_climbs_the_same_way_and_drifts_sideways() {
         for (i, shot) in spray.iter().enumerate() {
             let (right, up) = deviation(shot);
             let expected = climb(i as f32);
-            assert!((up - expected).abs() < 0.15, "shot {i}: {up}, not {expected}");
+            assert!(
+                (up - expected).abs() < 0.15,
+                "shot {i}: {up}, not {expected}"
+            );
             let most = if i < 3 { 0.4 } else { 4.0 };
             assert!(right.abs() < most, "shot {i}: {right} to the side");
         }
         sprays.push(deviation(&spray[20]).0);
         run(&w, &t, &mut game, &input(None, aim), 3.0);
-        assert!(game.fighters[0].rifle.punch.length() < 0.1);
-        game.fighters[0].rifle.ammo = MAGAZINE;
+        assert!(game.fighters[0].punch().length() < 0.1);
+        game.fighters[0].main.as_mut().unwrap().ammo = MAGAZINE;
     }
     let mean = sprays.iter().sum::<f32>() / 8.0;
     let varies = sprays.iter().map(|x| (x - mean).abs()).sum::<f32>() / 8.0;
@@ -140,7 +147,7 @@ fn tapping_beats_spraying_at_a_distance() {
         let (mut raw, mut held, mut count) = (0.0, 0.0, 0.0);
         for _ in 0..40 {
             for i in 0..12 {
-                let punch = game.fighters[0].rifle.punch;
+                let punch = game.fighters[0].punch();
                 let shots = run(&w, &t, &mut game, &input(HELD, aim), TICK);
                 let shots = if shots.is_empty() {
                     run(&w, &t, &mut game, &input(HELD, aim), TICK)
@@ -149,18 +156,30 @@ fn tapping_beats_spraying_at_a_distance() {
                 };
                 let (right, up) = deviation(&shots[0]);
                 raw += right.hypot(up);
-                let climbed = if pause.is_none() { climb(i as f32) } else { punch.y };
+                let climbed = if pause.is_none() {
+                    climb(i as f32)
+                } else {
+                    punch.y
+                };
                 held += right.hypot(up - climbed);
                 count += 1.0;
-                run(&w, &t, &mut game, &input(None, aim), pause.unwrap_or(0.1) - TICK);
+                run(
+                    &w,
+                    &t,
+                    &mut game,
+                    &input(None, aim),
+                    pause.unwrap_or(0.1) - TICK,
+                );
             }
             run(&w, &t, &mut game, &input(None, aim), 3.0);
-            game.fighters[0].rifle.ammo = MAGAZINE;
+            game.fighters[0].main.as_mut().unwrap().ammo = MAGAZINE;
         }
         (raw / count, held / count)
     };
     let (spray, tap, slow) = (measure(None), measure(Some(0.25)), measure(Some(0.4)));
-    println!("average miss in degrees, as is and pulled down: spray {spray:.2?}, 4 taps a second {tap:.2?}, 2.5 taps {slow:.2?}");
+    println!(
+        "average miss in degrees, as is and pulled down: spray {spray:.2?}, 4 taps a second {tap:.2?}, 2.5 taps {slow:.2?}"
+    );
     assert!(tap.0 < 0.8 && tap.1 < spray.1 * 0.5);
     assert!(slow.0 < 0.25);
 }
@@ -181,7 +200,11 @@ fn sights_steady_the_gun_but_cost_speed() {
     };
     let state = |game: &Game| {
         let f = &game.fighters[0];
-        (f.body.speed(), f.rifle.spread(&t, &f.body), f.body.sights)
+        (
+            f.body.speed(),
+            f.gun().unwrap().spread(&t, &f.body),
+            f.body.sights,
+        )
     };
     let hip = state(&game).1;
     run(&w, &t, &mut game, &go(0.0, true, false), 0.2);
@@ -198,7 +221,9 @@ fn sights_steady_the_gun_but_cost_speed() {
     run(&w, &t, &mut game, &go(1.0, false, true), 1.0);
     let (fast, ..) = state(&game);
     assert!((fast - 279.5).abs() < 1.0, "{fast}");
-    println!("spread: {hip:.2} still, {still:.2} with sights, {creeping:.2} moving with sights, {running:.2} running");
+    println!(
+        "spread: {hip:.2} still, {still:.2} with sights, {creeping:.2} moving with sights, {running:.2} running"
+    );
     assert!(creeping < 1.5 && running > 8.0);
 
     // Raising the sights at full speed doesn't make running shots accurate.
@@ -213,7 +238,16 @@ fn sights_steady_the_gun_but_cost_speed() {
     };
     run(&w, &t, &mut game, &shooting, 0.5);
     assert!(state(&game).0 < 110.0);
-    run(&w, &t, &mut game, &Input { reload: true, ..go(0.0, true, false) }, 0.3);
+    run(
+        &w,
+        &t,
+        &mut game,
+        &Input {
+            reload: true,
+            ..go(0.0, true, false)
+        },
+        0.3,
+    );
     assert_eq!(state(&game).2, 0.0);
 }
 
@@ -221,7 +255,12 @@ fn sights_steady_the_gun_but_cost_speed() {
 fn accuracy_depends_on_standing_still() {
     let (w, t) = (world(vec![]), Tuning::default());
     let (mut game, _) = facing(&w, vec![], Vec3::NEG_Z);
-    let spread = |game: &Game| game.fighters[0].rifle.spread(&t, &game.fighters[0].body);
+    let spread = |game: &Game| {
+        game.fighters[0]
+            .gun()
+            .unwrap()
+            .spread(&t, &game.fighters[0].body)
+    };
     assert!(spread(&game) <= 0.15);
 
     let go = |forward| Input {
@@ -296,4 +335,107 @@ fn strafing_targets_stay_on_their_track() {
         assert!(x.abs() <= 300.0 && (x - last).abs() <= 2.16);
         last = x;
     }
+}
+
+fn press(act: Act) -> Input {
+    Input {
+        presses: vec![Press {
+            at: 0.0,
+            aim: Aim::default(),
+            act,
+        }],
+        ..Input::default()
+    }
+}
+
+/// Someone who just took this gun in hand.
+fn armed_with(w: &Level, gun: Gun, targets: Vec<Target>, at: Vec3) -> (Game, Aim) {
+    let (mut game, aim) = facing(w, targets, at);
+    let act = match gun {
+        Gun::Pistol => Act::Switch(Slot::Pistol),
+        _ => Act::Shop(Item::Gun(gun)),
+    };
+    run(w, &Tuning::default(), &mut game, &press(act), TICK);
+    run(w, &Tuning::default(), &mut game, &Input::default(), 0.5);
+    assert_eq!(game.fighters[0].gun().unwrap().gun, gun);
+    (game, aim)
+}
+
+/// One click that lasts a few ticks.
+fn click(w: &Level, t: &Tuning, game: &mut Game, aim: Aim, seconds: f32) -> Vec<Shot> {
+    let clicked = Some(Trigger {
+        click_aim: Some(aim),
+        ..HELD.unwrap()
+    });
+    let mut shots = run(w, t, game, &input(clicked, aim), TICK);
+    shots.extend(run(w, t, game, &input(HELD, aim), seconds - TICK));
+    run(w, t, game, &input(None, aim), TICK);
+    shots
+}
+
+#[test]
+fn some_guns_fire_once_per_click() {
+    let w = world(vec![]);
+    let t = Tuning::default();
+    for (gun, held, clicks) in [
+        (Gun::Rifle, 10, None),
+        (Gun::Smg, 14, None),
+        (Gun::Pistol, 1, Some(6)),
+        (Gun::Marksman, 1, Some(3)),
+    ] {
+        let (mut game, aim) = armed_with(&w, gun, vec![], Vec3::new(0.0, 64.0, -100.0));
+        assert_eq!(click(&w, &t, &mut game, aim, 0.99).len(), held, "{gun:?}");
+        run(&w, &t, &mut game, &input(None, aim), 0.5);
+        if let Some(clicks) = clicks {
+            // Holding on a little too early still counts, once.
+            let shots: usize = (0..7)
+                .map(|_| click(&w, &t, &mut game, aim, 0.15).len())
+                .sum();
+            assert!(shots.abs_diff(clicks) <= 1, "{gun:?}: {shots}");
+        }
+    }
+}
+
+#[test]
+fn guns_differ_in_what_they_do_to_people() {
+    let w = world(vec![]);
+    let t = Tuning {
+        recoil_scale: 0.0,
+        ..no_spread()
+    };
+    for (gun, distance, height, needed) in [
+        (Gun::Marksman, 3000.0, 52.0, 2),
+        (Gun::Marksman, 3000.0, 65.0, 1),
+        (Gun::Rifle, 3000.0, 52.0, 4),
+        (Gun::Smg, 300.0, 52.0, 5),
+        (Gun::Smg, 2000.0, 52.0, 8),
+        (Gun::Pistol, 300.0, 52.0, 4),
+        (Gun::Pistol, 300.0, 65.0, 1),
+    ] {
+        let target = Target::standing(Vec3::new(30.0, 0.0, -distance));
+        let at = Vec3::new(30.0, height, -distance);
+        let (mut game, aim) = armed_with(&w, gun, vec![target], at);
+        let mut shots = 0;
+        while game.targets[0].is_up() && shots < 20 {
+            shots += click(&w, &t, &mut game, aim, TICK * 2.0).len();
+            run(&w, &t, &mut game, &input(None, aim), 0.03);
+        }
+        assert_eq!(shots, needed, "{gun:?} at {distance}");
+    }
+}
+
+#[test]
+fn the_marksman_rifle_needs_its_scope() {
+    let w = world(vec![]);
+    let t = Tuning::default();
+    let (mut game, aim) = armed_with(&w, Gun::Marksman, vec![], Vec3::NEG_Z * 100.0);
+    let spread = |game: &Game| {
+        let you = &game.fighters[0];
+        you.gun().unwrap().spread(&t, &you.body)
+    };
+    assert!(spread(&game) > 1.5, "{}", spread(&game));
+    let mut scoped = input(None, aim);
+    scoped.movement.aim = true;
+    run(&w, &t, &mut game, &scoped, 0.4);
+    assert!(spread(&game) < 0.1, "{}", spread(&game));
 }

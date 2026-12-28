@@ -1,6 +1,7 @@
 extends ScaledLayer
 ## Main menu, pause menu and settings.
 
+const Crosshair := preload("res://crosshair.gd")
 const ACCENT := Color(1.0, 0.62, 0.2)
 
 @onready var player: Player = $"../Player"
@@ -180,6 +181,7 @@ func _fill_side() -> void:
 
 func _show_rounds() -> void:
 	var rows := _new_page("Bomb rounds", "Attackers plant the bomb at A or B, defenders stop them. No respawns until\nthe next round, and the teams swap sides at half time.")
+	_choice(rows, "Guns", "competitive", ["Cost points you earn", "Free to pick"], [true, false])
 	_number(rows, "Players per team", "team_size", 1, 5, 1, "%d")
 	_choice(rows, "Difficulty", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
 	_choice(rows, "First to", "first_to", ["4 rounds", "7 rounds", "13 rounds"], [4, 7, 13])
@@ -187,7 +189,7 @@ func _show_rounds() -> void:
 	var start := func(watch: bool) -> void:
 		play(func() -> void:
 			player.set_difficulty(Settings.values.difficulty)
-			player.start_rounds(Settings.values.team_size, Settings.values.first_to, watch))
+			player.start_rounds(Settings.values.team_size, Settings.values.first_to, Settings.values.competitive, watch))
 	rows.add_child(_button("Start", start.bind(false), true))
 	rows.add_child(_button("Just watch the bots", start.bind(true)))
 
@@ -240,6 +242,7 @@ func _show_online(trouble := "") -> void:
 	heading.text = "Or open a server on this computer"
 	rows.add_child(heading)
 	_choice(rows, "Mode", "host_mode", ["Bomb rounds", "Deathmatch"], [0, 1])
+	_choice(rows, "Guns in bomb rounds", "competitive", ["Cost points you earn", "Free to pick"], [true, false])
 	_choice(rows, "Bots", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
 	_text(rows, "Password", "host_password", "none: anyone can join", 64, true)
 	var note := label(17, Color(1, 1, 1, 0.65))
@@ -262,7 +265,7 @@ func _join_invite() -> void:
 func _host() -> void:
 	var values: Dictionary = Settings.values
 	var rounds: bool = values.host_mode == 0
-	var trouble: String = player.host(rounds, values.team_size if rounds else values.bots + 1,
+	var trouble: String = player.host(rounds, values.competitive, values.team_size if rounds else values.bots + 1,
 			values.first_to if rounds else values.minutes, values.difficulty, values.host_password)
 	if trouble:
 		_show_online(trouble)
@@ -279,11 +282,11 @@ func _own_addresses() -> PackedStringArray:
 	return found
 
 
-func _show_settings(tab := "Controls") -> void:
+func _show_settings(tab := "Mouse") -> void:
 	var rows := _new_page("Settings")
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 10)
-	for title: String in ["Controls", "Crosshair", "Video", "Sound"]:
+	for title: String in ["Mouse", "Keys", "Crosshair", "Video", "Sound"]:
 		var button := _button(title, func() -> void: _show_settings(title), title == tab)
 		button.custom_minimum_size = Vector2(150, 0)
 		button.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -291,10 +294,10 @@ func _show_settings(tab := "Controls") -> void:
 	rows.add_child(tabs)
 	_space(rows, 8)
 	match tab:
-		"Controls":
+		"Mouse":
 			_number(rows, "Mouse sensitivity (same as CS)", "sensitivity", 0.1, 8.0, 0.01, "%.2f")
 			_number(rows, "Sensitivity with sights up", "sights_sensitivity", 0.3, 2.0, 0.01, "%.2f")
-			_space(rows, 4)
+		"Keys":
 			var keys := GridContainer.new()
 			keys.columns = 2
 			keys.add_theme_constant_override("h_separation", 24)
@@ -303,21 +306,7 @@ func _show_settings(tab := "Controls") -> void:
 				keys.add_child(_bind_row(action[0], action[1]))
 			rows.add_child(keys)
 		"Crosshair":
-			var preview := PanelContainer.new()
-			preview.custom_minimum_size.y = 130
-			preview.add_theme_stylebox_override("panel", box(Color(0.42, 0.46, 0.52), 0))
-			var crosshair := Control.new()
-			crosshair.set_script(load("res://crosshair.gd"))
-			preview.add_child(crosshair)
-			rows.add_child(preview)
-			_number(rows, "Length", "crosshair_size", 0, 30, 1, "%d")
-			_number(rows, "Gap", "crosshair_gap", 0, 20, 1, "%d")
-			_number(rows, "Thickness", "crosshair_thickness", 1, 8, 1, "%d")
-			_toggle(rows, "Center dot", "crosshair_dot")
-			_toggle(rows, "Dark outline", "crosshair_outline")
-			_choice(rows, "Color", "crosshair_color", ["Green", "Cyan", "Yellow", "Pink", "White"], [
-				Color(0.2, 1.0, 0.4), Color(0.2, 0.95, 1.0), Color(1.0, 0.95, 0.2),
-				Color(1.0, 0.35, 0.8), Color.WHITE])
+			_crosshair_page(rows)
 		"Video":
 			_number(rows, "Field of view (CS uses 90)", "fov", 70, 120, 1, "%d")
 			_toggle(rows, "Fullscreen", "fullscreen")
@@ -335,10 +324,90 @@ func _show_settings(tab := "Controls") -> void:
 		_show_settings(tab)))
 
 
+func _crosshair_page(rows: Container) -> void:
+	# How it looks in front of a wall, in a dark corner, and on an opponent.
+	var previews := HBoxContainer.new()
+	previews.add_theme_constant_override("separation", 6)
+	for color: Color in [Color(0.62, 0.68, 0.75), Color(0.13, 0.14, 0.17), Color(0.85, 0.42, 0.2)]:
+		var preview := PanelContainer.new()
+		preview.custom_minimum_size.y = 110
+		preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preview.clip_contents = true
+		preview.add_theme_stylebox_override("panel", box(color, 0))
+		var crosshair := Control.new()
+		crosshair.set_script(Crosshair)
+		preview.add_child(crosshair)
+		previews.add_child(preview)
+	rows.add_child(previews)
+	var styles := HBoxContainer.new()
+	styles.add_theme_constant_override("separation", 6)
+	for style: String in Crosshair.STYLES:
+		styles.add_child(_small_button(style, func() -> void: _use_crosshair(Crosshair.from_numbers(Crosshair.STYLES[style]))))
+	rows.add_child(styles)
+	var colors := _row(rows, "Color")
+	for color: Color in [Color(0.2, 1.0, 0.4), Color(0.2, 0.95, 1.0), Color(1.0, 0.95, 0.2), Color(1.0, 0.35, 0.8), Color(1.0, 0.25, 0.2), Color.WHITE]:
+		var swatch := Button.new()
+		swatch.custom_minimum_size = Vector2(38, 34)
+		for state: String in ["normal", "hover", "pressed"]:
+			swatch.add_theme_stylebox_override(state, box(color if state == "normal" else color.lightened(0.3), 4))
+		swatch.pressed.connect(func() -> void: _use_crosshair({"crosshair_color": Color(color, Settings.values.crosshair_color.a)}))
+		colors.add_child(swatch)
+	var picker := ColorPickerButton.new()
+	picker.custom_minimum_size = Vector2(90, 34)
+	picker.color = Settings.values.crosshair_color
+	picker.tooltip_text = "Any color, and how see-through it is"
+	picker.color_changed.connect(func(color: Color) -> void: Settings.put("crosshair_color", color))
+	colors.add_child(picker)
+	_number(rows, "Line length", "crosshair_size", 0, 40, 1, "%d")
+	_number(rows, "Gap", "crosshair_gap", -5, 30, 1, "%d")
+	_number(rows, "Thickness", "crosshair_thickness", 1, 10, 1, "%d")
+	_number(rows, "Circle", "crosshair_circle", 0, 40, 1, "%d")
+	_number(rows, "Dot size", "crosshair_dot_size", 1, 12, 1, "%d")
+	_number(rows, "Dot size with sights up", "crosshair_sights_dot", 1, 6, 1, "%d")
+	var switches := HBoxContainer.new()
+	switches.add_theme_constant_override("separation", 30)
+	for toggle: Array in [["Center dot", "crosshair_dot"], ["Top line", "crosshair_top"], ["Dark outline", "crosshair_outline"]]:
+		var column := HBoxContainer.new()
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_toggle(column, toggle[0], toggle[1])
+		column.get_child(0).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		switches.add_child(column)
+	rows.add_child(switches)
+	var share := HBoxContainer.new()
+	share.add_theme_constant_override("separation", 6)
+	var copy := _small_button("Copy crosshair code", func() -> void: pass)
+	copy.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(Crosshair.write_code(Settings.values))
+		copy.text = "Copied")
+	share.add_child(copy)
+	var paste := _small_button("Paste crosshair code", func() -> void: pass)
+	paste.pressed.connect(func() -> void:
+		var values := Crosshair.read_code(DisplayServer.clipboard_get())
+		if values:
+			_use_crosshair(values)
+		else:
+			paste.text = "No code copied")
+	share.add_child(paste)
+	rows.add_child(share)
+
+
+func _use_crosshair(values: Dictionary) -> void:
+	for key: String in values:
+		Settings.put(key, values[key])
+	_show_settings("Crosshair")
+
+
+func _small_button(text: String, action: Callable) -> Button:
+	var button := _button(text, action)
+	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size", 18)
+	return button
+
+
 func _apply_settings() -> void:
 	player.sensitivity = Settings.values.sensitivity
-	# The same hand movement covers the same part of the screen.
-	player.sights_sensitivity = Settings.values.sights_sensitivity / Settings.SIGHTS_ZOOM
+	player.sights_sensitivity = Settings.values.sights_sensitivity
 
 
 func _take_bind(event: InputEvent) -> void:
@@ -353,7 +422,7 @@ func _take_bind(event: InputEvent) -> void:
 	if code != KEY_ESCAPE:
 		Settings.bind(binding, code)
 	binding = ""
-	_show_settings("Controls")
+	_show_settings("Keys")
 
 
 # Building blocks.

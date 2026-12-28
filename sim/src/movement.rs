@@ -51,6 +51,9 @@ pub struct Input {
     /// Speed with what is in hand, as a share of the speed with the rifle. The
     /// game sets this itself.
     pub pace: f32,
+    /// The same for the time to raise the sights, and the speed with them up.
+    pub raise: f32,
+    pub sights_pace: f32,
 }
 
 impl Default for Input {
@@ -67,6 +70,8 @@ impl Default for Input {
             sprint: false,
             aim: false,
             pace: 1.0,
+            raise: 1.0,
+            sights_pace: 1.0,
         }
     }
 }
@@ -163,7 +168,7 @@ struct Mover<'a> {
 impl Mover<'_> {
     fn run(&mut self, input: &Input) {
         self.duck(input.duck);
-        let raise = self.dt / self.tuning.sights_seconds.max(0.01);
+        let raise = self.dt / (self.tuning.sights_seconds * input.raise).max(0.01);
         let raise = if input.aim { raise } else { -raise };
         self.s.sights = (self.s.sights + raise).clamp(0.0, 1.0);
 
@@ -251,7 +256,7 @@ impl Mover<'_> {
         let scale = if self.s.ducked {
             self.tuning.duck_scale
         } else if input.aim {
-            self.tuning.sights_speed
+            self.tuning.sights_speed * input.sights_pace
         } else if input.walk {
             self.tuning.walk_scale
         } else if input.sprint && input.forward > 0.5 {

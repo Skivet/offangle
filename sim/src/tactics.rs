@@ -45,6 +45,8 @@ struct Job {
 pub struct Tactics {
     rng: Rng,
     round: u32,
+    /// The last round in which the jobs were given to those with grenades.
+    equipped: u32,
     /// The site the attackers are going for, and how.
     pub site: usize,
     pub style: Style,
@@ -68,6 +70,7 @@ impl Tactics {
         Self {
             rng: Rng::new(seed ^ 0x7AC7),
             round: 0,
+            equipped: 0,
             site: 0,
             style: Style::Execute,
             go_at: None,
@@ -128,6 +131,11 @@ impl Tactics {
         if rounds.number != self.round {
             self.round = rounds.number;
             self.plan(objective, game);
+        }
+        // Only now is it known who bought which grenades.
+        if rounds.phase != Phase::Freeze && self.equipped != self.round {
+            self.equipped = self.round;
+            self.give_jobs(objective, game);
         }
         self.ticks = self.ticks.wrapping_add(1);
         if !self.ticks.is_multiple_of(16) {
@@ -205,20 +213,22 @@ impl Tactics {
             Some(Bomb::Carried(who)) => who,
             _ => usize::MAX,
         };
-        let mut attack = attack.into_iter();
         for (i, fighter) in game.fighters.iter().enumerate() {
             if self.people[i] || !fighter.is_alive() {
                 continue;
             }
+            let carries = |l: &Lineup| fighter.grenades[l.kind as usize] > 0;
             let lineup = if game.is_attacker(i) {
-                if i == carrier { None } else { attack.next() }
+                let next = attack.iter().position(carries);
+                next.filter(|_| i != carrier)
+                    .map(|next| attack.remove(next))
             } else {
                 // Now and then a defender smokes off the way in right away.
                 let place = self.posts[i].0;
                 let mut own = objective
                     .lineups
                     .iter()
-                    .filter(|l| !l.attack && l.site == place);
+                    .filter(|l| !l.attack && l.site == place && carries(l));
                 own.next().copied().filter(|_| self.rng.chance(0.3))
             };
             self.jobs[i] = lineup.map(|lineup| Job {

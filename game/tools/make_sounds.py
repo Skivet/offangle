@@ -39,15 +39,15 @@ def noise(seed, cutoff):
     return sample
 
 
-def gunshot():
-    crack, body, tail = noise(1, 9000), noise(2, 1400), noise(3, 500)
+def gunshot(seed=1, pitch=55, body_decay=26, tail_decay=7, bass=0.9, bright=9000):
+    crack, body, tail = noise(seed, bright), noise(seed + 1, 1400), noise(seed + 2, 500)
 
     def sample(t):
-        thump = math.sin(2 * math.pi * (55 * t + 2.6 * (1 - math.exp(-t * 38))))
+        thump = math.sin(2 * math.pi * (pitch * t + 2.6 * (1 - math.exp(-t * 38))))
         v = 1.1 * crack() * math.exp(-t * 85)
-        v += 2.6 * body() * math.exp(-t * 26)
-        v += 0.9 * thump * math.exp(-t * 20)
-        v += 1.6 * tail() * math.exp(-t * 7) * min(1.0, t * 60)
+        v += 2.6 * body() * math.exp(-t * body_decay)
+        v += bass * thump * math.exp(-t * 20)
+        v += 1.6 * tail() * math.exp(-t * tail_decay) * min(1.0, t * 60)
         return math.tanh(1.8 * v)
 
     return sample
@@ -77,6 +77,9 @@ def clicks(times):
 
 OUT.mkdir(exist_ok=True)
 render("shot", 0.55, gunshot(), 0.85)
+render("shot_smg", 0.32, gunshot(50, 80, 42, 13, 0.6, 7000), 0.7)
+render("shot_marksman", 1.1, gunshot(60, 42, 17, 3.6, 1.6, 11000), 0.95)
+render("shot_pistol", 0.4, gunshot(70, 95, 34, 10, 0.7, 10000), 0.75)
 render("hit", 0.06, ring([(1500, 1.0), (2400, 0.5)], 75), 0.5)
 render("headshot", 0.28, ring([(2150, 1.0), (3370, 0.7), (5230, 0.45), (7100, 0.2)], 15), 0.6)
 render("kill", 0.22, ring([(880, 1.0), (1320, 0.8)], 18), 0.45)

@@ -30,8 +30,16 @@ const BOT_NAMES: [&str; 12] = [
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
-    Rounds { team_size: usize, first_to: u32 },
-    Deathmatch { fighters: usize, minutes: f64 },
+    Rounds {
+        team_size: usize,
+        first_to: u32,
+        /// Everything but the pistol costs points.
+        competitive: bool,
+    },
+    Deathmatch {
+        fighters: usize,
+        minutes: f64,
+    },
 }
 
 #[derive(Clone)]
@@ -112,7 +120,8 @@ fn new_game(settings: &Settings, seed: u64) -> (Map, Level, Game, Crew) {
         Mode::Rounds {
             team_size,
             first_to,
-        } => Game::bomb_rounds(&level, team_size, first_to),
+            competitive,
+        } => Game::bomb_rounds(&level, team_size, first_to, competitive),
         Mode::Deathmatch { fighters, minutes } => {
             Game::deathmatch(&level, fighters, minutes * 60.0)
         }

@@ -387,7 +387,7 @@ fn a_destroyed_portal_never_closes_around_someone() {
 fn rounds_allow_one_pair_of_portals() {
     let level = sim::Map::Depot.load();
     let tuning = Tuning::default();
-    let mut game = Game::bomb_rounds(&level, 1, 4);
+    let mut game = Game::bomb_rounds(&level, 1, 4, false);
     let mut opened = 0;
     let mut before = game.portals[0];
     for tick in 0..128 * 12 {

@@ -10,7 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const HELP: &str = "\
 Usage: server [options]
 
-  --mode rounds|deathmatch   what to play (rounds)
+  --mode competitive|casual|deathmatch
+                             what to play (competitive). In competitive bomb
+                             rounds, guns cost points; in casual ones, they
+                             are free
   --team-size N              players per team in rounds, 1 to 5 (5)
   --first-to N               rounds needed to win (7)
   --fighters N               players in deathmatch, 2 to 12 (8)
@@ -28,7 +31,7 @@ struct Options {
 }
 
 fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, String> {
-    let (mut mode, mut bots) = ("rounds".to_string(), BotSkill::default());
+    let (mut mode, mut bots) = ("competitive".to_string(), BotSkill::default());
     let (mut team_size, mut first_to) = (5, 7);
     let (mut fighters, mut minutes) = (8, 10);
     let mut listen = format!("0.0.0.0:{DEFAULT_PORT}");
@@ -57,15 +60,16 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, String>
         }
     }
     let mode = match mode.as_str() {
-        "rounds" => Mode::Rounds {
+        "competitive" | "casual" => Mode::Rounds {
             team_size,
             first_to,
+            competitive: mode == "competitive",
         },
         "deathmatch" => Mode::Deathmatch {
             fighters,
             minutes: minutes as f64,
         },
-        _ => return Err("--mode must be rounds or deathmatch".into()),
+        _ => return Err("--mode must be competitive, casual or deathmatch".into()),
     };
     Ok(Options {
         settings: Settings {

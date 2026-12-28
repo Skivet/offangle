@@ -1,7 +1,10 @@
-use sim::game::{Act, Input, Press, YOU, step};
+use sim::game::{Act, Input, Press, Slot, YOU, step};
 use sim::grenade::Kind;
+use sim::gun::Gun;
 use sim::nav::Nav;
+use sim::rifle::Aim;
 use sim::rounds::{Bomb, Phase, Reason};
+use sim::shop::Item;
 use sim::{Client, Game, Keys, State, TICK, Tuning, Vec3, depot::depot};
 
 #[test]
@@ -106,7 +109,7 @@ fn run(level: &sim::arena::Level, game: &mut Game, inputs: &[Input], seconds: f6
 #[test]
 fn planting_defusing_and_exploding_decide_rounds() {
     let level = depot();
-    let mut game = Game::bomb_rounds(&level, 1, 3);
+    let mut game = Game::bomb_rounds(&level, 1, 3, false);
     let mut inputs = vec![Input::default(); 2];
     let phase = |g: &Game| g.rounds.as_ref().unwrap().phase;
     let bomb = |g: &Game| g.rounds.as_ref().unwrap().bomb;
@@ -178,7 +181,7 @@ fn planting_defusing_and_exploding_decide_rounds() {
 #[test]
 fn the_bomb_can_be_dropped_and_picked_up() {
     let level = depot();
-    let mut game = Game::bomb_rounds(&level, 2, 3);
+    let mut game = Game::bomb_rounds(&level, 2, 3, false);
     let mut inputs = vec![Input::default(); 4];
     run(&level, &mut game, &inputs, 5.5);
     let Bomb::Carried(who) = game.rounds.as_ref().unwrap().bomb else {
@@ -209,7 +212,7 @@ fn bots_play_whole_matches_with_tactics() {
     let matches: Vec<_> = (1..=6u64)
         .map(|seed| {
             std::thread::spawn(move || {
-                let mut client = Client::bomb_rounds(5, 6, seed, true);
+                let mut client = Client::bomb_rounds(5, 6, seed % 2 == 0, seed, true);
                 let mut log = Vec::new();
                 let (mut decided, mut planted, mut smokes, mut most) = (0, false, 0, 0);
                 for _ in 0..(1500.0 / TICK) as usize {
@@ -230,9 +233,10 @@ fn bots_play_whole_matches_with_tactics() {
                         let left = rounds.phase_ends - 4.0;
                         let style = client.style().unwrap();
                         let alive = game.fighters.iter().filter(|f| f.is_alive()).count();
-                        println!("match {seed} round {decided}: {style:?}, attackers {}, {reason:?}, planted {planted}, {alive} alive, at {left:.0}",
+                        let guns = game.fighters.iter().filter(|f| f.main.is_some()).count();
+                        println!("match {seed} round {decided}: {guns} guns, {style:?}, attackers {}, {reason:?}, planted {planted}, {alive} alive, at {left:.0}",
                             if attack { "win" } else { "lose" });
-                        log.push((attack, reason, planted));
+                        log.push((attack, reason, planted, seed % 2 == 0));
                         (planted, most) = (false, 0);
                     }
                     if game.is_over() {
@@ -258,6 +262,182 @@ fn bots_play_whole_matches_with_tactics() {
         planted * 100.0,
         timeouts * 100.0
     );
+    for competitive in [false, true] {
+        let these: Vec<_> = log.iter().filter(|r| r.3 == competitive).collect();
+        let won = these.iter().filter(|r| r.0).count() as f32 / these.len() as f32;
+        println!(
+            "competitive {competitive}: attackers win {:.0}% of {}",
+            won * 100.0,
+            these.len()
+        );
+    }
     assert!((0.25..0.75).contains(&attack));
     assert!(planted > 0.3 && timeouts < 0.15 && smokes > 0.8);
+}
+
+/// A competitive match of one against one, in which nobody moves.
+struct Duel {
+    level: sim::Level,
+    game: Game,
+}
+
+impl Duel {
+    fn new() -> Self {
+        let level = depot();
+        let game = Game::bomb_rounds(&level, 1, 4, true);
+        Self { level, game }
+    }
+
+    fn act(&mut self, who: usize, act: Act) {
+        let mut inputs = vec![Input::default(); 2];
+        inputs[who].presses.push(Press {
+            at: 0.0,
+            aim: Aim::default(),
+            act,
+        });
+        self.game = step(&self.level, &Tuning::default(), &self.game, &inputs, TICK).0;
+        self.game.end_tick(&self.level);
+    }
+
+    fn shop(&mut self, item: Item) -> u32 {
+        self.act(YOU, Act::Shop(item));
+        self.game.fighters[YOU].points
+    }
+
+    /// Lets time pass until a phase begins.
+    fn until(&mut self, phase: Phase) {
+        for _ in 0..(200.0 / TICK) as usize {
+            self.act(YOU, Act::Call(0));
+            if self.game.rounds.as_ref().unwrap().phase == phase {
+                return;
+            }
+        }
+        panic!("never got to {phase:?}");
+    }
+}
+
+#[test]
+fn everything_but_the_pistol_costs_points() {
+    let mut duel = Duel::new();
+    let you = |duel: &Duel| duel.game.fighters[YOU].clone();
+    assert_eq!((you(&duel).points, you(&duel).slot), (800, Slot::Pistol));
+    assert!(you(&duel).main.is_none() && !you(&duel).portal_gun);
+    // Too expensive, then affordable, then returned.
+    assert_eq!(duel.shop(Item::PortalGun), 800);
+    assert_eq!(duel.shop(Item::Gun(Gun::Rifle)), 800);
+    assert_eq!(duel.shop(Item::Grenade(Kind::Flash)), 600);
+    assert_eq!(duel.shop(Item::Grenade(Kind::Flash)), 800);
+    assert_eq!(you(&duel).grenades, [0; 4]);
+    // Two smokes fit.
+    let points = [0; 3].map(|_| duel.shop(Item::Grenade(Kind::Smoke)));
+    assert_eq!(points, [500, 200, 800]);
+
+    // Without the portal gun there are no portals, not even quick ones.
+    duel.until(Phase::Live);
+    duel.act(YOU, Act::Portal(0));
+    assert_eq!(you(&duel).portal_shots, 0);
+    duel.act(YOU, Act::Switch(Slot::Main));
+    assert_eq!(you(&duel).slot, Slot::Pistol);
+    assert_eq!(
+        duel.shop(Item::Grenade(Kind::Flash)),
+        800,
+        "too late to buy"
+    );
+
+    // Time runs out, and you attacked: a loss for you, a win for them.
+    duel.until(Phase::Freeze);
+    assert_eq!(you(&duel).points, 800 + 1400);
+    assert_eq!(duel.game.fighters[1].points, 800 + 3250);
+}
+
+#[test]
+fn points_buy_guns_that_survivors_keep() {
+    let mut duel = Duel::new();
+    duel.game.fighters[YOU].points = 9000;
+    assert_eq!(duel.shop(Item::Gun(Gun::Smg)), 7700);
+    assert_eq!(
+        duel.shop(Item::Gun(Gun::Rifle)),
+        6300,
+        "the SMG is returned"
+    );
+    assert_eq!(duel.shop(Item::PortalGun), 1550);
+    assert_eq!(duel.shop(Item::PortalGun), 6300);
+    assert_eq!(duel.shop(Item::PortalGun), 1550);
+    assert_eq!(duel.shop(Item::Grenade(Kind::Smoke)), 1250);
+    duel.until(Phase::Live);
+    duel.until(Phase::Freeze);
+    let you = duel.game.fighters[YOU].clone();
+    assert_eq!(you.main.as_ref().unwrap().gun, Gun::Rifle);
+    assert!(you.portal_gun && you.portals_left == 2 && you.grenades[0] == 1);
+    assert_eq!(you.points, 1250 + 1400);
+    // Swapping the gun that was kept, and changing your mind.
+    duel.game.fighters[YOU].points = 5000;
+    assert_eq!(duel.shop(Item::Gun(Gun::Rifle)), 5000, "already there");
+    assert_eq!(duel.shop(Item::Gun(Gun::Marksman)), 1800);
+    assert_eq!(duel.shop(Item::Gun(Gun::Marksman)), 5000);
+    assert_eq!(
+        duel.game.fighters[YOU].main.as_ref().unwrap().gun,
+        Gun::Rifle
+    );
+
+    // Losing again pays more. The second half starts from nothing.
+    duel.until(Phase::Live);
+    duel.until(Phase::Freeze);
+    assert_eq!(duel.game.fighters[YOU].points, 5000 + 1900);
+    duel.until(Phase::Live);
+    duel.until(Phase::Freeze);
+    let you = &duel.game.fighters[YOU];
+    assert_eq!(duel.game.rounds.as_ref().unwrap().number, 4);
+    assert_eq!(
+        (you.points, you.portal_gun, you.main.is_none()),
+        (800, false, true)
+    );
+}
+
+#[test]
+fn casual_rounds_give_a_free_pick() {
+    let level = depot();
+    let mut duel = Duel {
+        game: Game::bomb_rounds(&level, 1, 4, false),
+        level,
+    };
+    duel.shop(Item::Gun(Gun::Marksman));
+    let gun = |duel: &Duel| duel.game.fighters[YOU].main.as_ref().unwrap().gun;
+    assert_eq!(gun(&duel), Gun::Marksman);
+    duel.until(Phase::Live);
+    duel.shop(Item::Gun(Gun::Smg));
+    assert_eq!(gun(&duel), Gun::Marksman, "not during a round");
+    duel.until(Phase::Freeze);
+    assert_eq!(gun(&duel), Gun::Smg);
+    assert!(duel.game.fighters[YOU].portal_gun);
+}
+
+#[test]
+fn two_portal_grenades_make_a_pair_without_the_gun() {
+    let mut duel = Duel::new();
+    duel.game.fighters[YOU].points = 2500;
+    assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 1500);
+    assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 500);
+    duel.until(Phase::Live);
+    for (n, yaw) in [(1, 0.0_f32), (2, 90.0)] {
+        duel.act(YOU, Act::Switch(Slot::Grenade(Kind::Portal)));
+        for _ in 0..(1.5 / TICK) as usize {
+            duel.act(YOU, Act::Call(0));
+        }
+        let mut inputs = vec![Input::default(); 2];
+        inputs[YOU].presses.push(Press {
+            at: 0.0,
+            aim: Aim {
+                yaw: yaw.to_radians(),
+                pitch: 0.4,
+            },
+            act: Act::Throw(0.55),
+        });
+        duel.game = step(&duel.level, &Tuning::default(), &duel.game, &inputs, TICK).0;
+        for _ in 0..(3.0 / TICK) as usize {
+            duel.act(YOU, Act::Call(0));
+        }
+        let open = duel.game.portals[YOU].iter().flatten().count();
+        assert_eq!(open, n, "after grenade {n}");
+    }
 }

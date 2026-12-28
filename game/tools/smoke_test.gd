@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns, "shop": _shop, "menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -113,9 +113,10 @@ func _menus() -> void:
 	await _save("menu")
 	menu._show_deathmatch()
 	await _save("menu_deathmatch")
-	for tab: String in ["Controls", "Crosshair", "Video"]:
+	for tab: String in ["Mouse", "Keys", "Crosshair", "Video"]:
 		menu._show_settings(tab)
 		await _save("settings_" + tab.to_lower())
+	_crosshairs()
 	menu._show_online()
 	await _save("menu_online")
 	for line: String in ["play.example.org#ab-c#d", " <https://play.example.org/#ab-c#d>\n", "`play.example.org#ab-c#d`"]:
@@ -137,6 +138,22 @@ func _menus() -> void:
 	_check("notices the newest version", updates.newer == "98.1.10")
 	menu.open()
 	await _save("menu_update")
+
+
+func _crosshairs() -> void:
+	var settings := root.get_node("Settings")
+	var drawn: GDScript = load("res://crosshair.gd")
+	var before: Dictionary = settings.values.duplicate()
+	menu._use_crosshair(drawn.from_numbers([9, -4, 3, 1, 5, 0, 12, 0, 3]))
+	settings.put("crosshair_color", Color(1.0, 0.2, 0.4, 0.6))
+	var code: String = drawn.write_code(settings.values)
+	var read: Dictionary = drawn.read_code(" %s\n" % code)
+	_check("a crosshair survives as code %s" % code, read.size() == 10 and read.keys().all(func(k: String) -> bool:
+		return read[k].is_equal_approx(settings.values[k]) if read[k] is Color else read[k] == settings.values[k]))
+	for bad: String in ["", "XH", "XH-ff0000ff-1-2-3", code + "-1", code.replace("-9-", "-999-"), code.replace("ff", "zz"), "play.example.org#x"]:
+		_check("no crosshair in '%s'" % bad, drawn.read_code(bad).is_empty())
+	for key: String in before:
+		settings.put(key, before[key])
 
 
 func _weapons() -> void:
@@ -177,13 +194,13 @@ func _weapons() -> void:
 	await _seconds(0.4)
 
 	var seen := []
-	for i in 7:
+	for i in 8:
 		_mouse(true, MOUSE_BUTTON_WHEEL_DOWN)
 		_mouse(false, MOUSE_BUTTON_WHEEL_DOWN)
 		await _frames(4)
 		seen.append(player.get_slot())
-	_check("scrolling goes through everything %s" % [seen], seen == [1, 6, 2, 3, 4, 5, 0])
-	_tap(KEY_F)
+	_check("scrolling goes through everything %s" % [seen], seen == [7, 6, 1, 2, 3, 4, 5, 0])
+	_tap(KEY_3)
 	await _seconds(0.5)
 	_check("knife in hand", player.get_slot() == 6)
 	await _save("weapon_knife")
@@ -223,10 +240,100 @@ func _old_keys() -> void:
 	var b: Dictionary = settings.binds
 	_check("Shift sprints, C walks", b.sprint == [KEY_SHIFT] and b.walk == [KEY_C] and b.clear_holes == [KEY_V])
 	_check("the wheel switches, Space jumps", b.next_weapon == [-MOUSE_BUTTON_WHEEL_DOWN] and b.jump == [KEY_SPACE])
-	_check("a key chosen for something else stays there", b.reload == [KEY_F] and b.slot_7 == [])
+	_check("a key chosen for something else stays there", b.reload == [KEY_F])
+	_check("the number keys get the new order", b.slot_7 == [KEY_3] and b.slot_8 == [KEY_2] and b.slot_2 == [KEY_4] and b.slot_6 == [KEY_8] and b.buy == [KEY_B])
+	settings.binds = before.duplicate()
+	file.set_value("binds", "slot_3", [KEY_X])
+	settings.binds.slot_3 = [KEY_X]
+	file.set_value("binds", "slot_2", [KEY_2])
+	settings.binds.slot_2 = [KEY_2]
+	settings._make_room(file)
+	_check("keys somebody chose stay", settings.binds.slot_3 == [KEY_X] and settings.binds.slot_2 == [KEY_2])
 	settings.binds = before
 	for action: String in before:
 		settings._apply_bind(action)
+
+
+func _guns() -> void:
+	menu.play(player.start_practice)
+	await _seconds(0.5)
+	var shop: Control = root.get_node("Main/Hud").shop
+	_check("the shop stays closed in practice", not shop.visible)
+	# Pick each gun with B and its number, then take the pistol.
+	for pick: Array in [[KEY_1, 1, "smg"], [KEY_3, 2, "marksman"], [KEY_2, 0, "rifle"], [0, 3, "pistol"]]:
+		if pick[0]:
+			_tap(KEY_B)
+			await _seconds(0.1)
+			_check("B opens the shop", shop.visible)
+			if pick[2] == "smg":
+				await _save("shop_free")
+			_tap(pick[0])
+			await _seconds(0.1)
+			_tap(KEY_B)
+		else:
+			_tap(KEY_2)
+		await _seconds(0.7)
+		_check("%s in hand" % pick[2], player.get_gun() == pick[1] and not shop.visible)
+		await _save("gun_" + pick[2])
+		shots.clear()
+		_mouse(true)
+		await _seconds(0.5)
+		_mouse(false)
+		var automatic: bool = pick[1] < 2
+		_check("%s shoots (%d)" % [pick[2], shots.size()], shots.size() > 3 if automatic else shots.size() == 1)
+		_check("shots know their gun", shots.all(func(s: Dictionary) -> bool: return s.gun == pick[1]))
+		await _seconds(0.6)
+		_mouse(true, MOUSE_BUTTON_RIGHT)
+		await _seconds(0.6)
+		await _save("gun_%s_sights" % pick[2])
+		var scope: bool = root.get_node("Main/Sight/Crosshair").scope
+		_check("only the marksman rifle has a scope", scope == (pick[1] == 2))
+		_mouse(false, MOUSE_BUTTON_RIGHT)
+		await _seconds(0.5)
+		_key(KEY_R, true)
+		_key(KEY_R, false)
+		await _seconds(0.8)
+		if pick[1] == 0:
+			await _save("gun_reload")
+		_check("%s reloads" % pick[2], player.get_reload_progress() > 0.0)
+		await _seconds(2.4)
+		_check("%s is full again" % pick[2], player.get_ammo() == player.get_magazine())
+
+
+func _shop() -> void:
+	menu.play(player.start_rounds.bind(5, 4, true, false))
+	var shop: Control = root.get_node("Main/Hud").shop
+	await _seconds(1.0)
+	_check("the shop opens by itself with 800 points", shop.visible and player.get_points() == 800)
+	await _save("shop")
+	_tap(KEY_2)
+	await _seconds(0.1)
+	_check("a rifle is too expensive", player.get_points() == 800 and player.get_main_gun() == -1)
+	_tap(KEY_5)
+	await _seconds(0.1)
+	_check("a smoke costs 300", player.get_points() == 500 and player.carries(2))
+	_check("buying doesn't switch weapons", player.get_slot() == 7)
+	await _save("shop_bought")
+	_tap(KEY_5)
+	await _seconds(0.1)
+	_check("two smokes fit", player.get_points() == 200)
+	_tap(KEY_5)
+	await _seconds(0.1)
+	_check("pressing again returns them", player.get_points() == 800 and not player.carries(2))
+	_tap(KEY_B)
+	await _seconds(0.1)
+	_check("B closes the shop", not shop.visible)
+	_tap(KEY_4)
+	await _seconds(0.1)
+	_check("no portal gun without buying it", player.get_slot() == 7)
+	_tap(KEY_B)
+	_key(KEY_TAB, true)
+	await _seconds(0.2)
+	await _save("shop_board")
+	_key(KEY_TAB, false)
+	await _seconds(11.5)
+	_check("closes when the round begins", not shop.visible and player.get_round().phase == "live")
+	await _save("shop_live")
 
 
 func _deathmatch() -> void:
@@ -261,7 +368,7 @@ func _portals() -> void:
 	# Blue on the back wall, orange on the right-hand wall.
 	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
 	await _seconds(0.3)
-	_tap(KEY_2)
+	_tap(KEY_4)
 	await _seconds(0.45)
 	_mouse(true)
 	_mouse(false)
@@ -309,7 +416,7 @@ func _portals() -> void:
 func _grenades() -> void:
 	menu.play(player.start_practice)
 	player.teleport(Vector3(0, 1, 380), 0.0, 8.0)
-	_tap(KEY_3)
+	_tap(KEY_5)
 	await _seconds(0.5)
 	_mouse(true)
 	await _seconds(0.2)
@@ -337,7 +444,7 @@ func _grenades() -> void:
 	var frames := Engine.get_process_frames()
 	await _seconds(1.0)
 	print("fps near smoke: %d" % (Engine.get_process_frames() - frames))
-	_tap(KEY_4)
+	_tap(KEY_6)
 	await _seconds(0.5)
 	player.teleport(Vector3(0, 1, -300), 0.0, -30.0)
 	_mouse(true, MOUSE_BUTTON_RIGHT)
@@ -351,13 +458,13 @@ func _portal_grenade() -> void:
 	# Blue on the back wall, orange by grenade.
 	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
 	await _seconds(0.3)
-	_tap(KEY_2)
+	_tap(KEY_4)
 	await _seconds(0.45)
 	_mouse(true)
 	_mouse(false)
 	await _seconds(0.3)
 	player.teleport(Vector3(900, 1, 1000), -90.0, 20.0)
-	_tap(KEY_6)
+	_tap(KEY_8)
 	await _seconds(0.5)
 	_check("portal grenade in hand", player.get_slot() == 5)
 	_mouse(true)
@@ -380,14 +487,14 @@ func _portal_blast() -> void:
 	menu.play(player.start_practice)
 	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
 	await _seconds(0.3)
-	_tap(KEY_2)
+	_tap(KEY_4)
 	await _seconds(0.45)
 	_mouse(true)
 	_mouse(false)
 	await _seconds(0.4)
 	_check("a portal to destroy", player.get_portals().size() == 1)
 	_check("no limit in practice", player.get_portals_left() == -1)
-	_tap(KEY_5)
+	_tap(KEY_7)
 	await _seconds(0.5)
 	_mouse(true, MOUSE_BUTTON_RIGHT)
 	_mouse(false, MOUSE_BUTTON_RIGHT)
@@ -398,7 +505,7 @@ func _portal_blast() -> void:
 	await _seconds(0.75)
 	await _save("portal_blast_after")
 	_check("the blast destroyed it", player.get_portals().is_empty())
-	menu.play(player.start_rounds.bind(5, 4, false))
+	menu.play(player.start_rounds.bind(5, 4, false, false))
 	await _seconds(0.5)
 	_check("two portals per round", player.get_portals_left() == 2)
 	await _save("portal_limit")
@@ -411,7 +518,7 @@ func _throws() -> void:
 	var lineup: Dictionary = player.get_lineups()[3]
 	var direction: Vector3 = lineup.direction
 	player.teleport(lineup.from / 0.0254, rad_to_deg(atan2(-direction.x, -direction.z)), rad_to_deg(asin(direction.y)))
-	_tap(KEY_3)
+	_tap(KEY_5)
 	await _seconds(0.5)
 	await _save("throws_marker")
 	_mouse(true)
@@ -437,11 +544,11 @@ func _throws() -> void:
 
 
 func _rounds() -> void:
-	menu.play(player.start_rounds.bind(5, 4, true))
+	menu.play(player.start_rounds.bind(5, 4, true, true))
 	await _seconds(1.0)
 	_check("ten fighters", player.get_fighters().size() == 10)
 	await _save("round_freeze")
-	await _seconds(9.0)
+	await _seconds(16.0)
 	await _save("round_live")
 	var frames := Engine.get_process_frames()
 	var started := Time.get_ticks_msec()

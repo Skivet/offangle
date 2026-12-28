@@ -2,7 +2,7 @@ extends ScaledLayer
 ## Health, ammo, timer, kill feed, damage direction and scoreboard.
 
 const RED := Color(1.0, 0.35, 0.3)
-const COLUMNS := 5
+const COLUMNS := 6
 const GOLD := Color(1.0, 0.8, 0.3)
 
 @onready var player: Player = $"../Player"
@@ -24,6 +24,11 @@ var was_blind := 0.0
 var radar := Control.new()
 var names := Control.new()
 var work_bar := ProgressBar.new()
+var shop := PanelContainer.new()
+var points := label(24, GOLD)
+var last_points := -1
+var earned := 0
+var earned_for := 0.0
 var deaths := PackedInt32Array()
 var last_part := {}
 
@@ -61,7 +66,7 @@ func _ready() -> void:
 	_place(health, Control.PRESET_BOTTOM_LEFT, Vector2(32, -84))
 	_place(ammo, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -84), Vector2(300, 60))
 	ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -310), Vector2(300, 210))
+	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -340), Vector2(300, 240))
 	slots.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_place(clock, Control.PRESET_CENTER_TOP, Vector2(-150, 14), Vector2(300, 40))
 	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -77,6 +82,11 @@ func _ready() -> void:
 	board.add_child(board_rows)
 	board.hide()
 	root.add_child(board)
+
+	shop.set_script(preload("res://shop.gd"))
+	root.add_child(shop)
+	shop.setup(player)
+	_place(points, Control.PRESET_BOTTOM_LEFT, Vector2(32, -120))
 
 	ring_sound.stream = load("res://sounds/ring.wav")
 	ring_sound.volume_db = -12.0
@@ -125,8 +135,9 @@ func _process(delta: float) -> void:
 				roundi(line.ping), maxi(roundi(line.view_delay), 0), roundi(line.lost * 100.0)]
 	health.text = "%d" % ceili(you.health)
 	health.modulate = RED if you.health <= 30.0 else Color.WHITE
-	ammo.text = "reloading" if player.get_reload_progress() >= 0.0 else "%d / 30" % player.get_ammo()
-	ammo.modulate = RED if player.get_ammo() <= 5 else Color.WHITE
+	ammo.text = "reloading" if player.get_reload_progress() >= 0.0 else "%d / %d" % [player.get_ammo(), player.get_magazine()]
+	ammo.modulate = RED if player.get_ammo() <= player.get_magazine() / 6 else Color.WHITE
+	_show_points(delta)
 
 	_show_slots()
 	var blindness := player.get_blindness()
@@ -182,10 +193,11 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 	var you: Dictionary = fighters[0]
 	match now.phase:
 		"freeze":
-			message.text = "Round %d — %s%s\nTeam plan: %s   (change: %s = A, %s = B)" % [
+			message.text = "Round %d — %s%s\nTeam plan: %s   (change: %s = A, %s = B)     %s: %s" % [
 				now.number, "attack" if now.attacking else "defend",
 				", you have the bomb" if now.bomb_carrier == 0 else "", now.plan,
-				Settings.bind_name("call_a"), Settings.bind_name("call_b")]
+				Settings.bind_name("call_a"), Settings.bind_name("call_b"),
+				Settings.bind_name("buy"), "buy" if player.is_competitive() else "pick a gun"]
 		"live":
 			if not you.alive:
 				var watched: int = player.get_watched()
@@ -225,19 +237,32 @@ func _draw_names() -> void:
 func _show_slots() -> void:
 	var grenades := player.get_grenades()
 	var lines := PackedStringArray()
-	for i: int in [0, 1, 6, 2, 3, 4, 5]:
+	var main := player.get_main_gun()
+	for i: int in [0, 7, 6, 1, 2, 3, 4, 5]:
 		var grenade := i >= 2 and i < 6
 		var left: int = grenades[i - 2] if grenade else player.get_portals_left() if i == 1 else -1
 		var count := "" if left < 0 else "  ×%d" % left
-		if not grenade or grenades[i - 2] != 0:
+		if player.carries(i):
 			var held := "▸ " if player.get_slot() == i else ""
-			lines.append("%s%s%s   %s" % [held, ["Rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal grenade", "Knife"][i], count,
+			lines.append("%s%s%s   %s" % [held, [["Rifle", "SMG", "Marksman rifle"][maxi(main, 0)], "Portal gun", "Smoke", "Flash", "Blast", "Portal grenade", "Knife", "Pistol"][i], count,
 				Settings.bind_name("slot_%d" % (i + 1))])
 	slots.text = "\n".join(lines)
 	var playing: bool = player.get_watched() == 0 and player.get_fighters()[0].alive
-	ammo.visible = player.get_slot() == 0 and playing
+	ammo.visible = player.get_gun() >= 0 and playing
 	slots.visible = playing
 	health.visible = playing
+
+
+## The points, and what was just earned.
+func _show_points(delta: float) -> void:
+	points.visible = player.is_competitive()
+	var now := player.get_points()
+	if last_points >= 0 and now > last_points and not player.can_shop():
+		earned = now - last_points + (earned if earned_for > 0.0 else 0)
+		earned_for = 2.5
+	last_points = now
+	earned_for -= delta
+	points.text = "%d points%s" % [now, "   +%d" % earned if earned_for > 0.0 else ""]
 
 
 func _track_damage(you: Dictionary, delta: float) -> void:
@@ -299,13 +324,14 @@ func _add_kill(fighters: Array, killer: int, victim: int, part: String) -> void:
 
 func _fill_board(fighters: Array) -> void:
 	var online: bool = player.get_connection().state == "playing"
-	var rows := [["", "Name", "Kills", "Deaths", "Ping" if online else ""]]
+	var rows := [["", "Name", "Kills", "Deaths", "Points" if player.is_competitive() else "", "Ping" if online else ""]]
 	var colors: Array[Color] = [Color(1, 1, 1, 0.55)]
 	var ranking := player.get_ranking()
 	for place in ranking.size():
 		var fighter: Dictionary = fighters[ranking[place]]
 		var ping := "" if not online else "bot" if fighter.bot else "%d" % fighter.ping
-		rows.append([str(place + 1), fighter.name, str(fighter.kills), str(fighter.deaths), ping])
+		rows.append([str(place + 1), fighter.name, str(fighter.kills), str(fighter.deaths),
+				str(fighter.points) if player.is_competitive() and fighter.points >= 0 else "", ping])
 		colors.append(_team_color(ranking[place], fighter))
 	while board_rows.get_child_count() < rows.size() * COLUMNS:
 		var cell := label(22)

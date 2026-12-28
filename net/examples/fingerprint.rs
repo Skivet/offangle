@@ -11,6 +11,7 @@ fn main() {
         mode: Mode::Rounds {
             team_size: 5,
             first_to: 4,
+            competitive: true,
         },
         bots: BotSkill::default(),
         password: String::new(),

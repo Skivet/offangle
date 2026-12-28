@@ -16,7 +16,8 @@ var next_tracer := 0
 var sparks: Array[CPUParticles3D] = []
 var next_spark := 0
 
-var shot_sound := _sound("shot", -6.0, 8)
+## Rifle, SMG, marksman rifle, pistol.
+var shot_sounds: Array[AudioStreamPlayer] = [_sound("shot", -6.0, 8), _sound("shot_smg", -7.0, 8), _sound("shot_marksman", -4.0, 4), _sound("shot_pistol", -6.0, 6)]
 var hit_sound := _sound("hit", -8.0, 4)
 var headshot_sound := _sound("headshot", -5.0, 4)
 var kill_sound := _sound("kill", -8.0, 4)
@@ -64,8 +65,9 @@ func clear_holes() -> void:
 func _on_shot(info: Dictionary) -> void:
 	var yours: bool = info.shooter == 0
 	if yours:
-		shot_sound.pitch_scale = randf_range(0.97, 1.03)
-		shot_sound.play()
+		var sound := shot_sounds[info.gun]
+		sound.pitch_scale = randf_range(0.97, 1.03)
+		sound.play()
 	for i in range(0, info.legs.size(), 2):
 		var start: Vector3 = info.legs[i]
 		if i == 0:

@@ -18,6 +18,7 @@ use crate::grenade::Grenade;
 use crate::movement::{self, wish_dir};
 use crate::past::Past;
 use crate::rifle::{ACCURATE_SPEED, Aim};
+use crate::shop::Item;
 use crate::tuning::BotSkill;
 use crate::{TICK, Tuning};
 
@@ -34,7 +35,7 @@ pub struct Keys {
     pub duck: bool,
     pub walk: bool,
     pub sprint: bool,
-    /// Looks down the sights while the rifle is in hand.
+    /// Looks down the sights of the gun in hand.
     pub aim: bool,
     /// Plants and defuses.
     pub using: bool,
@@ -111,9 +112,15 @@ impl Client {
     }
 
     /// With `watch`, a bot plays for you as well.
-    pub fn bomb_rounds(team_size: usize, first_to: u32, seed: u64, watch: bool) -> Self {
+    pub fn bomb_rounds(
+        team_size: usize,
+        first_to: u32,
+        competitive: bool,
+        seed: u64,
+        watch: bool,
+    ) -> Self {
         let level = Map::Depot.load();
-        let game = Game::bomb_rounds(&level, team_size, first_to);
+        let game = Game::bomb_rounds(&level, team_size, first_to, competitive);
         Self::with_bots(level, game, seed, watch)
     }
 
@@ -144,6 +151,10 @@ impl Client {
         self.crew.as_ref().and_then(|crew| crew.style())
     }
 
+    pub fn shop(&mut self, item: Item) {
+        self.act(Act::Shop(item));
+    }
+
     pub fn drop_bomb(&mut self) {
         self.act(Act::DropBomb);
     }
@@ -161,8 +172,8 @@ impl Client {
             trigger: None,
             aims: Vec::new(),
             presses: Vec::new(),
-            slot: Slot::Rifle,
-            last_slot: Slot::Rifle,
+            slot: Slot::Main,
+            last_slot: Slot::Main,
             pin: [false; 2],
             pin_strength: 1.0,
             shots_ahead: 0,
@@ -199,7 +210,7 @@ impl Client {
             Slot::PortalGun => return self.act(Act::Portal(0)),
             Slot::Knife => return self.act(Act::Swing(Cut::Slash)),
             Slot::Grenade(_) => return self.pull_pin(0),
-            Slot::Rifle => {}
+            Slot::Main | Slot::Pistol => {}
         }
         match &mut self.trigger {
             Some(trigger) => trigger.until = f32::INFINITY,
@@ -226,7 +237,7 @@ impl Client {
             Slot::PortalGun => self.act(Act::Portal(1)),
             Slot::Knife => self.act(Act::Swing(Cut::Stab)),
             Slot::Grenade(_) => self.pull_pin(1),
-            Slot::Rifle => {}
+            Slot::Main | Slot::Pistol => {}
         }
     }
 
@@ -254,11 +265,7 @@ impl Client {
             _ => None,
         });
         let held = pending.unwrap_or(self.slot);
-        let left = self.game.fighters[YOU].grenades;
-        let has = |slot: &Slot| match slot {
-            Slot::Grenade(kind) => left[*kind as usize] > 0,
-            _ => true,
-        };
+        let has = |slot: &Slot| self.game.fighters[YOU].carries(*slot);
         let at = Slot::ORDER.iter().position(|s| *s == held).unwrap_or(0);
         let count = Slot::ORDER.len();
         let step = if forward { 1 } else { count - 1 };
@@ -363,7 +370,7 @@ impl Client {
         let inputs = self.inputs(keys);
         let (now, shots) = self.run(&inputs, self.leftover);
         self.keep_new(&shots, &mut new_shots);
-        let fired = |game: &Game| game.fighters[YOU].rifle.shots_fired;
+        let fired = |game: &Game| game.fighters[YOU].shots_fired;
         self.shots_ahead = fired(&now) - fired(&self.game);
         let slot = now.fighters[YOU].slot;
         if slot != self.slot {
@@ -446,7 +453,7 @@ impl Client {
         let after = &self.game.fighters[YOU];
         // Only shots of the unfinished tick can be on screen already. Others
         // that the server didn't accept are void, and so are their numbers.
-        let fired = after.rifle.shots_fired;
+        let fired = after.shots_fired;
         let ahead = if after.is_alive() {
             self.shots_ahead
         } else {
@@ -495,7 +502,7 @@ impl Client {
                 walk: keys.walk,
                 sprint: keys.sprint,
                 aim: keys.aim,
-                pace: 1.0,
+                ..Default::default()
             },
             trigger: self.trigger,
             reload: self.reload_pressed,
@@ -592,26 +599,23 @@ mod tests {
             seen.push(client.game.fighters[YOU].slot);
         }
         let expected = [
-            Slot::PortalGun,
+            Slot::Pistol,
             Slot::Knife,
+            Slot::PortalGun,
             Slot::Grenade(Kind::Smoke),
             Slot::Grenade(Kind::Portal),
-            Slot::Rifle,
         ];
         assert_eq!(seen, expected);
         // Two notches in one frame, then back again.
         client.cycle(true);
         client.cycle(true);
         client.advance(TICK * 1.5, Keys::default());
-        assert_eq!(client.game.fighters[YOU].slot, Slot::Knife);
+        assert_eq!(client.game.fighters[YOU].slot, Slot::Pistol);
         client.cycle(false);
         client.cycle(false);
         client.cycle(false);
         client.advance(TICK * 1.5, Keys::default());
-        assert_eq!(
-            client.game.fighters[YOU].slot,
-            Slot::Grenade(Kind::Portal)
-        );
+        assert_eq!(client.game.fighters[YOU].slot, Slot::Grenade(Kind::Smoke));
     }
 
     #[test]

@@ -220,7 +220,7 @@ fn every_click_counts_on_the_server() {
         );
         net.wait(4.0);
         let seat = net.seat_of(0);
-        let fired = |net: &Net| net.server.game.fighters[seat].rifle.shots_fired;
+        let fired = |net: &Net| net.server.game.fighters[seat].shots_fired;
         let (before, clicks) = (fired(&net), 60);
         for i in 0..clicks {
             net.people[0].client.press_trigger();
@@ -232,7 +232,7 @@ fn every_click_counts_on_the_server() {
             net.people[0].client.release_trigger();
             net.wait(0.25);
             // Reloading would swallow clicks.
-            net.server.game.fighters[seat].rifle.ammo = 30;
+            net.server.game.fighters[seat].main.as_mut().unwrap().ammo = 30;
         }
         net.wait(0.5);
         let arrived = fired(&net) - before;
@@ -264,7 +264,7 @@ fn what_you_hit_on_your_screen_is_hit_on_the_server() {
             let time = net.time;
             for fighter in &mut net.server.game.fighters {
                 fighter.health = 100.0;
-                fighter.rifle.ammo = 30;
+                fighter.main.as_mut().unwrap().ammo = 30;
             }
             let there = net.server.game.fighters[runner].body.pos;
             net.frame(|who, me| {
@@ -412,6 +412,7 @@ fn a_full_match_with_people_and_bots() {
         Mode::Rounds {
             team_size: 5,
             first_to: 1,
+            competitive: true,
         },
         people,
     );
@@ -505,11 +506,11 @@ fn recovers_from_a_two_second_break() {
     let here = me.screen.as_ref().unwrap().fighters[YOU].body.pos;
     assert!(here.distance(there) < 2.0);
     // And clicks still arrive.
-    let before = net.server.game.fighters[0].rifle.shots_fired;
+    let before = net.server.game.fighters[0].shots_fired;
     net.people[0].client.press_trigger();
     net.people[0].client.release_trigger();
     net.wait(0.3);
-    assert_eq!(net.server.game.fighters[0].rifle.shots_fired, before + 1);
+    assert_eq!(net.server.game.fighters[0].shots_fired, before + 1);
 }
 
 #[test]
@@ -709,6 +710,7 @@ fn unseen_enemies_stay_secret_but_never_pop_up() {
     let rounds = Mode::Rounds {
         team_size: 5,
         first_to: 4,
+        competitive: true,
     };
     let yard = Mode::Deathmatch {
         fighters: 8,

@@ -11,9 +11,10 @@ use net::{DEFAULT_PORT, Mode, Settings, Status};
 use sim::awareness::HEAR_STEPS;
 use sim::game::{Cut, Hit, Slot, Victim, YOU};
 use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
+use sim::gun::Gun;
 use sim::portal::Portal;
-use sim::rifle::RELOAD_SECONDS;
 use sim::rounds::{BOMB_SECONDS, Bomb, Phase, Reason};
+use sim::shop::Item;
 use sim::{BotSkill, Client, Game, Keys, Shot, State, Tuning, body, bot};
 
 /// Degrees turned per mouse count at sensitivity 1, as in Counter-Strike.
@@ -22,14 +23,15 @@ const DEGREES_PER_COUNT: f32 = 0.022;
 const STAIR_SMOOTHING: f32 = 18.0;
 /// How quickly the view levels out after a portal turned it, per second.
 const LEVEL_OUT: f32 = 9.0;
-const SLOTS: [Slot; 7] = [
-    Slot::Rifle,
+const SLOTS: [Slot; 8] = [
+    Slot::Main,
     Slot::PortalGun,
     Slot::Grenade(Kind::Smoke),
     Slot::Grenade(Kind::Flash),
     Slot::Grenade(Kind::Blast),
     Slot::Grenade(Kind::Portal),
     Slot::Knife,
+    Slot::Pistol,
 ];
 const NAMES: [&str; 12] = [
     "You", "Moss", "Pixel", "Juno", "Brick", "Otter", "Vex", "Nacho", "Fern", "Turbo", "Echo",
@@ -119,7 +121,9 @@ impl INode3D for Player {
             return;
         }
         if let Ok(motion) = event.clone().try_cast::<InputEventMouseMotion>() {
-            let zoom = 1.0 + (self.sights_sensitivity - 1.0) * self.get_sights();
+            // The same hand movement covers the same part of the screen.
+            let raised = self.sights_sensitivity / self.get_sights_zoom();
+            let zoom = 1.0 + (raised - 1.0) * self.get_sights();
             let turn = motion.get_screen_relative() * self.sensitivity * zoom * DEGREES_PER_COUNT;
             self.client.look(turn.x, -turn.y);
         } else if event.is_action_pressed("fire") {
@@ -242,10 +246,17 @@ impl Player {
 
     /// Bomb rounds in teams, on the bomb map. With `watch`, a bot plays for you.
     #[func]
-    fn start_rounds(&mut self, team_size: u32, first_to: u32, watch: bool) {
+    fn start_rounds(&mut self, team_size: u32, first_to: u32, competitive: bool, watch: bool) {
         let seed = godot::classes::Time::singleton().get_ticks_usec();
         let size = team_size.clamp(1, 5) as usize;
-        self.start(Client::bomb_rounds(size, first_to.max(1), seed, watch));
+        let first_to = first_to.max(1);
+        self.start(Client::bomb_rounds(
+            size,
+            first_to,
+            competitive,
+            seed,
+            watch,
+        ));
     }
 
     /// The bomb map without enemies, to learn throws.
@@ -297,9 +308,11 @@ impl Player {
     /// Join it at `127.0.0.1`. A `size` is the players per team in rounds and
     /// all fighters in a deathmatch; a `goal` is rounds or minutes.
     #[func]
+    #[allow(clippy::too_many_arguments)]
     fn host(
         &mut self,
         rounds: bool,
+        competitive: bool,
         size: u32,
         goal: u32,
         difficulty: u32,
@@ -310,6 +323,7 @@ impl Player {
             Mode::Rounds {
                 team_size: size.clamp(1, 5) as usize,
                 first_to: goal.max(1),
+                competitive,
             }
         } else {
             Mode::Deathmatch {
@@ -433,6 +447,87 @@ impl Player {
         self.now.fighters[self.watched].body.sights
     }
 
+    /// How much closer everything looks with these sights.
+    #[func]
+    fn get_sights_zoom(&self) -> f32 {
+        let gun = self.now.fighters[self.watched].gun();
+        gun.map_or(1.0, |w| w.gun.stats().zoom)
+    }
+
+    /// The gun in hand: 0 rifle, 1 SMG, 2 marksman rifle, 3 pistol, -1 none.
+    #[func]
+    fn get_gun(&self) -> i64 {
+        gun_number(self.now.fighters[YOU].gun().map(|w| w.gun))
+    }
+
+    #[func]
+    fn get_main_gun(&self) -> i64 {
+        gun_number(self.now.fighters[YOU].main.as_ref().map(|w| w.gun))
+    }
+
+    /// Whether there is anything in a slot.
+    #[func]
+    fn carries(&self, slot: i64) -> bool {
+        let slot = SLOTS.get(slot as usize);
+        slot.is_some_and(|slot| self.now.fighters[YOU].carries(*slot))
+    }
+
+    #[func]
+    fn get_magazine(&self) -> u32 {
+        let gun = self.now.fighters[YOU].gun();
+        gun.map_or(0, |w| w.gun.stats().magazine)
+    }
+
+    #[func]
+    fn get_points(&self) -> u32 {
+        self.now.fighters[YOU].points
+    }
+
+    /// Whether guns cost points.
+    #[func]
+    fn is_competitive(&self) -> bool {
+        self.now.is_competitive()
+    }
+
+    #[func]
+    fn can_shop(&self) -> bool {
+        self.now.can_shop(YOU)
+    }
+
+    /// Everything on offer, in the order of the number keys. `owned` counts.
+    #[func]
+    fn get_shop(&self) -> Array<VarDictionary> {
+        let you = &self.now.fighters[YOU];
+        let returned = you.bought.iter().find(|b| matches!(b, Item::Gun(_)));
+        Item::ALL
+            .iter()
+            .map(|item| {
+                let back = match item {
+                    Item::Gun(_) => returned.map_or(0, |gun| gun.price()),
+                    _ => 0,
+                };
+                let owned = match item {
+                    Item::Gun(gun) => you.main.as_ref().is_some_and(|w| w.gun == *gun) as i64,
+                    Item::PortalGun => you.portal_gun as i64,
+                    Item::Grenade(kind) => you.grenades[*kind as usize] as i64,
+                };
+                vdict! {
+                    "price" => item.price(),
+                    "owned" => owned,
+                    "affordable" => you.points + back >= item.price(),
+                }
+            })
+            .collect()
+    }
+
+    /// Buys or returns something, by its place in `get_shop`.
+    #[func]
+    fn shop(&mut self, index: i64) {
+        if let Some(item) = Item::ALL.get(index as usize) {
+            self.client.shop(*item);
+        }
+    }
+
     #[func]
     fn is_sprinting(&self) -> bool {
         bot::loudness(&self.now.fighters[YOU]) > 1.0
@@ -451,15 +546,15 @@ impl Player {
 
     #[func]
     fn get_ammo(&self) -> u32 {
-        self.now.fighters[YOU].rifle.ammo
+        self.now.fighters[YOU].gun().map_or(0, |w| w.ammo)
     }
 
     /// From 0 to 1 while reloading, otherwise -1.
     #[func]
     fn get_reload_progress(&self) -> f32 {
-        match self.now.fighters[YOU].rifle.reload_left {
-            0.0 => -1.0,
-            left => 1.0 - left / RELOAD_SECONDS,
+        match self.now.fighters[YOU].gun() {
+            Some(w) if w.reload_left > 0.0 => 1.0 - w.reload_left / w.gun.stats().reload_seconds,
+            _ => -1.0,
         }
     }
 
@@ -467,7 +562,8 @@ impl Player {
     #[func]
     fn get_spread(&self) -> f32 {
         let you = &self.now.fighters[YOU];
-        you.rifle.spread(&self.client.tuning, &you.body)
+        let gun = you.gun();
+        gun.map_or(0.0, |w| w.spread(&self.client.tuning, &you.body))
     }
 
     /// Everything needed to draw and list the fighters; you are the first.
@@ -506,6 +602,8 @@ impl Player {
                     "on_ground" => f.body.on_ground,
                     "loudness" => bot::loudness(f),
                     "passages" => f.body.passages,
+                    "gun" => gun_number(f.main.as_ref().map(|w| w.gun)),
+                    "points" => if friend || i == YOU { f.points as i64 } else { -1 },
                     "holding" => SLOTS.iter().position(|s| *s == f.slot).unwrap_or(0) as i64,
                 }
             })
@@ -1024,7 +1122,7 @@ impl Player {
         // With the sights up, bullets go where the view points.
         let shown = self.client.tuning.camera_recoil;
         let shown = shown + (1.0 - shown) * body.sights;
-        let view = aim.offset(you.rifle.punch * shown);
+        let view = aim.offset(you.punch() * shown);
         let mut roll = 0.0;
         if !you.is_alive() {
             // Slump to the floor.
@@ -1082,6 +1180,11 @@ fn portal_transform(portal: &Portal) -> Transform3D {
     Transform3D::new(basis, to_meters(portal.center))
 }
 
+fn gun_number(gun: Option<Gun>) -> i64 {
+    let place = |gun| Gun::ALL.iter().position(|g| *g == gun);
+    gun.and_then(place).map_or(-1, |i| i as i64)
+}
+
 fn read_keys() -> Keys {
     let input = godot::classes::Input::singleton();
     let down = |action: &str| input.is_action_pressed(action);
@@ -1104,6 +1207,7 @@ fn describe(shot: &Shot) -> VarDictionary {
     let legs: PackedVector3Array = ends.map(to_meters).collect();
     let mut info = vdict! {
         "shooter" => shot.shooter as i64,
+        "gun" => gun_number(Some(shot.gun)),
         "from" => to_meters(shot.from()),
         "to" => to_meters(shot.to()),
         "legs" => &legs,

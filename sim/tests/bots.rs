@@ -104,7 +104,9 @@ fn bots_play_a_lively_match() {
 fn harder_bots_kill_more() {
     // One match says little, so add up a few.
     let kills = |skill: BotSkill| -> u32 {
-        (0..6).map(|seed| play(5, 40.0, seed, skill.clone()).kills).sum()
+        (0..6)
+            .map(|seed| play(5, 40.0, seed, skill.clone()).kills)
+            .sum()
     };
     let (easy, hard) = (kills(BotSkill::easy()), kills(BotSkill::hard()));
     println!("easy {easy} kills, hard {hard}");

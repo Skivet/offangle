@@ -3,10 +3,14 @@
 
 use crate::arena::Level;
 use crate::game::{Act, Fighter, Game, Input, Press, Slot, Trigger};
+use crate::grenade::Kind;
+use crate::gun::Gun;
 use crate::movement::{self, STAND_EYE};
 use crate::nav::{Nav, can_walk};
 use crate::random::Rng;
-use crate::rifle::{ACCURATE_SPEED, Aim, MAGAZINE};
+use crate::rifle::{ACCURATE_SPEED, Aim, Weapon};
+use crate::rounds::Phase as RoundPhase;
+use crate::shop::Item;
 use crate::tactics::{Order, Task};
 use crate::tuning::BotSkill;
 use crate::{TICK, Tuning};
@@ -79,6 +83,8 @@ pub struct Bot {
     ticks: u32,
     /// Where the current orders lead.
     ordered: Option<Vec3>,
+    /// The arrival they last shopped for.
+    shopped: u32,
 }
 
 impl Bot {
@@ -106,6 +112,7 @@ impl Bot {
             // Spread the occasional work of different bots over the ticks.
             ticks: seed as u32,
             ordered: None,
+            shopped: u32::MAX,
         }
     }
 
@@ -153,14 +160,20 @@ impl Bot {
         };
         let throwing = matches!(order, Some(o) if matches!(o.task, Task::Throw(_)));
         let fighting = self.contact.as_ref().is_some_and(noticed);
-        if my.slot != Slot::Rifle && (fighting || !throwing) {
-            input.presses.push(press(Act::Switch(Slot::Rifle)));
+        // An empty gun up close is what the pistol is for.
+        let empty = |w: &Weapon| w.ammo == 0 || w.reload_left > 0.4;
+        let gun = match &my.main {
+            Some(main) if !(fighting && empty(main) && my.pistol.ammo > 0) => Slot::Main,
+            _ => Slot::Pistol,
+        };
+        if my.slot != gun && (fighting || !throwing) {
+            input.presses.push(press(Act::Switch(gun)));
         }
         let (wish, duck, fire) = if fighting {
             let moves = self.fight(my, level, tuning, skill, game.time);
             let far = |c: &Contact| c.pos.distance(my.body.pos) > SIGHTS_DISTANCE;
-            input.movement.aim = matches!(self.phase, Phase::Burst { .. })
-                && self.contact.as_ref().is_some_and(far);
+            input.movement.aim =
+                matches!(self.phase, Phase::Burst { .. }) && self.contact.as_ref().is_some_and(far);
             moves
         } else if let Some(order) = order {
             let wish = self.obey(my, order, level, nav, skill, game.time, &mut input);
@@ -184,10 +197,63 @@ impl Bot {
             input.trigger = Some(Trigger {
                 from: 0.0,
                 until: f32::INFINITY,
-                click_aim: None,
+                // Clicking anew every time is what guns without automatic fire
+                // need.
+                click_aim: Some(self.aim),
             });
         }
+        for item in self.shop(me, game) {
+            input.presses.push(press(Act::Shop(item)));
+        }
         input
+    }
+
+    /// Decides once per round or life what to buy or pick.
+    fn shop(&mut self, me: usize, game: &Game) -> Vec<Item> {
+        let my = &game.fighters[me];
+        if self.shopped == my.arrivals || !game.can_shop(me) {
+            return Vec::new();
+        }
+        if game
+            .rounds
+            .as_ref()
+            .is_some_and(|r| r.phase != RoundPhase::Freeze)
+        {
+            return Vec::new();
+        }
+        self.shopped = my.arrivals;
+        let luck = self.rng.unit();
+        let favorite = match luck {
+            l if l < 0.55 => Gun::Rifle,
+            l if l < 0.8 => Gun::Smg,
+            _ => Gun::Marksman,
+        };
+        if !game.is_competitive() {
+            return vec![Item::Gun(favorite)];
+        }
+        let mut left = my.points;
+        let mut list = Vec::new();
+        let mut buy = |item: Item, keep: u32| {
+            let affordable = left >= item.price() + keep;
+            if affordable {
+                left -= item.price();
+                list.push(item);
+            }
+            affordable
+        };
+        // Either enough for a proper gun, or a cheap one, or save up.
+        let armed =
+            my.main.is_some() || buy(Item::Gun(favorite), 300) || buy(Item::Gun(Gun::Rifle), 0);
+        if !armed && self.rng.chance(0.5) {
+            buy(Item::Gun(Gun::Smg), 0);
+        }
+        let keep = if armed { 0 } else { 1000 };
+        for kind in [Kind::Smoke, Kind::Flash, Kind::Blast] {
+            if my.grenades[kind as usize] == 0 {
+                buy(Item::Grenade(kind), keep);
+            }
+        }
+        list
     }
 
     fn look_for_enemies(&mut self, me: usize, level: &Level, skill: &BotSkill, game: &Game) {
@@ -336,7 +402,7 @@ impl Bot {
         self.mistake += (self.next_mistake - self.mistake) * (6.0 * TICK);
         let wanted = perfect
             .offset(self.mistake)
-            .offset(-my.rifle.punch * skill.bot_recoil_control);
+            .offset(-my.punch() * skill.bot_recoil_control);
         self.turn_towards(wanted, skill.bot_turn_speed);
 
         let too_fast = my.body.speed() > tuning.max_speed * ACCURATE_SPEED;
@@ -357,8 +423,8 @@ impl Bot {
                 until,
                 duck,
             } => {
-                let empty = my.rifle.reload_left > 0.0;
-                if my.rifle.shots_fired >= last_shot || time >= until || empty {
+                let empty = my.gun().is_none_or(|w| w.reload_left > 0.0);
+                if my.shots_fired >= last_shot || time >= until || empty {
                     let side = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
                     let pause = self.rng.range(0.25, 0.6) as f64;
                     self.phase = Phase::Strafe {
@@ -372,13 +438,13 @@ impl Bot {
                 } else {
                     Vec3::ZERO
                 };
-                let bullets_go = self.aim.offset(my.rifle.punch);
+                let bullets_go = self.aim.offset(my.punch());
                 // Judged by where they think the enemy is, mistakes included.
                 let off_by = bullets_go.degrees_to(perfect.offset(self.mistake)).length();
                 // Roughly the size of a chest, plus some optimism.
                 let close_enough = (12.0 / distance).atan().to_degrees() + 0.8;
                 let fire = visible && !too_fast && off_by < close_enough;
-                (brake, duck, fire && my.rifle.shots_fired < last_shot)
+                (brake, duck, fire && my.shots_fired < last_shot)
             }
         }
     }
@@ -391,7 +457,7 @@ impl Bot {
         };
         let bullets = self.rng.range(few, many) as u32;
         self.phase = Phase::Burst {
-            last_shot: my.rifle.shots_fired + bullets,
+            last_shot: my.shots_fired + bullets,
             until: time + 0.7 + bullets as f64 * 0.1,
             duck: distance > 300.0 && self.rng.chance(0.15),
         };
@@ -471,7 +537,7 @@ impl Bot {
         };
         self.turn_towards(wanted, skill.bot_turn_speed * 0.6);
         input.using = arrived && matches!(order.task, Task::Plant | Task::Defuse);
-        input.reload = my.rifle.ammo < MAGAZINE / 2 && alert.is_none() && !input.using;
+        input.reload = low(my) && alert.is_none() && !input.using;
         wish
     }
 
@@ -488,7 +554,7 @@ impl Bot {
         let pos = my.body.pos;
         // A safe moment is the time to reload.
         let safe = self.contact.as_ref().is_none_or(|c| c.unseen_for > 1.0);
-        input.reload = safe && my.rifle.ammo < MAGAZINE / 2;
+        input.reload = safe && low(my);
 
         if self.next_point >= self.route.len() && self.ordered.is_none() {
             let goal = match &self.contact {
@@ -580,4 +646,10 @@ pub fn loudness(fighter: &Fighter) -> f32 {
         _ if speed > SPRINT_SPEED => SPRINT_LOUDNESS,
         _ => 1.0,
     }
+}
+
+/// Less than half a magazine left.
+fn low(my: &Fighter) -> bool {
+    my.gun()
+        .is_some_and(|w| w.ammo < w.gun.stats().magazine / 2)
 }
