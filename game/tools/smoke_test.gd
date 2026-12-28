@@ -2,6 +2,8 @@ extends SceneTree
 ## Plays the game with synthetic input, checks the result, and saves pictures.
 ##
 ##   godot --path game -s tools/smoke_test.gd -- --no-save [parts] [/output/folder]
+##
+## The part `join` needs a running server, given as `address=127.0.0.1:27128`.
 
 var player: Player
 var camera: Camera3D
@@ -33,9 +35,9 @@ func _run() -> void:
 
 	# Parts named on the command line, or all of them.
 	var parts := {"menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
-		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "throws": _throws}
+		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "throws": _throws, "portal_grenade": _portal_grenade, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
-	for part: String in wanted if wanted else parts.keys():
+	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
 		await parts[part].call()
 
 	quit(1 if failures else 0)
@@ -221,6 +223,36 @@ func _grenades() -> void:
 	_check("flash blinds (%.2f)" % player.get_blindness(), player.get_blindness() > 0.8)
 
 
+func _portal_grenade() -> void:
+	menu.play(player.start_practice)
+	# Blue on the back wall, orange by grenade.
+	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
+	await _seconds(0.3)
+	_tap(KEY_2)
+	await _seconds(0.45)
+	_mouse(true)
+	_mouse(false)
+	await _seconds(0.3)
+	player.teleport(Vector3(900, 1, 1000), -90.0, 20.0)
+	_tap(KEY_6)
+	await _seconds(0.5)
+	_check("portal grenade in hand", player.get_slot() == 5)
+	_mouse(true)
+	await _seconds(0.2)
+	await _save("portal_grenade_preview")
+	var path := player.get_throw_preview()
+	_mouse(false)
+	var waited := 0.0
+	while player.get_portals().size() < 2 and waited < 7.0:
+		await _seconds(0.1)
+		waited += 0.1
+	var portals := player.get_portals()
+	_check("it opens the orange portal (%.1f s)" % waited, portals.size() == 2 and portals[1].end == 1 and portals[1].open)
+	_check("where the line showed", path.size() > 10 and portals[-1].place.origin.distance_to(path[-1]) < 1.6)
+	await _seconds(0.4)
+	await _save("portal_grenade_open")
+
+
 func _throws() -> void:
 	menu.play(player.start_throw_practice)
 	await _seconds(0.3)
@@ -277,6 +309,89 @@ func _rounds() -> void:
 			await _save("round_after")
 			break
 	print("average fps in rounds: %d" % ((Engine.get_process_frames() - frames) / ((Time.get_ticks_msec() - started) / 1000.0)))
+
+
+func _host() -> void:
+	player.host_address = "127.0.0.1"
+	menu._show_online()
+	await _save("online_menu")
+	root.get_node("Settings").values.name = "Host"
+	root.get_node("Settings").values.host_mode = 0
+	menu._host()
+	await _online_starts()
+	_check("your own name is known", player.get_fighters()[0].name == "Host")
+	_check("bots fill up the teams", player.get_fighters().filter(func(f: Dictionary) -> bool: return f.bot).size() == 9)
+	await _save("online_freeze")
+	await _seconds(8.0)
+	_key(KEY_TAB, true)
+	await _save("online_board")
+	_key(KEY_TAB, false)
+	menu.open()
+	var before: float = player.get_round().time_left
+	await _seconds(0.5)
+	_check("the game goes on behind the menu", player.get_round().time_left < before - 0.3)
+	menu._leave()
+	await _seconds(0.3)
+	_check("leaving goes back to practice", player.get_connection().state == "offline" and player.is_practice())
+	menu._join("127.0.0.1")
+	await _seconds(9.0)
+	var trouble: String = player.get_connection().trouble
+	_check("a closed server is reported (%s)" % trouble, not trouble.is_empty() and menu.root.visible)
+	await _save("online_trouble")
+
+
+func _join() -> void:
+	var address := "127.0.0.1"
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("address="):
+			address = argument.trim_prefix("address=")
+	root.get_node("Settings").values.name = "Joiner"
+	menu._join(address)
+	await _online_starts()
+	await _seconds(2.0)
+	var fastest := 0.0
+	_key(KEY_W, true)
+	for i in 30:
+		await _seconds(0.05)
+		fastest = maxf(fastest, player.get_speed())
+	_key(KEY_W, false)
+	# Running along a wall is a little faster, as in Counter-Strike.
+	_check("walks at full speed (%.1f)" % fastest, fastest > 214.0 and fastest < 235.0)
+	var instant := 0
+	var clicks := 0
+	for i in 90:
+		await _seconds(0.12)
+		if not player.get_fighters()[0].alive or player.get_ammo() == 0 or player.get_reload_progress() >= 0.0:
+			continue
+		clicks += 1
+		shots.clear()
+		_mouse(true)
+		_mouse(false)
+		await _frames(2)
+		var you := player.get_fighters()[0]
+		if shots.is_empty():
+			print("no shot: alive %s, ammo %d, reloading %.2f, slot %d, health %.0f, protected %s" % [
+				you.alive, player.get_ammo(), player.get_reload_progress(), player.get_slot(), you.health, you.protected])
+		# Dying in that very moment is no failure.
+		if not you.alive:
+			clicks -= 1
+			continue
+		instant += mini(shots.size(), 1)
+	_check("clicks fire within a frame (%d of %d)" % [instant, clicks], clicks > 5 and instant == clicks)
+	await _save("online_joined")
+	var others := player.get_fighters().filter(func(f: Dictionary) -> bool: return not f.bot).size()
+	var line := player.get_connection()
+	print("people %d, ping %d ms, others shown %.1f ms late, %.1f%% lost, %d corrections, fps %d" % [
+		others, line.ping, line.view_delay, line.lost * 100.0, line.corrections, Engine.get_frames_per_second()])
+	_check("others play too (%d shots)" % bot_shots, bot_shots > 0)
+
+
+func _online_starts() -> void:
+	var waited := 0.0
+	while not menu.online and waited < 6.0:
+		await _seconds(0.05)
+		waited += 0.05
+	_check("gets into the game (%.2f s)" % waited, menu.online and player.get_connection().state == "playing")
 
 
 func _tap(code: Key) -> void:

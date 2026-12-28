@@ -14,6 +14,8 @@ cargo build && godot --path game
 Run `godot --headless --path game --import` first on a fresh clone, or when
 Godot reports missing sounds or an unknown `Player` type.
 
+- **Play online**: join a server by address, or open one from the menu. See
+  below.
 - **Bomb rounds**: attackers plant at A or B, defenders stop them. Bots on both
   sides follow a plan: smoke and take a site, rush, or fake one and take the
   other. You can overrule your team's plan. "Just watch the bots" shows how
@@ -31,7 +33,7 @@ All keys can be changed under Settings.
 | WASD, mouse, Space or wheel down | Move, look, jump |
 | Ctrl / Shift | Duck / walk quietly |
 | Left click / R | Fire / reload |
-| 1–5, Q | Rifle, portal gun, smoke, flash, blast; previous one |
+| 1–6, Q | Rifle, portal gun, smoke, flash, blast, portal grenade; previous one |
 | Portal gun: left / right click | Blue / orange portal |
 | Mouse back / forward | Blue / orange portal without switching |
 | Grenade: left / both / right click | Throw far / medium / soft, on release |
@@ -46,6 +48,9 @@ All keys can be changed under Settings.
 - People, bullets, grenades, smoke and sight all go through portals, and
   everyone can use everyone's portals. Speed is kept: fall into a floor portal
   to fly out of a wall.
+- A portal grenade opens your orange portal on the first surface where one fits,
+  also where the gun can't see. It bounces for 0.4 seconds before it can stick.
+  Shoot the blue end yourself. You get one per life or round.
 - The same throw always lands in the same place.
 - Smoke fills the space it lands in, up to a fixed volume. It hides you from
   bots exactly where it looks thick. Blasts push it aside for a moment.
@@ -53,6 +58,34 @@ All keys can be changed under Settings.
   them yet.
 - There is no friendly fire, but your own blast hurts you and flashes blind
   everyone.
+
+## Online
+
+**Open and join** under Play online runs a server inside the game, for as long as
+you play. A dedicated one runs without Godot:
+
+```sh
+cargo run --release -p server -- --mode rounds --team-size 5 --bots normal
+```
+
+`--help` lists the options. It listens on UDP port 27128. `deploy/` has a
+container for it; `ARCADE_ADDRESS` is the address it listens on:
+
+```sh
+ARCADE_ADDRESS=... docker compose -f deploy/compose.yaml up -d --build
+```
+
+- Players and server must be built from the same source, or they refuse each
+  other. Update them together.
+- Moving and shooting never wait for the network. Your machine runs your actions
+  at once and the server checks them. If it disagrees, you glide to the right
+  place.
+- Hits count where you saw the enemy, up to 0.3 seconds back. In return, you can
+  be hit just after reaching cover.
+- Bots fill empty places and take over for people who leave.
+- Traffic is not encrypted, and the server tells every player where everyone is,
+  so a modified game could see through walls. Play with people you trust, over a
+  LAN or VPN.
 
 ## Layout
 
@@ -64,6 +97,10 @@ All keys can be changed under Settings.
   - `bot`: one bot. `tactics`: the plan of a team.
   - `client`: turns mouse and keys at any frame rate into ticks, and makes
     shots appear on the next frame.
+  - `crew`: all bots of a game. `past`: where everyone was a moment ago.
+- `net/`: the server, a player's connection to it, and what they send. Contains
+  no sockets except in `socket`, so tests can simulate bad connections.
+- `server/`: the dedicated server program.
 - `bridge/`: connects `sim` to Godot.
 - `game/`: the Godot project. The sounds are placeholders written by
   `game/tools/make_sounds.py`.
@@ -71,12 +108,12 @@ All keys can be changed under Settings.
 ## Test
 
 ```sh
-cargo test -p sim
+cargo test
 godot --path game -s tools/smoke_test.gd -- --no-save   # opens a window for two minutes
 ```
 
 Add part names such as `portals` or `rounds` after `--no-save` to run only
-those.
+those. `join` needs a running server: `join address=127.0.0.1`.
 
 Godot 4.8 occasionally hangs while exiting on Wayland, even with an empty
 project. If a finished run doesn't close, kill the process.

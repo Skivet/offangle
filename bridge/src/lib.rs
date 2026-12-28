@@ -3,6 +3,7 @@
 use godot::prelude::*;
 
 mod arena_mesh;
+mod online;
 mod player;
 
 struct ArcadeShooter;

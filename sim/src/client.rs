@@ -1,18 +1,23 @@
-//! Turns raw input at any frame rate into fixed ticks, without adding delay.
+//! One player's side of the game: turns raw input at any frame rate into fixed
+//! ticks, without adding delay.
 //!
 //! Every frame also simulates the unfinished tick, so movement and shots
 //! appear at once. The full tick later repeats that work with the same
 //! inputs and times, and therefore arrives at the same shots.
+//!
+//! Alone, this is the whole game. On a server the same code runs ahead of it:
+//! your own actions happen at once, and `reconcile` corrects them afterwards
+//! where the server disagrees.
 
-use crate::arena::{self, Level};
-use crate::bot::Bot;
-use crate::depot::depot;
-use crate::game::{Act, Game, Input, Press, Shot, Slot, Trigger, YOU, step};
+use crate::arena::{Level, Map};
+use crate::crew::{Crew, Intel};
+use crate::game::{
+    Act, Game, Input, MAX_AIMS, MAX_PRESSES, Press, Shot, Slot, Trigger, YOU, step_with,
+};
 use crate::grenade::Grenade;
 use crate::movement::{self, wish_dir};
-use crate::nav::Nav;
+use crate::past::Past;
 use crate::rifle::{ACCURATE_SPEED, Aim};
-use crate::tactics::Tactics;
 use crate::tuning::BotSkill;
 use crate::{TICK, Tuning};
 
@@ -55,43 +60,48 @@ pub struct Client {
     /// The buttons holding back a grenade: throw and drop.
     pin: [bool; 2],
     pin_strength: f32,
+    /// Your shots in the unfinished tick, as of the last frame.
+    shots_ahead: u32,
     next_shot: Vec<u32>,
-    nav: Option<Nav>,
-    bots: Vec<Bot>,
-    /// The fighter controlled by the first bot. 0 means everyone is a bot and
-    /// you only watch.
-    first_bot: usize,
-    pub tactics: Option<Tactics>,
-    /// What each bot decided to do for the whole current tick.
-    bot_inputs: Vec<Input>,
+    /// The bots, unless a server runs them or there are none.
+    crew: Option<Crew>,
+    /// A bot plays for you too, and you only watch.
+    watching: bool,
+    pub intel: Intel,
+
+    /// Set while a server is in charge: what was seen of the others, the
+    /// moment they are shown at, and finished ticks to send.
+    pub online: Option<Online>,
     braking_ticks: Option<u32>,
     #[cfg(test)]
     confirmed: Vec<Shot>,
 }
 
+#[derive(Default)]
+pub struct Online {
+    pub past: Past,
+    /// The time of the game at which the others are shown on screen.
+    pub view: f64,
+    pub finished: Vec<Input>,
+}
+
 impl Client {
     pub fn practice() -> Self {
-        let level = arena::practice();
+        let level = Map::Practice.load();
         let game = Game::practice(&level);
         Self::new(level, game, None)
     }
 
     /// `seed` makes the bots behave differently every match.
     pub fn deathmatch(bots: usize, seconds: f64, seed: u64) -> Self {
-        let level = arena::yard();
+        let level = Map::Yard.load();
         let game = Game::deathmatch(&level, bots + 1, seconds);
-        let nav = Nav::build(&level);
-        let mut client = Self::new(level, game, Some(nav));
-        client.bots = (1..=bots as u64)
-            .map(|i| Bot::new(seed.wrapping_mul(1000) + i))
-            .collect();
-        client.think();
-        client
+        Self::with_bots(level, game, seed, false)
     }
 
     /// Practice on the bomb map, to learn its throws.
     pub fn throw_practice() -> Self {
-        let level = depot();
+        let level = Map::Depot.load();
         let mut game = Game::practice(&level);
         game.arrive(YOU, level.spawns[0]);
         Self::new(level, game, None)
@@ -99,31 +109,43 @@ impl Client {
 
     /// With `watch`, a bot plays for you as well.
     pub fn bomb_rounds(team_size: usize, first_to: u32, seed: u64, watch: bool) -> Self {
-        let level = depot();
+        let level = Map::Depot.load();
         let game = Game::bomb_rounds(&level, team_size, first_to);
-        let nav = Nav::build(&level);
-        let mut client = Self::new(level, game, Some(nav));
-        client.first_bot = !watch as usize;
-        client.bots = (client.first_bot as u64..team_size as u64 * 2)
-            .map(|i| Bot::new(seed.wrapping_mul(1000) + i))
-            .collect();
-        client.tactics = Some(Tactics::new(seed, team_size * 2, client.first_bot));
+        Self::with_bots(level, game, seed, watch)
+    }
+
+    /// A game that a server is in charge of.
+    pub fn online(level: Level, game: Game) -> Self {
+        let mut client = Self::new(level, game, None);
+        let mut online = Online::default();
+        online.past.harmless = true;
+        client.online = Some(online);
+        client
+    }
+
+    fn with_bots(level: Level, game: Game, seed: u64, watch: bool) -> Self {
+        let mut crew = Crew::new(&level, &game, seed);
+        crew.set_person(YOU, !watch);
+        let mut client = Self::new(level, game, Some(crew));
+        client.watching = watch;
         client.think();
         client
     }
 
     /// Tells the bots on your team which site to attack or defend.
     pub fn call_site(&mut self, site: usize) {
-        if let Some(tactics) = &mut self.tactics {
-            tactics.call(site, &self.level, &self.game);
-        }
+        self.act(Act::Call(site));
+    }
+
+    pub fn style(&self) -> Option<crate::tactics::Style> {
+        self.crew.as_ref().and_then(|crew| crew.style())
     }
 
     pub fn drop_bomb(&mut self) {
         self.act(Act::DropBomb);
     }
 
-    fn new(level: Level, game: Game, nav: Option<Nav>) -> Self {
+    fn new(level: Level, game: Game, crew: Option<Crew>) -> Self {
         Self {
             level,
             tuning: Tuning::default(),
@@ -140,12 +162,12 @@ impl Client {
             last_slot: Slot::Rifle,
             pin: [false; 2],
             pin_strength: 1.0,
+            shots_ahead: 0,
             next_shot: vec![0; game.fighters.len()],
-            nav,
-            bots: Vec::new(),
-            first_bot: 1,
-            tactics: None,
-            bot_inputs: Vec::new(),
+            crew,
+            watching: false,
+            intel: Intel::default(),
+            online: None,
             braking_ticks: None,
             game,
             #[cfg(test)]
@@ -224,6 +246,9 @@ impl Client {
     }
 
     fn act(&mut self, act: Act) {
+        if self.presses.len() >= MAX_PRESSES {
+            return;
+        }
         self.presses.push(Press {
             at: self.leftover,
             aim: self.aim,
@@ -267,17 +292,24 @@ impl Client {
     /// Runs one frame. Returns the game as of this instant and any shots that
     /// haven't been returned before.
     pub fn advance(&mut self, delta: f32, keys: Keys) -> (Game, Vec<Shot>) {
-        if self.game.is_over() {
+        if self.game.is_over() && self.online.is_none() {
             return (self.game.clone(), Vec::new());
         }
         self.leftover += delta.min(MAX_FRAME_TIME);
+        if self.aims.len() >= MAX_AIMS {
+            self.aims.pop();
+        }
         self.aims.push((self.leftover, self.aim));
         let mut new_shots = Vec::new();
 
         while self.leftover >= TICK {
             let inputs = self.inputs(keys);
-            let (game, shots) = step(&self.level, &self.tuning, &self.game, &inputs, TICK);
+            let (game, shots) = self.run(&inputs, TICK);
             self.game = game;
+            self.obey_calls();
+            if let Some(online) = &mut self.online {
+                online.finished.push(inputs[YOU].clone());
+            }
             self.measure_stop(&inputs[YOU].movement);
             #[cfg(test)]
             self.confirmed.extend(shots.iter().cloned());
@@ -301,14 +333,10 @@ impl Client {
         }
 
         let inputs = self.inputs(keys);
-        let (now, shots) = step(
-            &self.level,
-            &self.tuning,
-            &self.game,
-            &inputs,
-            self.leftover,
-        );
+        let (now, shots) = self.run(&inputs, self.leftover);
         self.keep_new(&shots, &mut new_shots);
+        let fired = |game: &Game| game.fighters[YOU].rifle.shots_fired;
+        self.shots_ahead = fired(&now) - fired(&self.game);
         let slot = now.fighters[YOU].slot;
         if slot != self.slot {
             self.last_slot = self.slot;
@@ -318,9 +346,22 @@ impl Client {
         (now, new_shots)
     }
 
+    fn run(&self, inputs: &[Input], dt: f32) -> (Game, Vec<Shot>) {
+        static NOTHING: Past = Past::new();
+        let past = self.online.as_ref().map_or(&NOTHING, |o| &o.past);
+        step_with(&self.level, &self.tuning, &self.game, inputs, past, dt)
+    }
+
+    fn obey_calls(&mut self) {
+        let Some(crew) = &mut self.crew else { return };
+        for press in &self.presses {
+            if let Act::Call(site) = press.act {
+                crew.call(YOU, site, &self.level, &self.game);
+            }
+        }
+    }
+
     fn finish_tick(&mut self) {
-        let was_alive = self.game.fighters[YOU].is_alive();
-        let round = self.game.rounds.as_ref().map(|r| r.number);
         // A portal turned the view; carry on from there.
         let turn = self.game.fighters[YOU].body.turn;
         if turn != Aim::default() {
@@ -329,36 +370,67 @@ impl Client {
                 .iter_mut()
                 .for_each(|(_, aim)| *aim = aim.turned(turn));
         }
-        self.game.end_tick(&self.level);
-        let you = &self.game.fighters[YOU];
-        let new_round = self.game.rounds.as_ref().map(|r| r.number) != round;
-        if new_round || !was_alive && you.is_alive() {
-            // Face the way the spawn point does, and forget held triggers.
-            self.aim = you.aim;
-            self.aims = vec![(self.leftover, self.aim)];
-            self.trigger = None;
-            self.pin = [false; 2];
+        if self.online.is_some() {
+            self.game.settle();
+            return;
         }
-        if self.first_bot == 0 {
+        let arrivals = self.game.fighters[YOU].arrivals;
+        self.game.end_tick(&self.level);
+        if self.game.fighters[YOU].arrivals != arrivals {
+            self.arrive();
+        }
+        if self.watching {
             self.aim = self.game.fighters[YOU].aim;
         }
         self.think();
     }
 
+    /// Faces the way the spawn point does, and forgets held triggers.
+    fn arrive(&mut self) {
+        self.aim = self.game.fighters[YOU].aim;
+        self.aims = vec![(self.leftover, self.aim)];
+        self.trigger = None;
+        self.pin = [false; 2];
+    }
+
     fn think(&mut self) {
-        let Some(nav) = &self.nav else { return };
-        let (level, tuning, skill, game) = (&self.level, &self.tuning, &self.bot_skill, &self.game);
-        if let Some(tactics) = &mut self.tactics {
-            tactics.update(level, game);
+        let Some(crew) = &mut self.crew else { return };
+        crew.think(&self.level, &self.tuning, &self.bot_skill, &self.game);
+        self.intel = crew.intel(YOU, &self.level, &self.game);
+    }
+
+    /// Takes over the server's version of the game and redoes the ticks it
+    /// doesn't know about yet. Returns how far that moved you.
+    pub fn reconcile<'a>(
+        &mut self,
+        game: Game,
+        unconfirmed: impl Iterator<Item = &'a Input>,
+    ) -> glam::Vec3 {
+        let before = self.game.fighters[YOU].clone();
+        self.game = game;
+        let mut inputs = vec![Input::default(); self.game.fighters.len()];
+        for input in unconfirmed {
+            inputs[YOU] = input.clone();
+            self.game = self.run(&inputs, TICK).0;
+            self.game.settle();
         }
-        let (tactics, first) = (&self.tactics, self.first_bot);
-        let bots = self.bots.iter_mut().enumerate();
-        self.bot_inputs = bots
-            .map(|(i, bot)| {
-                let order = tactics.as_ref().map(|t| t.order(first + i, level, game));
-                bot.think(first + i, level, nav, tuning, skill, game, order.as_ref())
-            })
-            .collect();
+
+        let after = &self.game.fighters[YOU];
+        // Only shots of the unfinished tick can be on screen already. Others
+        // that the server didn't accept are void, and so are their numbers.
+        let fired = after.rifle.shots_fired;
+        let ahead = if after.is_alive() {
+            self.shots_ahead
+        } else {
+            0
+        };
+        self.next_shot.resize(self.game.fighters.len(), 0);
+        self.next_shot[YOU] = self.next_shot[YOU].clamp(fired, fired + ahead);
+        if after.arrivals != before.arrivals {
+            self.arrive();
+            return glam::Vec3::ZERO;
+        }
+        after.body.pos - before.body.pos
     }
 
     fn keep_new(&mut self, shots: &[Shot], new_shots: &mut Vec<Shot>) {
@@ -372,11 +444,14 @@ impl Client {
     }
 
     fn inputs(&self, keys: Keys) -> Vec<Input> {
-        let yours = (self.first_bot == 1).then(|| self.input(keys));
-        yours
-            .into_iter()
-            .chain(self.bot_inputs.iter().cloned())
-            .collect()
+        match &self.crew {
+            Some(crew) => crew.inputs(|_| self.input(keys)),
+            None => {
+                let mut inputs = vec![Input::default(); self.game.fighters.len()];
+                inputs[YOU] = self.input(keys);
+                inputs
+            }
+        }
     }
 
     fn input(&self, keys: Keys) -> Input {
@@ -396,6 +471,7 @@ impl Client {
             using: keys.using,
             presses: self.presses.clone(),
             aims: self.aims.clone(),
+            sees: self.online.as_ref().map(|o| o.view - self.leftover as f64),
         }
     }
 

@@ -1,8 +1,8 @@
 extends Node3D
 ## Draws grenades, smoke, flashes, blasts and the practice throw preview.
 
-const KINDS := ["smoke", "flash", "blast"]
-const COLORS := [Color(0.55, 0.62, 0.66), Color(0.9, 0.92, 1.0), Color(0.35, 0.5, 0.25)]
+const KINDS := ["smoke", "flash", "blast", "portal"]
+const COLORS := [Color(0.55, 0.62, 0.66), Color(0.9, 0.92, 1.0), Color(0.35, 0.5, 0.25), Color(1.0, 0.5, 0.08)]
 const TUNNELS := 12
 
 @onready var player: Player = $"../Player"
@@ -51,7 +51,10 @@ func _process(delta: float) -> void:
 	for bang in player.get_bangs():
 		if not heard_bangs.has(bang[0]):
 			heard_bangs[bang[0]] = true
-			_go_off(KINDS[bang[1]], bang[2])
+			if KINDS[bang[1]] == "portal":
+				_play("portal" if bang[3] else "portal_fail", bang[2], 2.0, 14.0)
+			else:
+				_go_off(KINDS[bang[1]], bang[2])
 	_update_preview()
 
 
@@ -183,8 +186,11 @@ static func model(kind: int) -> Node3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = COLORS[kind]
 	material.roughness = 0.5
+	if kind == 3:
+		material.emission_enabled = true
+		material.emission = COLORS[kind]
 	var body := MeshInstance3D.new()
-	if kind == 2:
+	if kind >= 2:
 		var ball := SphereMesh.new()
 		ball.radius = 0.045
 		ball.height = 0.1

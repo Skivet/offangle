@@ -27,6 +27,9 @@ const DEFAULTS := {
 	"minutes": 5,
 	"team_size": 5,
 	"first_to": 7,
+	"name": "",
+	"address": "",
+	"host_mode": 0,
 }
 
 ## Action, what the menu calls it, and its default keys or mouse buttons.
@@ -46,6 +49,7 @@ const ACTIONS := [
 	["slot_3", "Smoke", [KEY_3]],
 	["slot_4", "Flash", [KEY_4]],
 	["slot_5", "Blast", [KEY_5]],
+	["slot_6", "Portal grenade", [KEY_6]],
 	["use", "Plant / defuse", [KEY_E]],
 	["drop_bomb", "Drop bomb", [KEY_G]],
 	["call_a", "Tell team: go to A", [KEY_Z]],

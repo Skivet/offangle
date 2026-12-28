@@ -12,6 +12,8 @@ var page := PanelContainer.new()
 var in_game := false
 var restart := Callable()
 var was_over := false
+var connecting := false
+var online := false
 ## The action waiting for a new key, if any.
 var binding := ""
 var binding_button: Button
@@ -26,7 +28,7 @@ func _ready() -> void:
 	side.custom_minimum_size.x = 360
 	side.add_theme_constant_override("separation", 10)
 	root.add_child(side)
-	page.position = Vector2(560, 150)
+	page.position = Vector2(560, 90)
 	page.custom_minimum_size = Vector2(860, 0)
 	page.add_theme_stylebox_override("panel", box(Color(0.08, 0.09, 0.12, 0.92), 32, 12))
 	root.add_child(page)
@@ -57,14 +59,54 @@ func play(start: Callable) -> void:
 	restart = start
 	in_game = true
 	was_over = false
+	online = false
+	connecting = false
 	start.call()
 	resume()
 
 
 func _process(_delta: float) -> void:
-	if in_game and player.is_match_over() and not was_over:
+	if connecting or online:
+		_watch_connection()
+	elif in_game and player.is_match_over() and not was_over:
 		was_over = true
 		open()
+
+
+func _watch_connection() -> void:
+	var line := player.get_connection()
+	if line.state == "offline":
+		# The game behind the menu is gone, so there is nothing to resume.
+		connecting = false
+		online = false
+		in_game = false
+		open()
+		_show_online(line.trouble)
+	elif line.state == "playing" and connecting:
+		connecting = false
+		online = true
+		in_game = true
+		was_over = false
+		resume()
+
+
+func _join(address: String) -> void:
+	connecting = true
+	online = false
+	in_game = false
+	var name: String = Settings.values.name
+	player.join(address, name)
+	_fill_side()
+	var rows := _new_page("Connecting…", address)
+	rows.add_child(_button("Cancel", _leave))
+
+
+func _leave() -> void:
+	connecting = false
+	online = false
+	in_game = false
+	player.start_practice()
+	open()
 
 
 func _input(event: InputEvent) -> void:
@@ -75,7 +117,7 @@ func _input(event: InputEvent) -> void:
 			page.hide()
 		elif not root.visible:
 			open()
-		elif in_game and not was_over:
+		elif in_game and (online or not was_over):
 			resume()
 		get_viewport().set_input_as_handled()
 
@@ -96,6 +138,9 @@ func _fill_side() -> void:
 		side.add_child(_button("Play again", func() -> void: play(restart), true))
 	elif in_game:
 		side.add_child(_button("Resume", resume, true))
+	if online:
+		side.add_child(_button("Leave server", _leave))
+	side.add_child(_button("Play online", _show_online))
 	side.add_child(_button("Bomb rounds", _show_rounds, not in_game))
 	side.add_child(_button("Deathmatch", _show_deathmatch))
 	side.add_child(_button("Practice range", func() -> void: play(player.start_practice)))
@@ -131,6 +176,52 @@ func _show_deathmatch() -> void:
 			player.start_deathmatch(Settings.values.bots, Settings.values.minutes * 60.0)), true))
 
 
+func _show_online(trouble := "") -> void:
+	var rows := _new_page("Play online", "Everyone needs the same version of the game. Bots fill empty places.")
+	if trouble:
+		var text := label(21, Color(1.0, 0.45, 0.35))
+		text.text = trouble
+		rows.add_child(text)
+	_text(rows, "Your name", "name", "Player", 16)
+	_text(rows, "Server address", "address", "name or number", 100)
+	rows.add_child(_button("Join", func() -> void:
+		if Settings.values.address:
+			player.leave()
+			_join(Settings.values.address)
+		else:
+			_show_online("Enter the address of a server first."), true))
+	_space(rows, 18)
+	var heading := label(26)
+	heading.text = "Or open a server on this computer"
+	rows.add_child(heading)
+	_choice(rows, "Mode", "host_mode", ["Bomb rounds", "Deathmatch"], [0, 1])
+	_choice(rows, "Bots", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
+	var note := label(17, Color(1, 1, 1, 0.65))
+	note.text = "Uses the sizes set under Bomb rounds and Deathmatch, and closes when you leave.\nFriends on your network join at: %s" % ", ".join(_own_addresses())
+	rows.add_child(note)
+	rows.add_child(_button("Open and join", _host))
+
+
+func _host() -> void:
+	var values: Dictionary = Settings.values
+	var rounds: bool = values.host_mode == 0
+	var trouble: String = player.host(rounds, values.team_size if rounds else values.bots + 1,
+			values.first_to if rounds else values.minutes, values.difficulty)
+	if trouble:
+		_show_online(trouble)
+	else:
+		_join("127.0.0.1")
+
+
+## Where others can reach this computer, without its internal addresses.
+func _own_addresses() -> PackedStringArray:
+	var found := PackedStringArray()
+	for address in IP.get_local_addresses():
+		if address.count(".") == 3 and not address.begins_with("127.") and not address.begins_with("172."):
+			found.append(address)
+	return found
+
+
 func _show_settings(tab := "Controls") -> void:
 	var rows := _new_page("Settings")
 	var tabs := HBoxContainer.new()
@@ -149,7 +240,7 @@ func _show_settings(tab := "Controls") -> void:
 			var keys := GridContainer.new()
 			keys.columns = 2
 			keys.add_theme_constant_override("h_separation", 24)
-			keys.add_theme_constant_override("v_separation", 6)
+			keys.add_theme_constant_override("v_separation", 4)
 			for action: Array in Settings.ACTIONS:
 				keys.add_child(_bind_row(action[0], action[1]))
 			rows.add_child(keys)
@@ -286,6 +377,17 @@ func _number(parent: Node, title: String, key: String, low: float, high: float, 
 	entry.text_submitted.connect(accept)
 	entry.focus_exited.connect(accept)
 	row.add_child(slider)
+	row.add_child(entry)
+
+
+func _text(parent: Node, title: String, key: String, hint: String, longest: int) -> void:
+	var row := _row(parent, title)
+	var entry := LineEdit.new()
+	entry.text = Settings.values[key]
+	entry.placeholder_text = hint
+	entry.max_length = longest
+	entry.custom_minimum_size.x = 398
+	entry.text_changed.connect(func(text: String) -> void: Settings.put(key, text.strip_edges()))
 	row.add_child(entry)
 
 

@@ -1,16 +1,18 @@
 use crate::arena_mesh::ArenaMesh;
+use crate::online::{Host, Online};
 use crate::{METERS_PER_UNIT, to_godot, to_meters};
 use godot::classes::image::Format;
 use godot::classes::input::MouseMode;
 use godot::classes::notify::Node3DNotification;
 use godot::classes::{Camera3D, INode3D, Image, InputEvent, InputEventMouseMotion};
 use godot::prelude::*;
-use sim::game::{Slot, Victim, YOU};
+use net::protocol::Refusal;
+use net::{DEFAULT_PORT, Mode, Settings, Status};
+use sim::game::{Hit, Slot, Victim, YOU};
 use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
 use sim::portal::Portal;
 use sim::rifle::RELOAD_SECONDS;
 use sim::rounds::{BOMB_SECONDS, Bomb, Phase, Reason};
-use sim::tactics::Style;
 use sim::{BotSkill, Client, Game, Keys, Shot, State, Tuning, body, bot};
 
 /// Degrees turned per mouse count at sensitivity 1, as in Counter-Strike.
@@ -19,12 +21,13 @@ const DEGREES_PER_COUNT: f32 = 0.022;
 const STAIR_SMOOTHING: f32 = 18.0;
 /// How quickly the view levels out after a portal turned it, per second.
 const LEVEL_OUT: f32 = 9.0;
-const SLOTS: [Slot; 5] = [
+const SLOTS: [Slot; 6] = [
     Slot::Rifle,
     Slot::PortalGun,
     Slot::Grenade(Kind::Smoke),
     Slot::Grenade(Kind::Flash),
     Slot::Grenade(Kind::Blast),
+    Slot::Grenade(Kind::Portal),
 ];
 const NAMES: [&str; 12] = [
     "You", "Moss", "Pixel", "Juno", "Brick", "Otter", "Vex", "Nacho", "Fern", "Turbo", "Echo",
@@ -39,7 +42,8 @@ struct Player {
     #[export]
     #[init(val = 1.5)]
     sensitivity: f32,
-    /// While paused, time stands still and input is ignored.
+    /// While paused, input is ignored, and time stands still unless others are
+    /// playing too.
     #[var]
     paused: bool,
 
@@ -48,6 +52,18 @@ struct Player {
     /// The game at the instant of the current frame.
     #[init(val = Client::practice().game)]
     now: Game,
+
+    /// Which network an own server listens on: all, unless a test says otherwise.
+    #[var]
+    #[init(val = GString::from("0.0.0.0"))]
+    host_address: GString,
+    online: Option<Online>,
+    host: Option<Host>,
+    /// Why the last connection ended.
+    trouble: String,
+    /// The tuning to go back to after an online game, which always uses the
+    /// normal one.
+    own_tuning: Option<(Tuning, BotSkill)>,
 
     /// Whose eyes you look through.
     watched: usize,
@@ -124,11 +140,26 @@ impl INode3D for Player {
         }
     }
 
+    fn exit_tree(&mut self) {
+        // Say goodbye before closing an own server.
+        self.online = None;
+        self.host = None;
+    }
+
     fn process(&mut self, delta: f64) {
-        if self.paused {
+        let (now, shots, hits) = if self.online.is_some() {
+            let Some(frame) = self.advance_online(delta as f32) else {
+                return;
+            };
+            frame
+        } else if self.paused {
             return;
-        }
-        let (now, shots) = self.client.advance(delta as f32, read_keys());
+        } else {
+            let (now, shots) = self.client.advance(delta as f32, read_keys());
+            let hits = shots.iter().filter_map(|s| Some((s.shooter, s.hit?)));
+            let hits = hits.collect();
+            (now, shots, hits)
+        };
         let respawned = !self.now.fighters[YOU].is_alive() && now.fighters[YOU].is_alive();
         if respawned {
             self.last_drawn = None;
@@ -140,6 +171,11 @@ impl INode3D for Player {
             let info = describe(shot);
             self.signals().shot().emit(&info);
         }
+        for (shooter, hit) in hits {
+            let mut info = vdict! { "shooter" => shooter as i64 };
+            add_hit(&mut info, Some(hit));
+            self.signals().hit().emit(&info);
+        }
     }
 }
 
@@ -148,6 +184,11 @@ impl Player {
     /// A bullet was fired. Positions are in meters.
     #[signal]
     fn shot(info: VarDictionary);
+
+    /// A bullet did damage. Online this comes a moment after the shot, once the
+    /// server confirmed it.
+    #[signal]
+    fn hit(info: VarDictionary);
 
     /// A new game began, possibly on another level.
     #[signal]
@@ -184,10 +225,18 @@ impl Player {
     }
 
     fn start(&mut self, mut client: Client) {
-        client.tuning = self.client.tuning.clone();
-        client.bot_skill = self.client.bot_skill.clone();
+        self.leave();
+        (client.tuning, client.bot_skill) = self
+            .own_tuning
+            .take()
+            .unwrap_or((self.client.tuning.clone(), self.client.bot_skill.clone()));
         self.now = client.game.clone();
         self.client = client;
+        self.show_game();
+    }
+
+    /// Shows a game that just began.
+    fn show_game(&mut self) {
         self.watched = YOU;
         self.last_drawn = None;
         self.stair_offset = 0.0;
@@ -197,6 +246,114 @@ impl Player {
         arena.bind_mut().show_world(&self.client.level.world);
         self.place_camera(0.0);
         self.signals().game_started().emit();
+    }
+
+    /// Starts connecting; `get_connection` tells how it goes.
+    #[func]
+    fn join(&mut self, address: GString, name: GString) {
+        self.online = None;
+        self.trouble.clear();
+        if self.own_tuning.is_none() {
+            self.own_tuning = Some((self.client.tuning.clone(), self.client.bot_skill.clone()));
+        }
+        self.online = Some(Online::join(&address.to_string(), &name.to_string()));
+    }
+
+    /// Opens a server on this computer. Returns what went wrong, or nothing.
+    /// Join it at `127.0.0.1`. A `size` is the players per team in rounds and
+    /// all fighters in a deathmatch; a `goal` is rounds or minutes.
+    #[func]
+    fn host(&mut self, rounds: bool, size: u32, goal: u32, difficulty: u32) -> GString {
+        self.leave();
+        let mode = if rounds {
+            Mode::Rounds {
+                team_size: size.clamp(1, 5) as usize,
+                first_to: goal.max(1),
+            }
+        } else {
+            Mode::Deathmatch {
+                fighters: size.clamp(2, 12) as usize,
+                minutes: goal.max(1) as f64,
+            }
+        };
+        let bots = skill(difficulty);
+        let seed = godot::classes::Time::singleton().get_ticks_usec();
+        let address = format!("{}:{DEFAULT_PORT}", self.host_address);
+        match Host::start(Settings { mode, bots }, &address, seed) {
+            Ok(host) => {
+                self.host = Some(host);
+                GString::new()
+            }
+            Err(error) => GString::from(&format!("Can't open a server: {error}")),
+        }
+    }
+
+    /// Leaves the server, and closes it if it is yours.
+    #[func]
+    fn leave(&mut self) {
+        self.online = None;
+        self.host = None;
+    }
+
+    /// How the connection is doing. `state` is `offline`, `connecting` or
+    /// `playing`; `trouble` says why the last one ended.
+    #[func]
+    fn get_connection(&self) -> VarDictionary {
+        let Some(online) = &self.online else {
+            return vdict! {
+                "state" => "offline",
+                "trouble" => &GString::from(&self.trouble),
+                "hosting" => false,
+            };
+        };
+        let stats = &online.link.stats;
+        let expected = (stats.lost + stats.snapshots).max(1);
+        let joined = online.link.status == Status::Playing && !online.link.players().is_empty();
+        vdict! {
+            "state" => if joined { "playing" } else { "connecting" },
+            "trouble" => "",
+            "hosting" => self.host.is_some(),
+            "ping" => stats.ping,
+            "view_delay" => stats.view_delay,
+            "lost" => stats.lost as f32 / expected as f32,
+            "corrections" => stats.corrections,
+            "received" => stats.received as i64,
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn advance_online(&mut self, delta: f32) -> Option<(Game, Vec<Shot>, Vec<(usize, Hit)>)> {
+        let mut online = self.online.take()?;
+        let keys = if self.paused {
+            Keys::default()
+        } else {
+            read_keys()
+        };
+        let opened = online.receive();
+        // Asking makes no sense before there is an address to ask.
+        let frame = online.link.advance(&mut self.client, delta, keys);
+        online.send();
+        self.trouble = match (opened, online.link.status) {
+            (Err(error), _) => format!("Can't reach the server: {error}"),
+            (_, Status::Lost) if online.is_open() => "The server doesn't answer".into(),
+            (_, Status::Lost) => "Can't find the server".into(),
+            (_, Status::Refused(Refusal::Full)) => "The server is full".into(),
+            (_, Status::Refused(Refusal::OtherVersion)) => {
+                "The server runs another version of the game".into()
+            }
+            (_, Status::Refused(Refusal::Closed)) => "The server closed the connection".into(),
+            (_, Status::Connecting | Status::Playing) => {
+                self.online = Some(online);
+                let frame = frame?;
+                if frame.new_match {
+                    self.now = frame.now.clone();
+                    self.show_game();
+                }
+                return Some((frame.now, frame.shots, frame.hits));
+            }
+        };
+        self.host = None;
+        None
     }
 
     /// Places the player, in Source units and degrees. For tests.
@@ -257,14 +414,19 @@ impl Player {
     #[func]
     fn get_fighters(&self) -> Array<VarDictionary> {
         let time = self.now.time;
+        let players = self.online.as_ref().map_or(&[][..], |o| o.link.players());
         let fighters = self.now.fighters.iter().enumerate();
         fighters
             .map(|(i, f)| {
                 let pose = f.pose();
                 let friend = i != YOU && !self.now.are_enemies(YOU, i);
-                let sighting = self.client.tactics.as_ref().and_then(|t| t.sightings[i]);
+                let sighting = self.client.intel.sightings.get(i).copied().flatten();
+                let player = players.get(i);
+                let name = player.map_or(NAMES[i % NAMES.len()], |p| &p.name);
                 vdict! {
-                    "name" => NAMES[i % NAMES.len()],
+                    "name" => name,
+                    "bot" => player.map_or(i != YOU, |p| p.bot),
+                    "ping" => player.map_or(0, |p| p.ping as i64),
                     "alive" => f.is_alive(),
                     "friend" => friend,
                     "killer" => f.last_hurt.map_or(-1, |h| h.by as i64),
@@ -292,8 +454,7 @@ impl Player {
     /// Everything about the current bomb round, or an empty dictionary.
     #[func]
     fn get_round(&self) -> VarDictionary {
-        let (Some(rounds), Some(objective)) = (&self.now.rounds, &self.client.level.objective)
-        else {
+        let Some(rounds) = &self.now.rounds else {
             return VarDictionary::new();
         };
         let time = self.now.time;
@@ -318,18 +479,6 @@ impl Player {
             None => "",
         };
         let attacking = self.now.is_attacker(YOU);
-        let plan = self.client.tactics.as_ref().map_or(String::new(), |t| {
-            let site = |i: usize| objective.sites[i].name;
-            match (attacking, t.style, t.alarm) {
-                (true, Style::Execute, _) => format!("Smoke and take {}", site(t.site)),
-                (true, Style::Rush, _) => format!("Rush {}", site(t.site)),
-                (true, Style::Fake, _) => {
-                    format!("Fake {}, then take {}", site(1 - t.site), site(t.site))
-                }
-                (false, _, Some((i, _))) => format!("Everyone to {}", site(i)),
-                (false, ..) => "Hold both sites".into(),
-            }
-        });
         vdict! {
             "number" => rounds.number,
             "first_to" => rounds.first_to,
@@ -344,7 +493,7 @@ impl Player {
             "bomb_at" => to_meters(pos),
             "bomb_carrier" => carrier,
             "bomb_left" => left,
-            "plan" => &GString::from(&plan),
+            "plan" => &GString::from(&self.client.intel.plan),
         }
     }
 
@@ -444,15 +593,15 @@ impl Player {
         }
     }
 
-    /// Which of the five slots is in hand: rifle, portal gun, smoke, flash,
-    /// blast.
+    /// Which slot is in hand: rifle, portal gun, smoke, flash, blast, portal
+    /// grenade.
     #[func]
     fn get_slot(&self) -> i64 {
         let slot = self.now.fighters[YOU].slot;
         SLOTS.iter().position(|s| *s == slot).unwrap_or(0) as i64
     }
 
-    /// Grenades left: smoke, flash, blast. -1 is endless.
+    /// Grenades left: smoke, flash, blast, portal. -1 is endless.
     #[func]
     fn get_grenades(&self) -> Array<i64> {
         let left = self.now.fighters[YOU].grenades;
@@ -508,12 +657,13 @@ impl Player {
             .collect()
     }
 
-    /// Flashes and blasts that just went off, as `[id, kind, position]`.
+    /// Flashes, blasts and portal grenades that just went off, as
+    /// `[id, kind, position, worked]`.
     #[func]
     fn get_bangs(&self) -> Array<VarArray> {
         let bangs = self.now.bangs.iter();
         bangs
-            .map(|b| varray![b.id as i64, b.kind as i64, to_meters(b.pos)])
+            .map(|b| varray![b.id as i64, b.kind as i64, to_meters(b.pos), b.worked])
             .collect()
     }
 
@@ -697,6 +847,9 @@ impl Player {
 
     #[func]
     fn set_tuning(&mut self, name: GString, value: f32) {
+        if self.online.is_some() {
+            return;
+        }
         let field = name.to_string();
         if !self.client.tuning.set(&field, value) && !self.client.bot_skill.set(&field, value) {
             godot_warn!("unknown tuning value: {name}");
@@ -706,16 +859,15 @@ impl Player {
     /// 0 is easy, 1 normal, 2 hard.
     #[func]
     fn set_difficulty(&mut self, level: u32) {
-        self.client.bot_skill = match level {
-            0 => BotSkill::easy(),
-            1 => BotSkill::default(),
-            _ => BotSkill::hard(),
-        };
+        let own = self.own_tuning.as_mut().map(|(_, bots)| bots);
+        *own.unwrap_or(&mut self.client.bot_skill) = skill(level);
     }
 
     #[func]
     fn set_auto_bhop(&mut self, enabled: bool) {
-        self.client.tuning.auto_bhop = enabled;
+        if self.online.is_none() {
+            self.client.tuning.auto_bhop = enabled;
+        }
     }
 
     #[func]
@@ -769,6 +921,11 @@ impl Player {
 
         let mut eye = body.eye() + sim::Vec3::Y * self.stair_offset;
         let aim = if self.watched == YOU {
+            // Let corrections by the server glide as well.
+            eye += self
+                .online
+                .as_ref()
+                .map_or(sim::Vec3::ZERO, |o| o.link.correction);
             self.client.aim.turned(body.turn)
         } else {
             you.aim
@@ -812,6 +969,15 @@ impl Player {
     }
 }
 
+/// 0 is easy, 1 normal, 2 hard.
+fn skill(level: u32) -> BotSkill {
+    match level {
+        0 => BotSkill::easy(),
+        1 => BotSkill::default(),
+        _ => BotSkill::hard(),
+    }
+}
+
 /// Right, up and out of the wall, in meters.
 fn portal_transform(portal: &Portal) -> Transform3D {
     let basis = Basis::from_cols(
@@ -846,20 +1012,21 @@ fn describe(shot: &Shot) -> VarDictionary {
         "to" => to_meters(shot.to()),
         "legs" => &legs,
         "normal" => to_godot(shot.normal),
-        "target" => -1,
-        "fighter" => -1,
-        "damage" => 0.0,
-        "part" => "",
-        "killed" => false,
     };
-    if let Some(hit) = shot.hit {
-        match hit.victim {
-            Victim::Target(i) => info.set("target", i as i64),
-            Victim::Fighter(i) => info.set("fighter", i as i64),
-        }
-        info.set("part", hit.part.name());
-        info.set("damage", hit.damage);
-        info.set("killed", hit.killed);
-    }
+    add_hit(&mut info, shot.hit);
     info
+}
+
+fn add_hit(info: &mut VarDictionary, hit: Option<Hit>) {
+    let (mut target, mut fighter) = (-1, -1);
+    match hit.map(|h| h.victim) {
+        Some(Victim::Target(i)) => target = i as i64,
+        Some(Victim::Fighter(i)) => fighter = i as i64,
+        None => {}
+    }
+    info.set("target", target);
+    info.set("fighter", fighter);
+    info.set("part", hit.map_or("", |h| h.part.name()));
+    info.set("damage", hit.map_or(0.0, |h| h.damage));
+    info.set("killed", hit.is_some_and(|h| h.killed));
 }

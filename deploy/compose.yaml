@@ -1,0 +1,15 @@
+# ARCADE_ADDRESS is the address of this machine that players reach, such as its
+# Tailscale address. There is no default, so it never opens up by accident.
+services:
+  arcade:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["--mode", "rounds", "--team-size", "5", "--first-to", "7"]
+    ports:
+      - "${ARCADE_ADDRESS:?set the address to listen on}:27128:27128/udp"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m

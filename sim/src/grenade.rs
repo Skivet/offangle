@@ -1,10 +1,11 @@
 //! Grenades: throwing, bouncing, and what they do when they go off.
 
 use crate::movement::State;
-use crate::portal::Space;
+use crate::portal::{self, Pair, Portal, Space};
 use crate::rifle::Aim;
-use crate::{Hull, TICK};
+use crate::{Hull, TICK, World};
 use glam::{IVec3, Vec3, vec3};
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
@@ -14,24 +15,30 @@ const GRAVITY: f32 = 320.0;
 /// Share of speed kept in a bounce.
 const BOUNCE: f32 = 0.45;
 const FUSE_SECONDS: f32 = 1.5;
+/// A portal grenade bounces until this old, so it can be banked off a wall.
+const ARM_SECONDS: f32 = 0.4;
+/// Which end of its owner's pair a portal grenade opens.
+pub const PORTAL_END: usize = 1;
 const RADIUS: f32 = 2.0;
 const HULL: Hull = Hull {
     mins: vec3(-RADIUS, -RADIUS, -RADIUS),
     maxs: vec3(RADIUS, RADIUS, RADIUS),
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Smoke,
     Flash,
     Blast,
+    /// Opens the thrower's orange portal where it sticks.
+    Portal,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Smoke, Kind::Flash, Kind::Blast];
+    pub const ALL: [Kind; 4] = [Kind::Smoke, Kind::Flash, Kind::Blast, Kind::Portal];
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Grenade {
     pub kind: Kind,
     pub owner: usize,
@@ -40,6 +47,8 @@ pub struct Grenade {
     pub vel: Vec3,
     pub age: f32,
     pub resting: bool,
+    /// For portal grenades: the direction into the surface it stuck to.
+    pub stuck: Option<Vec3>,
 }
 
 impl Grenade {
@@ -59,10 +68,39 @@ impl Grenade {
             vel: dir * THROW_SPEED * (0.3 + 0.7 * strength) + body.vel * 1.25,
             age: 0.0,
             resting: false,
+            stuck: None,
         }
     }
 
+    /// Sticks a portal grenade to a surface if a portal fits there.
+    fn stick(&mut self, space: Space, normal: Vec3) {
+        // On floors and ceilings the portal points the way it was thrown.
+        let along = vec3(self.vel.x, 0.0, self.vel.z).normalize_or(Vec3::NEG_Z);
+        let into = -normal + along * 0.05;
+        if portal::place(space.world, self.pos, into, self.other_portals(space)).is_some() {
+            self.stuck = Some(into);
+            self.resting = true;
+        }
+    }
+
+    /// All portals except the one this would replace.
+    fn other_portals<'a>(
+        &self,
+        space: Space<'a>,
+    ) -> impl Iterator<Item = Portal> + Clone + use<'a> {
+        let own = (self.owner, PORTAL_END);
+        let all = space.portals.iter().enumerate();
+        all.flat_map(move |(owner, pair)| {
+            let ends = pair.iter().enumerate();
+            ends.filter(move |(end, _)| (owner, *end) != own)
+                .filter_map(|(_, portal)| *portal)
+        })
+    }
+
     pub fn advance(&mut self, space: Space, dt: f32) {
+        if self.kind == Kind::Portal && self.is_done() {
+            return;
+        }
         self.age += dt;
         let mut left = dt;
         for _ in 0..4 {
@@ -84,6 +122,12 @@ impl Grenade {
             if !hit.hit() {
                 return;
             }
+            if self.kind == Kind::Portal && self.age - left >= ARM_SECONDS {
+                self.stick(space, hit.normal);
+                if self.stuck.is_some() {
+                    return;
+                }
+            }
             self.vel = (self.vel - hit.normal * 2.0 * self.vel.dot(hit.normal)) * BOUNCE;
             self.resting = hit.normal.y > 0.7 && self.vel.length() < 25.0;
         }
@@ -93,6 +137,10 @@ impl Grenade {
         match self.kind {
             Kind::Smoke => (self.resting && self.age > 0.5) || self.age > 6.0,
             Kind::Flash | Kind::Blast => self.age >= FUSE_SECONDS,
+            // Lying around where nothing fits, it fizzles.
+            Kind::Portal => {
+                self.stuck.is_some() || (self.resting && self.age >= FUSE_SECONDS) || self.age > 6.0
+            }
         }
     }
 
@@ -118,7 +166,7 @@ const OPAQUE: f32 = 60.0;
 
 /// The space a smoke fills. It spreads like a gas from where it went off:
 /// around corners and through portals, but never through walls.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Cloud {
     /// How far the smoke travelled to reach each cube.
     pub cells: HashMap<IVec3, f32>,
@@ -183,16 +231,37 @@ pub fn cell_at(pos: Vec3) -> IVec3 {
     (pos / CELL).floor().as_ivec3()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Smoke {
     pub id: u32,
     pub started: f64,
     /// Where it went off.
     pub pos: Vec3,
+    /// The portals open at that moment, which it poured through.
+    pub portals: Vec<Pair>,
+    /// Follows from the rest, so it is worked out instead of sent.
+    #[serde(skip)]
     pub cloud: Arc<Cloud>,
 }
 
 impl Smoke {
+    pub fn new(world: &World, portals: &[Pair], id: u32, started: f64, pos: Vec3) -> Self {
+        let cloud = Arc::new(Cloud::fill(Space { world, portals }, pos));
+        Self {
+            id,
+            started,
+            pos,
+            portals: portals.to_vec(),
+            cloud,
+        }
+    }
+
+    /// Restores what isn't sent over the network.
+    pub fn refill(&mut self, world: &World) {
+        let portals = &self.portals;
+        self.cloud = Arc::new(Cloud::fill(Space { world, portals }, self.pos));
+    }
+
     pub fn age(&self, time: f64) -> f32 {
         (time - self.started) as f32
     }
@@ -217,7 +286,7 @@ impl Smoke {
 }
 
 /// A blast pushes smoke aside for a moment.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Gap {
     pub center: Vec3,
     pub until: f64,

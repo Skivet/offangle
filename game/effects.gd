@@ -29,6 +29,7 @@ func _ready() -> void:
 	_build_tracers()
 	_build_sparks()
 	player.shot.connect(_on_shot)
+	player.hit.connect(_on_hit)
 	player.game_started.connect(clear_holes)
 
 
@@ -68,14 +69,17 @@ func _on_shot(info: Dictionary) -> void:
 		_fire_tracer(start, info.legs[i + 1])
 
 	if info.target >= 0 or info.fighter >= 0:
-		if yours and info.damage > 0.0:
-			(headshot_sound if info.part == "head" else hit_sound).play()
-			if info.killed:
-				kill_sound.play()
 		_spark(info.to, (info.legs[-2] - info.to).normalized(), Color(1.0, 0.45, 0.3))
 	elif info.normal != Vector3.ZERO:
 		_add_hole(info.to, info.normal)
 		_spark(info.to, info.normal, Color(1.0, 0.85, 0.6))
+
+
+func _on_hit(info: Dictionary) -> void:
+	if info.shooter == 0 and info.damage > 0.0:
+		(headshot_sound if info.part == "head" else hit_sound).play()
+		if info.killed:
+			kill_sound.play()
 
 
 func _add_hole(at: Vector3, normal: Vector3) -> void:

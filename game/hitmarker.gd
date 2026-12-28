@@ -11,10 +11,10 @@ var color := Color.WHITE
 
 func _ready() -> void:
 	details.text = ""
-	player.shot.connect(_on_shot)
+	player.hit.connect(_on_hit)
 
 
-func _on_shot(info: Dictionary) -> void:
+func _on_hit(info: Dictionary) -> void:
 	if info.shooter != 0 or info.damage <= 0.0:
 		return
 	strength = 1.0

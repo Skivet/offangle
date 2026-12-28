@@ -81,6 +81,7 @@ fn smoke_blocks_sight_until_a_blast_or_time_clears_it() {
         vel: Vec3::ZERO,
         age: 5.0,
         resting: true,
+        stuck: None,
     };
     let wait = |game: &mut Game, seconds: f32| {
         for _ in 0..(seconds / TICK) as usize {
@@ -207,6 +208,7 @@ fn flashes_blind_those_who_look_and_blasts_hurt_those_nearby() {
             vel: Vec3::ZERO,
             age: 9.0,
             resting: false,
+            stuck: None,
         });
     }
     // Let spawn protection run out first.
@@ -222,4 +224,92 @@ fn flashes_blind_those_who_look_and_blasts_hurt_those_nearby() {
     );
     assert!(blind(0) > 3.0 && blind(1) < 1.5 && blind(2) == 0.0);
     assert!(game.fighters[0].health < 70.0 && game.fighters[2].health == 100.0);
+}
+
+/// Throws a portal grenade and returns the game after it went off.
+fn throw_portal(level: &sim::Level, from: Vec3, aim: Aim, strength: f32) -> Game {
+    let tuning = Tuning::default();
+    let mut game = Game::practice(level);
+    game.fighters[0].body = State::at(from);
+    game.fighters[0].slot = Slot::Grenade(Kind::Portal);
+    let mut input = Input {
+        aims: vec![(0.0, aim)],
+        ..Input::default()
+    };
+    for tick in 0..128 * 8 {
+        input.presses.clear();
+        if tick == 64 {
+            let act = Act::Throw(strength);
+            input.presses.push(Press {
+                at: 0.001,
+                aim,
+                act,
+            });
+        }
+        game = step(level, &tuning, &game, &[input.clone()], TICK).0;
+        game.end_tick(level);
+        if tick > 64 && game.flying.is_empty() {
+            return game;
+        }
+    }
+    panic!("never went off");
+}
+
+fn level_of(world: World) -> sim::Level {
+    sim::Level {
+        world,
+        ..arena::practice()
+    }
+}
+
+fn looking(yaw: f32, pitch: f32) -> Aim {
+    Aim {
+        yaw: yaw.to_radians(),
+        pitch: pitch.to_radians(),
+    }
+}
+
+#[test]
+fn portal_grenades_open_portals_out_of_sight() {
+    // A wall 200 high, thrown over from behind it.
+    let mut world = two_rooms();
+    world.brushes[1] = cuboid([-800.0, 0.0, -16.0], [800.0, 200.0, 16.0]);
+    let level = level_of(world);
+    let from = Vec3::new(0.0, 0.1, 300.0);
+    let game = throw_portal(&level, from, looking(0.0, 50.0), 0.55);
+    let portal = game.portals[0][1].expect("orange is open");
+    assert!(
+        game.bangs
+            .iter()
+            .any(|b| b.kind == Kind::Portal && b.worked)
+    );
+    assert!(portal.center.z < -16.0, "landed at {}", portal.center);
+    let eye = from + Vec3::Y * 64.0;
+    let seen = Space::from(&level.world).sight(eye, portal.center + portal.normal * 4.0);
+    assert!(seen.is_none(), "could have used the gun");
+    assert!(game.portals[0][0].is_none());
+}
+
+#[test]
+fn portal_grenades_bounce_before_they_stick() {
+    // Point blank at the wall: too early to stick to it.
+    let level = level_of(two_rooms());
+    let game = throw_portal(&level, Vec3::new(0.0, 0.1, 100.0), looking(0.0, 0.0), 1.0);
+    let portal = game.portals[0][1].expect("opened after the bounce");
+    assert_eq!(portal.normal, Vec3::Y, "on the floor instead");
+}
+
+#[test]
+fn portal_grenades_fizzle_where_nothing_fits() {
+    // Only a pillar to stand on, too small for a portal, over nothing.
+    let level = level_of(World {
+        brushes: vec![cuboid([-24.0, -64.0, -24.0], [24.0, 0.0, 24.0])],
+    });
+    let game = throw_portal(&level, Vec3::new(0.0, 0.1, 0.0), looking(0.0, 89.0), 0.0);
+    assert!(game.portals[0][1].is_none());
+    assert!(
+        game.bangs
+            .iter()
+            .any(|b| b.kind == Kind::Portal && !b.worked)
+    );
 }

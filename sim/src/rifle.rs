@@ -7,6 +7,7 @@ use crate::Tuning;
 use crate::movement::State;
 use crate::random;
 use glam::{Vec2, Vec3, vec2};
+use serde::{Deserialize, Serialize};
 
 pub const MAGAZINE: u32 = 30;
 pub const RELOAD_SECONDS: f32 = 2.4;
@@ -61,7 +62,7 @@ pub fn pattern(position: f32) -> Vec2 {
 }
 
 /// View angles in radians: yaw grows to the left, pitch grows upward.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Aim {
     pub yaw: f32,
     pub pitch: f32,
@@ -108,7 +109,7 @@ impl Aim {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rifle {
     pub ammo: u32,
     /// Seconds until the reload finishes; zero when not reloading.

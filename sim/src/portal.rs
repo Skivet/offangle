@@ -6,6 +6,7 @@
 use crate::rifle::Aim;
 use crate::world::{Brush, Hull, Trace, World};
 use glam::{Vec3, vec3};
+use serde::{Deserialize, Serialize};
 
 pub const HALF_WIDTH: f32 = 32.0;
 pub const HALF_HEIGHT: f32 = 56.0;
@@ -13,7 +14,7 @@ pub const HALF_HEIGHT: f32 = 56.0;
 const MAX_HOPS: usize = 6;
 
 /// One end of a pair. `up` and `normal` always lie along world axes.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Portal {
     pub center: Vec3,
     /// Points out of the wall, into the room.
@@ -128,7 +129,7 @@ impl<'a> From<&'a World> for Space<'a> {
 }
 
 /// One straight piece of a path that may lead through portals.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Leg {
     pub from: Vec3,
     pub to: Vec3,

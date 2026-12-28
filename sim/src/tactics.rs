@@ -3,7 +3,7 @@
 
 use crate::arena::Level;
 use crate::depot::{Hold, Lineup, Objective};
-use crate::game::{Game, YOU};
+use crate::game::Game;
 use crate::grenade::Kind;
 use crate::random::Rng;
 use crate::rounds::{Bomb, Phase};
@@ -56,15 +56,15 @@ pub struct Tactics {
     pub alarm: Option<(usize, f64)>,
     /// Where each fighter was last seen by the other team, and when.
     pub sightings: Vec<Option<(Vec3, f64)>>,
-    /// 1 when a person plays fighter 0, who takes no orders.
-    first_bot: usize,
+    /// Fighters played by people, who take no orders.
+    people: Vec<bool>,
     ticks: u32,
 }
 
 const MID: usize = 2;
 
 impl Tactics {
-    pub fn new(seed: u64, fighters: usize, first_bot: usize) -> Self {
+    pub fn new(seed: u64, fighters: usize) -> Self {
         Self {
             rng: Rng::new(seed ^ 0x7AC7),
             round: 0,
@@ -75,14 +75,36 @@ impl Tactics {
             posts: Vec::new(),
             alarm: None,
             sightings: vec![None; fighters],
-            first_bot,
+            people: vec![false; fighters],
             ticks: 0,
         }
     }
 
+    pub fn set_person(&mut self, who: usize, person: bool) {
+        self.people[who] = person;
+    }
+
+    /// The plan of a team in words.
+    pub fn describe(&self, attacking: bool, objective: &Objective) -> String {
+        let site = |i: usize| objective.sites[i].name;
+        match (attacking, self.style, self.alarm) {
+            (true, Style::Execute, _) => format!("Smoke and take {}", site(self.site)),
+            (true, Style::Rush, _) => format!("Rush {}", site(self.site)),
+            (true, Style::Fake, _) => {
+                format!(
+                    "Fake {}, then take {}",
+                    site(1 - self.site),
+                    site(self.site)
+                )
+            }
+            (false, _, Some((i, _))) => format!("Everyone to {}", site(i)),
+            (false, ..) => "Hold both sites".into(),
+        }
+    }
+
     /// The person decides: attack this site, or defend it with everyone.
-    pub fn call(&mut self, site: usize, level: &Level, game: &Game) {
-        if game.is_attacker(YOU) {
+    pub fn call(&mut self, who: usize, site: usize, level: &Level, game: &Game) {
+        if game.is_attacker(who) {
             let started = game
                 .rounds
                 .as_ref()
@@ -184,8 +206,8 @@ impl Tactics {
             _ => usize::MAX,
         };
         let mut attack = attack.into_iter();
-        for (i, fighter) in game.fighters.iter().enumerate().skip(self.first_bot) {
-            if !fighter.is_alive() {
+        for (i, fighter) in game.fighters.iter().enumerate() {
+            if self.people[i] || !fighter.is_alive() {
                 continue;
             }
             let lineup = if game.is_attacker(i) {
@@ -345,15 +367,19 @@ impl Tactics {
     fn stays(&self, who: usize, game: &Game) -> bool {
         let place = self.posts[who].0;
         let same = |i: &usize| {
-            !game.is_attacker(*i) && game.fighters[*i].is_alive() && self.posts[*i].0 == place
+            !self.people[*i]
+                && !game.is_attacker(*i)
+                && game.fighters[*i].is_alive()
+                && self.posts[*i].0 == place
         };
-        place != MID && (self.first_bot..game.fighters.len()).find(same) == Some(who)
+        place != MID && (0..game.fighters.len()).find(same) == Some(who)
     }
 
     /// Whether `who` is the closest bot of its team to a place.
     fn is_nearest(&self, who: usize, pos: Vec3, game: &Game) -> bool {
-        let mates = game.fighters.iter().enumerate().skip(self.first_bot);
-        let mates = mates.filter(|(i, f)| f.is_alive() && !game.are_enemies(who, *i));
+        let mates = game.fighters.iter().enumerate();
+        let mates =
+            mates.filter(|(i, f)| !self.people[*i] && f.is_alive() && !game.are_enemies(who, *i));
         let nearest = mates.min_by(|a, b| {
             let distance = |f: &crate::game::Fighter| f.body.pos.distance(pos);
             distance(a.1).total_cmp(&distance(b.1))

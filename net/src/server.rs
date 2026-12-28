@@ -1,0 +1,497 @@
+//! Runs the real game and decides everything that matters.
+
+use crate::delta;
+use crate::protocol::*;
+use sim::crew::Crew;
+use sim::game::{Act, Input, Press, Trigger, step_with};
+use sim::past::Past;
+use sim::{BotSkill, Game, Level, Map, Shot, TICK, TICK_RATE, Tuning};
+use std::collections::{BTreeMap, VecDeque};
+use std::hash::{BuildHasher, RandomState};
+use std::net::SocketAddr;
+
+/// Players who are silent for this long have left.
+const TIMEOUT: u32 = 8 * TICK_RATE;
+/// How long the final score stays up before the next match.
+const PAUSE_AFTER_MATCH: u32 = 8 * TICK_RATE;
+/// Snapshots kept to compute differences from.
+const KEPT: usize = 128;
+/// Inputs that may wait to be used.
+const MAX_WAITING: usize = 64;
+/// Tickets are valid for one to two of these.
+const TICKET_TICKS: u32 = 10 * TICK_RATE;
+/// A real player sends one packet per tick; allow for bunching up.
+const MAX_PACKETS_WAITING: u32 = 64;
+
+const BOT_NAMES: [&str; 12] = [
+    "Otis", "Moss", "Pixel", "Juno", "Brick", "Otter", "Vex", "Nacho", "Fern", "Turbo", "Echo",
+    "Waffle",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    Rounds { team_size: usize, first_to: u32 },
+    Deathmatch { fighters: usize, minutes: f64 },
+}
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub mode: Mode,
+    pub bots: BotSkill,
+}
+
+struct Peer {
+    address: SocketAddr,
+    session: u64,
+    seat: usize,
+    name: String,
+    waiting: BTreeMap<u32, Input>,
+    /// The number of the input for the next tick, once they started.
+    next: Option<u32>,
+    last: Input,
+    /// Inputs that didn't arrive in time, and the clicks from those that came
+    /// after all.
+    missed: Vec<u32>,
+    rescued: Input,
+    early: i32,
+    /// The latest snapshot they have.
+    have: u32,
+    sent: VecDeque<(u32, Vec<u8>)>,
+    ping: f32,
+    heard: u32,
+    packets: u32,
+}
+
+pub struct Server {
+    settings: Settings,
+    map: Map,
+    level: Level,
+    tuning: Tuning,
+    pub game: Game,
+    crew: Crew,
+    past: Past,
+    pub tick: u32,
+    match_number: u32,
+    over_since: Option<u32>,
+    seed: u64,
+    peers: Vec<Peer>,
+    /// Shots of the last moments, with their tick.
+    shots: VecDeque<(u32, Shot)>,
+    secret: RandomState,
+    sessions: u64,
+    pub outgoing: Vec<(SocketAddr, Vec<u8>)>,
+    /// What happened, for the console.
+    pub news: Vec<String>,
+}
+
+fn new_game(settings: &Settings, seed: u64) -> (Map, Level, Game, Crew) {
+    let map = match settings.mode {
+        Mode::Rounds { .. } => Map::Depot,
+        Mode::Deathmatch { .. } => Map::Yard,
+    };
+    let level = map.load();
+    let game = match settings.mode {
+        Mode::Rounds {
+            team_size,
+            first_to,
+        } => Game::bomb_rounds(&level, team_size, first_to),
+        Mode::Deathmatch { fighters, minutes } => {
+            Game::deathmatch(&level, fighters, minutes * 60.0)
+        }
+    };
+    let crew = Crew::new(&level, &game, seed);
+    (map, level, game, crew)
+}
+
+impl Server {
+    pub fn new(settings: Settings, seed: u64) -> Self {
+        let (map, level, game, crew) = new_game(&settings, seed);
+        let mut server = Self {
+            settings,
+            map,
+            level,
+            tuning: Tuning::default(),
+            game,
+            crew,
+            past: Past::new(),
+            tick: 1,
+            match_number: 1,
+            over_since: None,
+            seed,
+            peers: Vec::new(),
+            shots: VecDeque::new(),
+            secret: RandomState::new(),
+            sessions: 0,
+            outgoing: Vec::new(),
+            news: Vec::new(),
+        };
+        server.think();
+        server
+    }
+
+    /// Which fighter someone plays.
+    pub fn seat_of(&self, address: SocketAddr) -> Option<usize> {
+        let peer = self.peers.iter().find(|p| p.address == address);
+        peer.map(|p| p.seat)
+    }
+
+    pub fn players(&self) -> usize {
+        self.peers.len()
+    }
+
+    fn send(&mut self, address: SocketAddr, message: &FromServer) {
+        self.outgoing.push((address, pack(message)));
+    }
+
+    pub fn receive(&mut self, address: SocketAddr, bytes: &[u8]) {
+        let Some(message) = unpack::<FromPlayer>(bytes) else {
+            return;
+        };
+        match message {
+            FromPlayer::Hello {
+                version,
+                ticket,
+                name,
+            } => {
+                if bytes.len() >= HELLO_SIZE {
+                    self.greet(address, version, ticket, &name);
+                }
+            }
+            FromPlayer::Play {
+                session,
+                have,
+                first,
+                inputs,
+            } => {
+                let known = |p: &&mut Peer| p.address == address && p.session == session;
+                match self.peers.iter_mut().find(known) {
+                    Some(peer) => peer.listen(self.tick, have, first, inputs),
+                    None => self.send(address, &FromServer::Refused(Refusal::Closed)),
+                }
+            }
+            FromPlayer::Bye { session } => {
+                let known = |p: &Peer| p.address == address && p.session == session;
+                if let Some(index) = self.peers.iter().position(known) {
+                    self.drop_peer(index, "left");
+                }
+            }
+        }
+    }
+
+    fn ticket(&self, address: SocketAddr, period: u32) -> u64 {
+        // Never zero, which stands for "no ticket yet".
+        self.secret.hash_one((address, period)) | 1
+    }
+
+    fn greet(&mut self, address: SocketAddr, version: u64, ticket: u64, name: &str) {
+        if version != crate::protocol::version() {
+            return self.send(address, &FromServer::Refused(Refusal::OtherVersion));
+        }
+        let period = self.tick / TICKET_TICKS;
+        let valid = [period, period.wrapping_sub(1)];
+        if !valid.iter().any(|p| self.ticket(address, *p) == ticket) {
+            let ticket = self.ticket(address, period);
+            return self.send(address, &FromServer::Ticket(ticket));
+        }
+        // The answer may have been lost; give the same one again.
+        if let Some(peer) = self.peers.iter().find(|p| p.address == address) {
+            let session = peer.session;
+            return self.send(address, &FromServer::Welcome { session });
+        }
+        let Some(seat) = self.free_seat() else {
+            return self.send(address, &FromServer::Refused(Refusal::Full));
+        };
+
+        self.sessions += 1;
+        let session = self.secret.hash_one((address, self.sessions, "session"));
+        let name = self.unused_name(clean_name(name));
+        self.news.push(format!("{name} joined from {address}"));
+        self.crew.set_person(seat, true);
+        self.peers.push(Peer {
+            address,
+            session,
+            seat,
+            name,
+            waiting: BTreeMap::new(),
+            next: None,
+            last: Input::default(),
+            missed: Vec::new(),
+            rescued: Input::default(),
+            early: 0,
+            have: 0,
+            sent: VecDeque::new(),
+            ping: 0.0,
+            heard: self.tick,
+            packets: 0,
+        });
+        self.send(address, &FromServer::Welcome { session });
+    }
+
+    /// A bot's place in the team with the fewest people.
+    fn free_seat(&self) -> Option<usize> {
+        let team = |seat: usize| self.game.fighters[seat].team;
+        let people = |seat: usize| {
+            let mates = self.peers.iter().filter(|p| team(p.seat) == team(seat));
+            mates.count()
+        };
+        let bots = (0..self.game.fighters.len()).filter(|&i| self.crew.is_bot(i));
+        bots.min_by_key(|&seat| (people(seat), seat))
+    }
+
+    fn unused_name(&self, wanted: String) -> String {
+        let taken = |name: &str| self.peers.iter().any(|p| p.name == name);
+        let numbered = (2..).map(|n| format!("{wanted} {n}"));
+        std::iter::once(wanted.clone())
+            .chain(numbered)
+            .find(|name| !taken(name))
+            .expect("endless names")
+    }
+
+    fn drop_peer(&mut self, index: usize, why: &str) {
+        let peer = self.peers.remove(index);
+        self.crew.set_person(peer.seat, false);
+        self.news.push(format!("{} {why}", peer.name));
+        self.send(peer.address, &FromServer::Refused(Refusal::Closed));
+    }
+
+    /// Tells everyone that the server is closing.
+    pub fn close(&mut self) {
+        while !self.peers.is_empty() {
+            self.drop_peer(0, "was disconnected");
+        }
+    }
+
+    /// Advances the game by one tick. Call `TICK_RATE` times per second.
+    pub fn advance(&mut self) {
+        while let Some(index) = self
+            .peers
+            .iter()
+            .position(|p| self.tick.wrapping_sub(p.heard) > TIMEOUT)
+        {
+            self.drop_peer(index, "timed out");
+        }
+
+        let mut people = vec![Input::default(); self.game.fighters.len()];
+        for peer in &mut self.peers {
+            people[peer.seat] = peer.next_input(&self.game);
+            for press in &people[peer.seat].presses {
+                if let Act::Call(site) = press.act {
+                    self.crew.call(peer.seat, site, &self.level, &self.game);
+                }
+            }
+        }
+        if !self.game.is_over() {
+            let inputs = self.crew.inputs(|who| std::mem::take(&mut people[who]));
+            let (level, tuning, past) = (&self.level, &self.tuning, &self.past);
+            let (game, shots) = step_with(level, tuning, &self.game, &inputs, past, TICK);
+            self.game = game;
+            self.game.end_tick(&self.level);
+            self.shots.extend(shots.into_iter().map(|s| (self.tick, s)));
+            self.think();
+        } else if self.tick - *self.over_since.get_or_insert(self.tick) > PAUSE_AFTER_MATCH {
+            self.start_match();
+        }
+        let oldest = self.tick.saturating_sub(KEPT as u32);
+        self.shots.retain(|(tick, _)| *tick >= oldest);
+
+        for index in 0..self.peers.len() {
+            self.send_snapshot(index);
+        }
+        self.tick += 1;
+    }
+
+    fn think(&mut self) {
+        self.past.record(&self.game);
+        let (level, tuning, bots) = (&self.level, &self.tuning, &self.settings.bots);
+        self.crew.think(level, tuning, bots, &self.game);
+    }
+
+    fn start_match(&mut self) {
+        self.seed = self.seed.wrapping_add(1);
+        self.match_number += 1;
+        self.over_since = None;
+        self.shots.clear();
+        self.past = Past::new();
+        (self.map, self.level, self.game, self.crew) = new_game(&self.settings, self.seed);
+        for peer in &self.peers {
+            self.crew.set_person(peer.seat, true);
+        }
+        self.think();
+        self.news
+            .push(format!("match {} started", self.match_number));
+    }
+
+    fn send_snapshot(&mut self, index: usize) {
+        let peer = &self.peers[index];
+        let seat = peer.seat;
+        // They have everything up to and including `have`.
+        let missed = self.shots.iter().filter(|(tick, _)| *tick > peer.have);
+        let snapshot = Snapshot {
+            match_number: self.match_number,
+            map: self.map,
+            confirmed: peer.next.map_or(0, |next| next.wrapping_sub(1)),
+            early: peer.early,
+            players: self.player_list(seat),
+            intel: self.crew.intel(seat, &self.level, &self.game).seen_by(seat),
+            game: self.game.seen_by(seat),
+            shots: missed.map(|(tick, s)| (*tick, s.seen_by(seat))).collect(),
+        };
+        let bytes = pack(&snapshot);
+
+        let base = peer.sent.iter().find(|(tick, _)| *tick == peer.have);
+        let (base, old) = base.map_or((0, &[][..]), |(tick, old)| (*tick, &old[..]));
+        let change = delta::encode(old, &bytes);
+        let pieces = change.chunks(MAX_PACKET - 48);
+        let (session, tick, parts) = (peer.session, self.tick, pieces.len());
+        let messages: Vec<_> = pieces
+            .enumerate()
+            .map(|(part, bytes)| FromServer::Part {
+                session,
+                tick,
+                base,
+                part: part as u8,
+                parts: parts as u8,
+                bytes: bytes.to_vec(),
+            })
+            .collect();
+        let address = peer.address;
+        // Without a common base the whole game is sent. If even that doesn't
+        // fit, something is badly wrong with it.
+        if parts <= u8::MAX as usize {
+            for message in &messages {
+                self.send(address, message);
+            }
+        }
+        let peer = &mut self.peers[index];
+        peer.sent.push_back((tick, bytes));
+        if peer.sent.len() > KEPT {
+            peer.sent.pop_front();
+        }
+    }
+
+    /// Everyone's name, as seen by the player in this seat.
+    fn player_list(&self, seat: usize) -> Vec<PlayerInfo> {
+        let mut players: Vec<PlayerInfo> = (0..self.game.fighters.len())
+            .map(|i| match self.peers.iter().find(|p| p.seat == i) {
+                Some(peer) => PlayerInfo {
+                    name: peer.name.clone(),
+                    bot: false,
+                    ping: peer.ping as u16,
+                },
+                None => PlayerInfo {
+                    name: BOT_NAMES[i % BOT_NAMES.len()].into(),
+                    bot: true,
+                    ping: 0,
+                },
+            })
+            .collect();
+        players.swap(0, seat);
+        players
+    }
+}
+
+impl Peer {
+    fn listen(&mut self, now: u32, have: u32, first: u32, inputs: Vec<Input>) {
+        self.packets += 1;
+        let too_many = self.packets > MAX_PACKETS_WAITING || inputs.len() > MAX_REPEATS;
+        if too_many || !inputs.iter().all(Input::is_sane) {
+            return;
+        }
+        self.heard = now;
+        if have > self.have && have < now {
+            self.have = have;
+            let round_trip = (now - have) as f32 * TICK * 1000.0;
+            self.ping += (round_trip - self.ping) * 0.05;
+        }
+        let count = inputs.len() as u32;
+        for (number, input) in (first..first.saturating_add(count)).zip(inputs) {
+            match self.next {
+                // Too late, but a click must not get lost.
+                Some(next) if number < next => {
+                    // Inputs arrive several times; count each click once.
+                    if let Some(index) = self.missed.iter().position(|m| *m == number) {
+                        self.missed.remove(index);
+                        self.rescue(input);
+                    }
+                }
+                _ => {
+                    self.waiting.entry(number).or_insert(input);
+                }
+            }
+        }
+        while self.waiting.len() > MAX_WAITING {
+            self.waiting.pop_last();
+        }
+    }
+
+    fn rescue(&mut self, late: Input) {
+        let presses = late.presses.iter().map(|p| Press { at: 0.0, ..*p });
+        self.rescued.presses.extend(presses);
+        let clicked = late.trigger.filter(|t| t.click_aim.is_some());
+        self.rescued.trigger = self.rescued.trigger.or(clicked);
+        self.rescued.reload |= late.reload;
+        self.rescued.movement.jump_pressed |= late.movement.jump_pressed;
+    }
+
+    /// Adds rescued clicks to the input that is about to be used.
+    fn with_rescued(&mut self, mut input: Input) -> Input {
+        let rescued = std::mem::take(&mut self.rescued);
+        input.presses.splice(0..0, rescued.presses);
+        input.reload |= rescued.reload;
+        input.movement.jump_pressed |= rescued.movement.jump_pressed;
+        if let Some(click) = rescued.trigger {
+            let until = input.trigger.map_or(0.0, |t| t.until);
+            input.trigger = Some(Trigger {
+                from: 0.0,
+                until,
+                ..click
+            });
+        }
+        input
+    }
+
+    /// The input for this tick. If it hasn't arrived, the last one goes on.
+    fn next_input(&mut self, game: &Game) -> Input {
+        self.packets = self.packets.saturating_sub(2);
+        let Some(next) = self.next else {
+            // Begin with a small reserve.
+            if self.waiting.len() >= 3 {
+                self.next = self.waiting.keys().next().copied();
+                return self.next_input(game);
+            }
+            return Input {
+                aims: vec![(0.0, game.fighters[self.seat].aim)],
+                ..Input::default()
+            };
+        };
+        self.next = Some(next.wrapping_add(1));
+        let newest = self.waiting.keys().last();
+        self.early = newest.map_or(self.early.min(0) - 1, |n| (*n).saturating_sub(next) as i32);
+        if let Some(input) = self.waiting.remove(&next) {
+            self.last = Input {
+                presses: Vec::new(),
+                reload: false,
+                trigger: input.trigger.filter(|t| t.until == f32::INFINITY),
+                ..input.clone()
+            };
+            if let Some(trigger) = &mut self.last.trigger {
+                (trigger.from, trigger.click_aim) = (0.0, None);
+            }
+            self.last.movement.jump_pressed = false;
+            return self.with_rescued(input);
+        }
+        self.missed.push(next);
+        if self.missed.len() > 32 {
+            self.missed.remove(0);
+        }
+        let input = self.last.clone();
+        // Someone who is gone shouldn't keep running or firing.
+        if self.early < -16 {
+            self.last.trigger = None;
+            self.last.movement.forward = 0.0;
+            self.last.movement.side = 0.0;
+        }
+        self.last.sees = self.last.sees.map(|t| t + TICK as f64);
+        self.with_rescued(input)
+    }
+}

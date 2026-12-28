@@ -4,6 +4,7 @@ use crate::depot::Objective;
 use crate::target::Target;
 use crate::world::{Brush, Uphill, World};
 use glam::{Vec3, vec3};
+use serde::{Deserialize, Serialize};
 
 pub const SPAWN: Vec3 = vec3(0.0, 1.0, 900.0);
 
@@ -11,6 +12,23 @@ pub const SPAWN: Vec3 = vec3(0.0, 1.0, 900.0);
 pub struct Spawn {
     pub pos: Vec3,
     pub yaw: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Map {
+    Practice,
+    Yard,
+    Depot,
+}
+
+impl Map {
+    pub fn load(self) -> Level {
+        match self {
+            Map::Practice => practice(),
+            Map::Yard => yard(),
+            Map::Depot => crate::depot::depot(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

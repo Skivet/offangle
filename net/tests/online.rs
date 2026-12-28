@@ -1,0 +1,654 @@
+//! Plays over simulated connections, from perfect to awful.
+
+use net::protocol::Refusal;
+use net::{Link, Mode, Server, Settings, Status};
+use sim::game::{Slot, YOU};
+use sim::random::Rng;
+use sim::rifle::Aim;
+use sim::{BotSkill, Client, Game, Keys, Shot, State, TICK, Vec3};
+use std::net::SocketAddr;
+
+#[derive(Clone, Copy)]
+struct Weather {
+    /// Round trip in seconds, and how much each packet varies.
+    ping: f64,
+    jitter: f64,
+    loss: f32,
+}
+
+const LAN: Weather = Weather {
+    ping: 0.001,
+    jitter: 0.0002,
+    loss: 0.0,
+};
+const GOOD: Weather = Weather {
+    ping: 0.030,
+    jitter: 0.002,
+    loss: 0.002,
+};
+const FAR: Weather = Weather {
+    ping: 0.100,
+    jitter: 0.008,
+    loss: 0.01,
+};
+const AWFUL: Weather = Weather {
+    ping: 0.160,
+    jitter: 0.040,
+    loss: 0.08,
+};
+
+struct Person {
+    link: Link,
+    client: Client,
+    address: SocketAddr,
+    /// The latest frame, as shown on screen.
+    screen: Option<Game>,
+    shots: Vec<Shot>,
+    hits: usize,
+    matches: usize,
+    fps: f64,
+    next_frame: f64,
+    weather: Weather,
+}
+
+struct Net {
+    server: Server,
+    people: Vec<Person>,
+    time: f64,
+    next_tick: f64,
+    /// When it arrives, for whom (`None` is the server), from whom, bytes.
+    flying: Vec<(f64, Option<usize>, usize, Vec<u8>)>,
+    rng: Rng,
+}
+
+fn person(index: usize, weather: Weather, fps: f64) -> Person {
+    Person {
+        link: Link::new(&format!("P{index}")),
+        client: Client::practice(),
+        address: SocketAddr::from(([10, 0, 0, index as u8 + 1], 5000)),
+        screen: None,
+        shots: Vec::new(),
+        hits: 0,
+        matches: 0,
+        fps,
+        next_frame: index as f64 * 0.0013,
+        weather,
+    }
+}
+
+impl Net {
+    fn new(mode: Mode, people: Vec<Person>) -> Self {
+        let bots = BotSkill::default();
+        Self {
+            server: Server::new(Settings { mode, bots }, 5),
+            people,
+            time: 0.0,
+            next_tick: 0.0,
+            flying: Vec::new(),
+            rng: Rng::new(77),
+        }
+    }
+
+    fn post(&mut self, to: Option<usize>, who: usize, bytes: Vec<u8>) {
+        assert!(bytes.len() <= 1250, "packet of {} bytes", bytes.len());
+        let w = self.people[who].weather;
+        if !self.rng.chance(w.loss) {
+            let delay = w.ping / 2.0 + self.rng.unit() as f64 * w.jitter;
+            self.flying.push((self.time + delay, to, who, bytes));
+        }
+    }
+
+    /// Runs until the next frame of someone and returns who it was. `act` may
+    /// touch the controls right before that frame.
+    fn frame(&mut self, mut act: impl FnMut(usize, &mut Person) -> Keys) -> usize {
+        loop {
+            let who = (0..self.people.len())
+                .min_by(|a, b| {
+                    self.people[*a]
+                        .next_frame
+                        .total_cmp(&self.people[*b].next_frame)
+                })
+                .unwrap();
+            let frame_at = self.people[who].next_frame;
+            let arrives = self
+                .flying
+                .iter()
+                .map(|p| p.0)
+                .fold(f64::INFINITY, f64::min);
+            self.time = frame_at.min(self.next_tick).min(arrives);
+            if arrives <= self.time {
+                let index = self.flying.iter().position(|p| p.0 == arrives).unwrap();
+                let (_, to, from, bytes) = self.flying.swap_remove(index);
+                match to {
+                    Some(who) => self.people[who].link.receive(&bytes),
+                    None => self.server.receive(self.people[from].address, &bytes),
+                }
+            } else if self.next_tick <= self.time {
+                self.server.advance();
+                self.next_tick += TICK as f64;
+            }
+            let answers = std::mem::take(&mut self.server.outgoing);
+            for (address, bytes) in answers {
+                if let Some(who) = self.people.iter().position(|p| p.address == address) {
+                    self.post(Some(who), who, bytes);
+                }
+            }
+            if frame_at > self.time {
+                continue;
+            }
+
+            let person = &mut self.people[who];
+            let keys = act(who, person);
+            let delta = (1.0 / person.fps) as f32;
+            person.next_frame += delta as f64;
+            if let Some(frame) = person.link.advance(&mut person.client, delta, keys) {
+                person.shots.extend(frame.shots);
+                person.hits += frame.hits.iter().filter(|(by, _)| *by == YOU).count();
+                person.matches += frame.new_match as usize;
+                person.screen = Some(frame.now);
+            }
+            for bytes in std::mem::take(&mut person.link.outgoing) {
+                self.post(None, who, bytes);
+            }
+            return who;
+        }
+    }
+
+    fn wait(&mut self, seconds: f64) {
+        let end = self.time + seconds;
+        while self.time < end {
+            self.frame(|_, _| Keys::default());
+        }
+    }
+
+    /// Which fighter a person is on the server; it depends on who got through
+    /// first.
+    fn seat_of(&self, who: usize) -> usize {
+        let address = self.people[who].address;
+        self.server.seat_of(address).expect("is playing")
+    }
+
+    fn seat(&self, name: &str) -> usize {
+        // Seats are private; the name list of the first player tells them.
+        let list = self.people[0].link.players();
+        list.iter()
+            .position(|p| p.name == name)
+            .expect("is playing")
+    }
+}
+
+const DUEL: Mode = Mode::Deathmatch {
+    fighters: 2,
+    minutes: 60.0,
+};
+
+#[test]
+fn a_click_fires_on_the_next_frame_whatever_the_ping() {
+    for weather in [LAN, FAR, AWFUL] {
+        let mut net = Net::new(DUEL, vec![person(0, weather, 300.0)]);
+        net.wait(3.0);
+        let me = &mut net.people[0];
+        assert_eq!(me.link.status, Status::Playing);
+        me.shots.clear();
+        me.client.press_trigger();
+        me.client.release_trigger();
+        net.frame(|_, _| Keys::default());
+        let yours = net.people[0]
+            .shots
+            .iter()
+            .filter(|s| s.shooter == YOU)
+            .count();
+        assert_eq!(yours, 1, "ping {}", weather.ping);
+    }
+}
+
+#[test]
+fn every_click_counts_on_the_server() {
+    for (name, weather) in [("lan", LAN), ("good", GOOD), ("far", FAR), ("awful", AWFUL)] {
+        let mut net = Net::new(
+            DUEL,
+            vec![person(0, weather, 240.0), person(1, weather, 144.0)],
+        );
+        net.wait(4.0);
+        let seat = net.seat_of(0);
+        let fired = |net: &Net| net.server.game.fighters[seat].rifle.shots_fired;
+        let (before, clicks) = (fired(&net), 60);
+        for i in 0..clicks {
+            net.people[0].client.press_trigger();
+            if i % 2 == 0 {
+                // Even a click shorter than a frame.
+                net.people[0].client.release_trigger();
+            }
+            net.wait(0.05);
+            net.people[0].client.release_trigger();
+            net.wait(0.25);
+            // Reloading would swallow clicks.
+            net.server.game.fighters[seat].rifle.ammo = 30;
+        }
+        net.wait(0.5);
+        let arrived = fired(&net) - before;
+        println!("{name}: {arrived} of {clicks} clicks arrived");
+        assert!(arrived + 1 >= clicks, "{name}: lost {}", clicks - arrived);
+    }
+}
+
+/// Two people; one strafes, the other shoots exactly where they see them.
+#[test]
+fn what_you_hit_on_your_screen_is_hit_on_the_server() {
+    for (name, weather, goal) in [
+        ("lan", LAN, 0.97),
+        ("good", GOOD, 0.97),
+        ("far", FAR, 0.95),
+        ("awful", AWFUL, 0.8),
+    ] {
+        let mut net = Net::new(DUEL, vec![person(0, weather, 300.0), person(1, FAR, 200.0)]);
+        net.wait(4.0);
+        let (shooter, runner) = (net.seat_of(0), net.seat_of(1));
+        let floor = 0.05;
+        net.server.game.fighters[shooter].body = State::at(Vec3::new(-560.0, floor, -900.0));
+        net.server.game.fighters[runner].body = State::at(Vec3::new(-300.0, floor, -900.0));
+        net.wait(1.0);
+        net.people[0].hits = 0;
+        let (mut shots, mut next_shot, mut on_body, mut lead) = (0, net.time + 0.3, 0, 0.0f32);
+        let end = net.time + 25.0;
+        while net.time < end {
+            let time = net.time;
+            for fighter in &mut net.server.game.fighters {
+                fighter.health = 100.0;
+                fighter.rifle.ammo = 30;
+            }
+            let there = net.server.game.fighters[runner].body.pos;
+            net.frame(|who, me| {
+                let mut keys = Keys::default();
+                if who == 1 {
+                    // Left and right in front of the shooter.
+                    me.client.aim = Aim {
+                        yaw: std::f32::consts::FRAC_PI_2,
+                        pitch: 0.0,
+                    };
+                    keys.side = if (time * 1.4) as i64 % 2 == 0 {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                } else if let Some(screen) = &me.screen {
+                    let enemy = &screen.fighters[1];
+                    let chest = enemy.body.pos + Vec3::Y * 46.0;
+                    me.client.aim = Aim::towards(chest - screen.fighters[YOU].body.eye());
+                    if time > next_shot {
+                        next_shot = time + 0.45;
+                        lead = lead.max(enemy.body.pos.distance(there));
+                        shots += 1;
+                        me.client.press_trigger();
+                        me.client.release_trigger();
+                    }
+                }
+                keys
+            });
+        }
+        net.wait(0.6);
+        let me = &net.people[0];
+        on_body += me
+            .shots
+            .iter()
+            .filter(|s| s.shooter == YOU && s.hit.is_some())
+            .count();
+        let share = me.hits as f32 / on_body as f32;
+        println!(
+            "{name}: {shots} shots, {on_body} hit on screen, {} confirmed ({:.0}%). They were up to {lead:.0} units from where the server had them. Shown {:.0} ms late, ping {:.0} ms",
+            me.hits,
+            share * 100.0,
+            me.link.stats.view_delay,
+            me.link.stats.ping
+        );
+        assert!(
+            on_body as f32 > shots as f32 * 0.9 && share >= goal,
+            "{name}"
+        );
+    }
+}
+
+/// Everything at once, at random: the server must rarely disagree.
+#[test]
+fn running_around_is_smooth() {
+    for (name, weather, allowed) in [
+        ("lan", LAN, 0.02),
+        ("good", GOOD, 0.1),
+        ("far", FAR, 0.5),
+        ("awful", AWFUL, 6.0),
+    ] {
+        let mut net = Net::new(
+            Mode::Deathmatch {
+                fighters: 2,
+                minutes: 60.0,
+            },
+            vec![person(0, weather, 300.0), person(1, weather, 165.0)],
+        );
+        net.wait(3.0);
+        let mut rng = Rng::new(3);
+        let mut keys = [Keys::default(); 2];
+        let mut turn = [0.0; 2];
+        let before = net.people[0].link.stats;
+        let (start, seconds) = (net.time, 40.0);
+        let (mut jump, mut walked, mut last) = (0.0f32, 0.0, None::<(Vec3, _)>);
+        while net.time < start + seconds {
+            for fighter in &mut net.server.game.fighters {
+                fighter.health = 100.0;
+            }
+            let who = net.frame(|who, me| {
+                if rng.chance(0.02) {
+                    keys[who] = Keys {
+                        forward: rng.index(2) as f32,
+                        side: (rng.unit() * 3.0).floor() - 1.0,
+                        jump: rng.chance(0.3),
+                        duck: rng.chance(0.15),
+                        ..Keys::default()
+                    };
+                    turn[who] = rng.range(-1.0, 1.0);
+                    if rng.chance(0.3) {
+                        me.client.press_jump();
+                    }
+                    match rng.index(12) {
+                        0 => me.client.quick_portal(0),
+                        1 => me.client.quick_portal(1),
+                        2 => me.client.press_trigger(),
+                        3 => me.client.release_trigger(),
+                        _ => {}
+                    }
+                }
+                me.client.look(turn[who], 0.0);
+                keys[who]
+            });
+            if who == 0 {
+                // What the eye sees, corrections included, must not jump.
+                let me = &net.people[0];
+                let body = &me.screen.as_ref().unwrap().fighters[YOU].body;
+                let eye = body.pos + me.link.correction;
+                let same_place = (body.passages, me.client.game.fighters[YOU].arrivals);
+                if let Some((last, place)) = last
+                    && place == same_place
+                {
+                    walked += (eye - last).length();
+                    jump = jump.max((eye - last).length() - body.vel.length() / 300.0);
+                }
+                last = Some((eye, same_place));
+            }
+        }
+        let stats = net.people[0].link.stats;
+        let corrections = (stats.corrections - before.corrections) as f64 / seconds;
+        let kilobytes = |a: u64, b: u64| (a - b) as f64 / seconds / 1024.0;
+        println!(
+            "{name}: walked {walked:.0}, largest jump {jump:.1}, {corrections:.2} corrections/s, {:.1} KB/s down, {:.1} KB/s up, {} of {} snapshots lost, shown {:.0} ms late",
+            kilobytes(stats.received, before.received),
+            kilobytes(stats.sent, before.sent),
+            stats.lost,
+            stats.snapshots,
+            stats.view_delay
+        );
+        assert!(corrections <= allowed, "{name}");
+        assert!(walked > 2000.0, "{name}: hardly moved");
+        // A step up a stair is 18.
+        assert!(jump < 19.0, "{name}: the view jumped by {jump}");
+    }
+}
+
+#[test]
+fn a_full_match_with_people_and_bots() {
+    let people = vec![
+        person(0, GOOD, 300.0),
+        person(1, FAR, 144.0),
+        person(2, AWFUL, 60.0),
+    ];
+    let mut net = Net::new(
+        Mode::Rounds {
+            team_size: 5,
+            first_to: 1,
+        },
+        people,
+    );
+    net.wait(3.0);
+    for me in &net.people {
+        assert_eq!(me.link.status, Status::Playing);
+        let list = me.link.players();
+        assert_eq!(list.iter().filter(|p| !p.bot).count(), 3);
+        assert_eq!(
+            list[YOU].name,
+            format!(
+                "P{}",
+                net.people.iter().position(|p| std::ptr::eq(p, me)).unwrap()
+            )
+        );
+        // Everyone sees themselves in team 0.
+        assert_eq!(me.screen.as_ref().unwrap().fighters[YOU].team, Some(0));
+    }
+    // The second one joined the other team.
+    let screen = net.people[0].screen.as_ref().unwrap();
+    assert!(screen.are_enemies(YOU, net.seat("P1")));
+    assert!(!screen.are_enemies(YOU, net.seat("P2")));
+    // Neither team hears the other's plan.
+    let plans: Vec<_> = net
+        .people
+        .iter()
+        .map(|p| p.client.intel.plan.clone())
+        .collect();
+    println!("plans: {plans:?}");
+    assert!(!plans[0].is_empty() && plans[0] == plans[2] && plans[0] != plans[1]);
+
+    let start = net.people[0].link.stats;
+    net.wait(60.0);
+    let stats = net.people[0].link.stats;
+    println!(
+        "{:.1} KB/s down with 10 fighters",
+        (stats.received - start.received) as f64 / 60.0 / 1024.0
+    );
+    // First to one round ends quickly, and the next match begins by itself.
+    net.wait(90.0);
+    for me in &net.people {
+        assert!(me.matches >= 2, "saw {} matches", me.matches);
+        assert_eq!(me.link.status, Status::Playing);
+    }
+}
+
+#[test]
+fn joining_leaving_and_being_full() {
+    let people = (0..3).map(|i| person(i, GOOD, 100.0)).collect();
+    let mut net = Net::new(DUEL, people);
+    net.wait(2.0);
+    let status = |net: &Net, s: Status| net.people.iter().filter(|p| p.link.status == s).count();
+    assert_eq!(status(&net, Status::Playing), 2);
+    assert_eq!(status(&net, Status::Refused(Refusal::Full)), 1);
+    assert_eq!(net.server.players(), 2);
+
+    let playing = net
+        .people
+        .iter()
+        .position(|p| p.link.status == Status::Playing)
+        .unwrap();
+    net.people[playing].link.leave();
+    net.wait(0.5);
+    assert_eq!(net.server.players(), 1);
+    // The other one's cable breaks.
+    for me in &mut net.people {
+        me.weather.loss = 1.0;
+    }
+    net.wait(9.0);
+    assert_eq!(net.server.players(), 0);
+    assert_eq!(status(&net, Status::Lost), 1);
+}
+
+/// A short break must not end the game or leave anyone stuck.
+#[test]
+fn recovers_from_a_two_second_break() {
+    let mut net = Net::new(DUEL, vec![person(0, GOOD, 200.0)]);
+    net.wait(3.0);
+    net.people[0].weather.loss = 1.0;
+    net.wait(2.0);
+    net.people[0].weather.loss = 0.0;
+    net.wait(2.0);
+    let me = &net.people[0];
+    assert_eq!(me.link.status, Status::Playing);
+    println!(
+        "shown {:.0} ms late, ping {:.0} ms afterwards",
+        me.link.stats.view_delay, me.link.stats.ping
+    );
+    assert!(me.link.stats.view_delay < 60.0);
+    let there = net.server.game.fighters[0].body.pos;
+    let here = me.screen.as_ref().unwrap().fighters[YOU].body.pos;
+    assert!(here.distance(there) < 2.0);
+    // And clicks still arrive.
+    let before = net.server.game.fighters[0].rifle.shots_fired;
+    net.people[0].client.press_trigger();
+    net.people[0].client.release_trigger();
+    net.wait(0.3);
+    assert_eq!(net.server.game.fighters[0].rifle.shots_fired, before + 1);
+}
+
+#[test]
+fn grenades_and_smoke_look_the_same_to_everyone() {
+    let mut net = Net::new(DUEL, vec![person(0, GOOD, 200.0), person(1, FAR, 200.0)]);
+    net.wait(3.0);
+    net.people[0]
+        .client
+        .switch_to(Slot::Grenade(sim::grenade::Kind::Smoke));
+    net.wait(0.6);
+    net.people[0].client.press_trigger();
+    net.wait(0.1);
+    net.people[0].client.release_trigger();
+    net.wait(6.0);
+    let server = &net.server.game.smokes;
+    assert_eq!(server.len(), 1);
+    for me in &net.people {
+        let smokes = &me.screen.as_ref().unwrap().smokes;
+        assert_eq!(smokes.len(), 1);
+        assert_eq!(smokes[0].cloud.cells, server[0].cloud.cells);
+    }
+}
+
+/// Strangers can send anything. Nothing may crash or be answered with more
+/// than was sent.
+#[test]
+fn garbage_is_ignored() {
+    let mut net = Net::new(DUEL, vec![person(0, LAN, 200.0)]);
+    let mut rng = Rng::new(1);
+    let mut real: Vec<Vec<u8>> = Vec::new();
+    for _ in 0..400 {
+        net.frame(|_, _| Keys {
+            forward: 1.0,
+            ..Keys::default()
+        });
+        real.extend(
+            net.flying
+                .iter()
+                .filter(|p| p.1.is_none())
+                .map(|p| p.3.clone()),
+        );
+    }
+    let friend = net.people[0].address;
+    let stranger = SocketAddr::from(([9, 9, 9, 9], 9));
+    for i in 0..200_000 {
+        let bytes: Vec<u8> = if i % 2 == 0 {
+            (0..rng.index(300)).map(|_| rng.index(256) as u8).collect()
+        } else {
+            let mut bytes = real[rng.index(real.len())].clone();
+            for _ in 0..1 + rng.index(4) {
+                let at = rng.index(bytes.len());
+                bytes[at] = rng.index(256) as u8;
+            }
+            bytes
+        };
+        for from in [friend, stranger] {
+            net.server.receive(from, &bytes);
+            for (to, answer) in net.server.outgoing.drain(..) {
+                assert!(to != stranger || answer.len() <= bytes.len(), "amplified");
+            }
+        }
+        net.people[0].link.receive(&bytes);
+        if i % 200 == 0 {
+            net.server.advance();
+            net.server.outgoing.clear();
+            let body = net.server.game.fighters[0].body;
+            assert!(body.pos.is_finite() && body.vel.is_finite());
+        }
+    }
+}
+
+/// You fire, but the server says you were dead by then. The shot is taken
+/// back, and the first one after coming back must appear at once.
+#[test]
+fn the_first_shot_after_dying_is_shown() {
+    let mut net = Net::new(DUEL, vec![person(0, FAR, 300.0)]);
+    net.wait(3.0);
+    let seat = net.seat_of(0);
+    for round in 0..8 {
+        let time = net.server.game.time;
+        let you = &mut net.server.game.fighters[seat];
+        (you.health, you.respawn_at) = (0.0, time + 0.8);
+        // The news is still on its way.
+        net.people[0].client.press_trigger();
+        net.people[0].client.release_trigger();
+        net.wait(1.3 + round as f64 * 0.013);
+        assert!(net.people[0].screen.as_ref().unwrap().fighters[YOU].is_alive());
+        net.people[0].shots.clear();
+        net.people[0].client.press_trigger();
+        net.people[0].client.release_trigger();
+        net.frame(|_, _| Keys::default());
+        let yours = net.people[0]
+            .shots
+            .iter()
+            .filter(|s| s.shooter == YOU)
+            .count();
+        assert_eq!(yours, 1, "round {round}");
+        net.wait(0.4);
+        let yours = net.people[0]
+            .shots
+            .iter()
+            .filter(|s| s.shooter == YOU)
+            .count();
+        assert_eq!(yours, 1, "shown twice, round {round}");
+    }
+}
+
+#[test]
+fn other_versions_are_turned_away() {
+    use net::protocol::{FromPlayer, FromServer, HELLO_SIZE, pack, unpack, version};
+    let mode = DUEL;
+    let bots = BotSkill::default();
+    let mut server = Server::new(Settings { mode, bots }, 1);
+    let mut hello = pack(&FromPlayer::Hello {
+        version: version() ^ 1,
+        ticket: 0,
+        name: "Old".into(),
+    });
+    hello.resize(HELLO_SIZE, 0);
+    server.receive(SocketAddr::from(([1, 2, 3, 4], 5)), &hello);
+    let answer = unpack::<FromServer>(&server.outgoing[0].1);
+    let refused = matches!(answer, Some(FromServer::Refused(Refusal::OtherVersion)));
+    assert!(refused && server.players() == 0);
+}
+
+/// Two portals, one by gun and one by grenade, thrown over a bad line.
+#[test]
+fn portal_grenades_work_online() {
+    let mut net = Net::new(DUEL, vec![person(0, FAR, 240.0), person(1, FAR, 144.0)]);
+    net.wait(3.0);
+    let me = &mut net.people[0];
+    me.client
+        .switch_to(Slot::Grenade(sim::grenade::Kind::Portal));
+    net.wait(0.7);
+    net.people[0].client.press_trigger();
+    net.wait(0.1);
+    net.people[0].client.release_trigger();
+    net.wait(4.0);
+    let seat = net.seat_of(0);
+    let there = net.server.game.portals[seat][1].expect("open on the server");
+    let mine = net.people[0].screen.as_ref().unwrap().portals[YOU][1].expect("seen by me");
+    assert_eq!(there.center, mine.center);
+    assert_eq!(net.server.game.fighters[seat].grenades[3], 0);
+    assert!(net.people[0].screen.as_ref().unwrap().flying.is_empty());
+    let theirs = &net.people[1].screen.as_ref().unwrap().portals;
+    assert!(
+        theirs
+            .iter()
+            .any(|pair| pair[1].is_some_and(|p| p.center == there.center))
+    );
+}

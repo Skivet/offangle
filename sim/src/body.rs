@@ -1,12 +1,13 @@
 //! The shape of a person, for bullets: a head and three boxes.
 
 use glam::{Vec3, vec3};
+use serde::{Deserialize, Serialize};
 
 pub const HEALTH: f32 = 100.0;
 pub const HEAD_CENTER: Vec3 = vec3(0.0, 65.0, 0.0);
 pub const HEAD_RADIUS: f32 = 5.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Part {
     Head,
     Chest,

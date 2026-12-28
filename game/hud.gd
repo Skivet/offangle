@@ -2,6 +2,7 @@ extends ScaledLayer
 ## Health, ammo, timer, kill feed, damage direction and scoreboard.
 
 const RED := Color(1.0, 0.35, 0.3)
+const COLUMNS := 5
 const GOLD := Color(1.0, 0.8, 0.3)
 
 @onready var player: Player = $"../Player"
@@ -58,7 +59,7 @@ func _ready() -> void:
 	_place(health, Control.PRESET_BOTTOM_LEFT, Vector2(32, -84))
 	_place(ammo, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -84), Vector2(300, 60))
 	ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -250), Vector2(300, 150))
+	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -280), Vector2(300, 180))
 	slots.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_place(clock, Control.PRESET_CENTER_TOP, Vector2(-150, 14), Vector2(300, 40))
 	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -68,7 +69,7 @@ func _ready() -> void:
 	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	board.add_theme_stylebox_override("panel", box(Color(0.05, 0.06, 0.08, 0.88), 24, 10))
-	board_rows.columns = 4
+	board_rows.columns = COLUMNS
 	board_rows.add_theme_constant_override("h_separation", 40)
 	board_rows.add_theme_constant_override("v_separation", 8)
 	board.add_child(board_rows)
@@ -81,7 +82,7 @@ func _ready() -> void:
 	hurt_sound.stream = load("res://sounds/hurt.wav")
 	hurt_sound.volume_db = -6.0
 	add_child(hurt_sound)
-	player.shot.connect(_on_shot)
+	player.hit.connect(_on_hit)
 	player.game_started.connect(_on_game_started)
 
 
@@ -116,6 +117,10 @@ func _process(delta: float) -> void:
 			"" if player.is_on_ground() else "air", player.get_spread(),
 			roundi(player.get_last_stop_ms()),
 		]
+		var line := player.get_connection()
+		if line.state == "playing":
+			stats.text += "\nping %d ms\nothers shown %d ms late\n%d%% lost" % [
+				roundi(line.ping), maxi(roundi(line.view_delay), 0), roundi(line.lost * 100.0)]
 	health.text = "%d" % ceili(you.health)
 	health.modulate = RED if you.health <= 30.0 else Color.WHITE
 	ammo.text = "reloading" if player.get_reload_progress() >= 0.0 else "%d / 30" % player.get_ammo()
@@ -143,8 +148,8 @@ func _process(delta: float) -> void:
 		clock.visible = left >= 0.0
 		clock.text = "%s     %d kills" % [_time(left), you.kills]
 		if player.is_match_over():
-			var winner: Dictionary = fighters[player.get_ranking()[0]]
-			message.text = "You win!" if winner.name == "You" else "%s wins" % winner.name
+			var winner: int = player.get_ranking()[0]
+			message.text = "You win!" if winner == 0 else "%s wins" % fighters[winner].name
 		elif not you.alive:
 			var killer: String = fighters[you.killer].name if you.killer >= 0 else "?"
 			message.text = "Killed by %s\nback in %.1f" % [killer, maxf(you.respawn_in, 0.0)]
@@ -218,11 +223,11 @@ func _draw_names() -> void:
 func _show_slots() -> void:
 	var grenades := player.get_grenades()
 	var lines := PackedStringArray()
-	for i in 5:
+	for i in 6:
 		var count := "" if i < 2 or grenades[i - 2] < 0 else "  ×%d" % grenades[i - 2]
 		if i < 2 or grenades[i - 2] != 0:
 			var held := "▸ " if player.get_slot() == i else ""
-			lines.append("%s%s%s   %s" % [held, ["Rifle", "Portal gun", "Smoke", "Flash", "Blast"][i], count,
+			lines.append("%s%s%s   %s" % [held, ["Rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal grenade"][i], count,
 				Settings.bind_name("slot_%d" % (i + 1))])
 	slots.text = "\n".join(lines)
 	var playing: bool = player.get_watched() == 0 and player.get_fighters()[0].alive
@@ -256,7 +261,7 @@ func _draw_hurt() -> void:
 	hurt_view.draw_arc(root.size / 2.0, 130.0, angle - 0.35, angle + 0.35, 16, color, 7.0, true)
 
 
-func _on_shot(info: Dictionary) -> void:
+func _on_hit(info: Dictionary) -> void:
 	if info.killed and info.fighter >= 0:
 		last_part[info.fighter] = info.part
 
@@ -289,28 +294,32 @@ func _add_kill(fighters: Array, killer: int, victim: int, part: String) -> void:
 
 
 func _fill_board(fighters: Array) -> void:
-	var rows := [["", "Name", "Kills", "Deaths"]]
-	for place in player.get_ranking().size():
-		var fighter: Dictionary = fighters[player.get_ranking()[place]]
-		rows.append([str(place + 1), fighter.name, str(fighter.kills), str(fighter.deaths)])
-	while board_rows.get_child_count() < rows.size() * 4:
+	var online: bool = player.get_connection().state == "playing"
+	var rows := [["", "Name", "Kills", "Deaths", "Ping" if online else ""]]
+	var colors: Array[Color] = [Color(1, 1, 1, 0.55)]
+	var ranking := player.get_ranking()
+	for place in ranking.size():
+		var fighter: Dictionary = fighters[ranking[place]]
+		var ping := "" if not online else "bot" if fighter.bot else "%d" % fighter.ping
+		rows.append([str(place + 1), fighter.name, str(fighter.kills), str(fighter.deaths), ping])
+		colors.append(_team_color(ranking[place], fighter))
+	while board_rows.get_child_count() < rows.size() * COLUMNS:
 		var cell := label(22)
-		cell.custom_minimum_size.x = 220 if board_rows.get_child_count() % 4 == 1 else 60
+		cell.custom_minimum_size.x = 220 if board_rows.get_child_count() % COLUMNS == 1 else 60
 		board_rows.add_child(cell)
 	for i in board_rows.get_child_count():
 		var cell: Label = board_rows.get_child(i)
-		cell.visible = i < rows.size() * 4
+		cell.visible = i < rows.size() * COLUMNS
 		if cell.visible:
-			cell.text = rows[i / 4][i % 4]
-			cell.modulate = Color(1, 1, 1, 0.55) if i < 4 else _team_color(rows[i / 4][1], fighters)
+			cell.text = rows[i / COLUMNS][i % COLUMNS]
+			cell.modulate = colors[i / COLUMNS]
 	board.reset_size()
 	board.position = Vector2((root.size.x - board.size.x) / 2.0, root.size.y * 0.2)
 
 
-func _team_color(title: String, fighters: Array) -> Color:
-	if title == "You":
+func _team_color(index: int, fighter: Dictionary) -> Color:
+	if index == 0:
 		return GOLD
-	for fighter: Dictionary in fighters:
-		if fighter.name == title and not player.get_round().is_empty():
-			return Color(0.6, 0.8, 1.0) if fighter.friend else Color(1.0, 0.6, 0.55)
-	return Color.WHITE
+	if player.get_round().is_empty():
+		return Color.WHITE
+	return Color(0.6, 0.8, 1.0) if fighter.friend else Color(1.0, 0.6, 0.55)

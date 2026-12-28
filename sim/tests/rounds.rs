@@ -228,7 +228,7 @@ fn bots_play_whole_matches_with_tactics() {
                         let (winner, reason) = rounds.result.unwrap();
                         let attack = winner == rounds.attackers;
                         let left = rounds.phase_ends - 4.0;
-                        let style = client.tactics.as_ref().unwrap().style;
+                        let style = client.style().unwrap();
                         let alive = game.fighters.iter().filter(|f| f.is_alive()).count();
                         println!("match {seed} round {decided}: {style:?}, attackers {}, {reason:?}, planted {planted}, {alive} alive, at {left:.0}",
                             if attack { "win" } else { "lose" });

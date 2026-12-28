@@ -14,6 +14,7 @@ var bodies: Array[Dictionary] = []
 func _ready() -> void:
 	player.game_started.connect(_rebuild)
 	player.shot.connect(_on_shot)
+	player.hit.connect(_on_hit)
 
 
 func _rebuild() -> void:
@@ -83,9 +84,12 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 		body.since_step = STEP_DISTANCE * 0.6
 
 
-func _on_shot(info: Dictionary) -> void:
+func _on_hit(info: Dictionary) -> void:
 	if info.fighter >= 0 and info.damage > 0.0:
 		bodies[info.fighter].glow = 1.0
+
+
+func _on_shot(info: Dictionary) -> void:
 	if info.shooter != 0 and info.shooter < bodies.size():
 		var body := bodies[info.shooter]
 		body.shot_sound.pitch_scale = randf_range(0.95, 1.05)

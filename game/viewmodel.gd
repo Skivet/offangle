@@ -30,7 +30,7 @@ var last_view := Vector3.ZERO
 func _ready() -> void:
 	add_child(rifle)
 	_build_portal_gun()
-	for kind in 3:
+	for kind in 4:
 		var grenade: Node3D = preload("res://grenades.gd").model(kind)
 		grenade.position = Vector3(0.0, -0.02, -0.16)
 		grenade.scale = Vector3.ONE * 0.9
@@ -119,7 +119,7 @@ func _show_slot(delta: float) -> void:
 	raise = minf(raise + delta / 0.22, 1.0)
 	rifle.visible = slot == 0
 	portal_gun.visible = slot == 1
-	for kind in 3:
+	for kind in 4:
 		grenades[kind].visible = slot == kind + 2
 	var shot := player.get_portal_shot()
 	if shot[0] != portal_shots:

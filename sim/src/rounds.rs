@@ -5,6 +5,7 @@ use crate::arena::Level;
 use crate::depot::Objective;
 use crate::game::{Fighter, Game, hurt};
 use glam::Vec3;
+use serde::{Deserialize, Serialize};
 
 const FREEZE_SECONDS: f64 = 5.0;
 const ROUND_SECONDS: f64 = 100.0;
@@ -14,7 +15,7 @@ pub const PLANT_SECONDS: f32 = 3.0;
 pub const DEFUSE_SECONDS: f32 = 5.0;
 const REACH: f32 = 64.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     /// Time to plan. Nobody can move.
     Freeze,
@@ -25,7 +26,7 @@ pub enum Phase {
     Over,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Bomb {
     Carried(usize),
     Dropped { pos: Vec3, by: usize, at: f64 },
@@ -34,7 +35,7 @@ pub enum Bomb {
     Exploded { pos: Vec3 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reason {
     Eliminated,
     Exploded,
@@ -42,7 +43,7 @@ pub enum Reason {
     OutOfTime,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rounds {
     /// Counts from 1.
     pub number: u32,

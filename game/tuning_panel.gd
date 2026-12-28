@@ -44,7 +44,7 @@ func close() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("tuning") and not player.paused:
+	if event.is_action_pressed("tuning") and not player.paused and player.get_connection().state == "offline":
 		panel.visible = not panel.visible
 		refresh()
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if panel.visible else Input.MOUSE_MODE_CAPTURED

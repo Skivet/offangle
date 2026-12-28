@@ -5,6 +5,7 @@ use crate::portal::{self, Portal, Space, carry_aim};
 use crate::rifle::Aim;
 use crate::{Hull, Tuning};
 use glam::Vec3;
+use serde::{Deserialize, Serialize};
 
 const HALF_WIDTH: f32 = 16.0;
 const STAND_HEIGHT: f32 = 72.0;
@@ -27,7 +28,7 @@ const MIN_ACCEL_SPEED: f32 = 250.0;
 const FLOOR_EXIT_SPEED: f32 = 270.0;
 
 /// Everything the player asked for during one tick.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Input {
     /// -1 to 1.
     pub forward: f32,
@@ -44,7 +45,7 @@ pub struct Input {
     pub walk: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
     /// The bottom center of the player's box.
     pub pos: Vec3,

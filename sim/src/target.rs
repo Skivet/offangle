@@ -2,10 +2,11 @@
 
 use crate::body::{HEALTH, Part};
 use glam::Vec3;
+use serde::{Deserialize, Serialize};
 
 const DOWN_SECONDS: f64 = 1.5;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Target {
     home: Vec3,
     /// Distance strafed to either side; zero stands still.

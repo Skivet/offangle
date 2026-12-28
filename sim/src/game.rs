@@ -3,17 +3,21 @@
 
 use crate::arena::{Level, Spawn};
 use crate::body::{self, HEALTH, Part, Pose};
-use crate::grenade::{self, Cloud, Gap, Grenade, Kind, Smoke};
+use crate::grenade::{self, Gap, Grenade, Kind, Smoke};
 use crate::movement::{self, STAND_EYE, State};
+use crate::past::{MAX_REWIND, Past};
 use crate::portal::{self, Leg, Pair, Space};
 use crate::random;
 use crate::rifle::{Aim, Rifle, damage_at};
 use crate::rounds::{Bomb, Phase, Rounds};
 use crate::target::Target;
-use crate::{Tuning, World};
+use crate::{TICK, Tuning, World};
 use glam::Vec3;
-use std::sync::Arc;
+use serde::{Deserialize, Serialize};
 
+/// The most a single tick of input may contain.
+pub const MAX_PRESSES: usize = 16;
+pub const MAX_AIMS: usize = 48;
 const MAX_RANGE: f32 = 8192.0;
 pub const RESPAWN_SECONDS: f64 = 2.0;
 /// New arrivals can't be hurt for this long, or until they fire.
@@ -27,7 +31,7 @@ const DRAW_SECONDS: f64 = 0.3;
 const PORTAL_SECONDS: f64 = 0.3;
 
 /// What a fighter is holding.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Slot {
     #[default]
     Rifle,
@@ -36,7 +40,7 @@ pub enum Slot {
 }
 
 /// Something done at one instant, unlike holding the trigger.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Act {
     Switch(Slot),
     /// Shoots the first or second portal of the pair.
@@ -44,9 +48,11 @@ pub enum Act {
     /// Throws the grenade in hand; the strength is from 0 to 1.
     Throw(f32),
     DropBomb,
+    /// Tells the bots of the team which site to go to.
+    Call(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Press {
     /// Seconds from the start of the tick.
     pub at: f32,
@@ -55,7 +61,7 @@ pub struct Press {
 }
 
 /// When the trigger was down during a tick, in seconds from its start.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Trigger {
     pub from: f32,
     /// Infinite while still held.
@@ -64,7 +70,7 @@ pub struct Trigger {
     pub click_aim: Option<Aim>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Input {
     pub movement: movement::Input,
     pub trigger: Option<Trigger>,
@@ -75,9 +81,42 @@ pub struct Input {
     pub presses: Vec<Press>,
     /// `(seconds from the start of the tick, aim)`, oldest first.
     pub aims: Vec<(f32, Aim)>,
+    /// The moment of the game, at the start of the tick, in which this player
+    /// sees everyone else. `None` is the present.
+    pub sees: Option<f64>,
 }
 
 impl Input {
+    /// Makes input from strangers safe to use, without changing honest input.
+    pub fn is_sane(&self) -> bool {
+        let m = &self.movement;
+        let time = |t: f32| (0.0..=TICK * 1.01).contains(&t);
+        let aim = |a: &Aim| a.yaw.abs() < 1e4 && a.pitch.abs() <= 1.6;
+        let press = |p: &Press| {
+            let act = match p.act {
+                Act::Portal(end) | Act::Call(end) => end < 2,
+                Act::Throw(strength) => (0.0..=1.0).contains(&strength),
+                Act::Switch(_) | Act::DropBomb => true,
+            };
+            time(p.at) && aim(&p.aim) && act
+        };
+        let trigger =
+            |t: &Trigger| time(t.from) && t.until >= t.from && t.click_aim.as_ref().is_none_or(aim);
+        m.forward.abs() <= 1.0
+            && m.side.abs() <= 1.0
+            && m.yaw.abs() < 1e4
+            && m.pitch.abs() <= 1.6
+            && self.trigger.as_ref().is_none_or(trigger)
+            && self.presses.len() <= MAX_PRESSES
+            && self.presses.iter().all(press)
+            && self.aims.len() <= MAX_AIMS
+            && self
+                .aims
+                .iter()
+                .all(|(t, a)| *t >= 0.0 && *t < 1.0 && aim(a))
+            && self.sees.is_none_or(f64::is_finite)
+    }
+
     fn aim_at(&self, time: f32) -> Option<Aim> {
         let sample = self
             .aims
@@ -88,13 +127,13 @@ impl Input {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Victim {
     Target(usize),
     Fighter(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Hit {
     pub victim: Victim,
     pub part: Part,
@@ -102,7 +141,7 @@ pub struct Hit {
     pub killed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shot {
     pub shooter: usize,
     /// Counts up from zero for each shooter.
@@ -115,7 +154,29 @@ pub struct Shot {
     pub hit: Option<Hit>,
 }
 
+/// Where fighter `i` ends up when fighters `YOU` and `who` trade places.
+pub fn swapped(i: usize, who: usize) -> usize {
+    match i {
+        _ if i == who => YOU,
+        YOU => who,
+        _ => i,
+    }
+}
+
 impl Shot {
+    pub fn seen_by(&self, who: usize) -> Self {
+        let mut shot = self.clone();
+        shot.shooter = swapped(shot.shooter, who);
+        if let Some(Hit {
+            victim: Victim::Fighter(i),
+            ..
+        }) = &mut shot.hit
+        {
+            *i = swapped(*i, who);
+        }
+        shot
+    }
+
     pub fn from(&self) -> Vec3 {
         self.legs[0].from
     }
@@ -126,14 +187,14 @@ impl Shot {
 }
 
 /// The last time someone was hurt, and by whom.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Hurt {
     pub by: usize,
     pub at: f64,
     pub from: Vec3,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Fighter {
     /// Nobody is on your side without a team.
     pub team: Option<usize>,
@@ -146,9 +207,11 @@ pub struct Fighter {
     pub last_hurt: Option<Hurt>,
     pub last_shot_at: f64,
     pub respawn_at: f64,
+    /// How often this fighter was placed somewhere new.
+    pub arrivals: u32,
     pub slot: Slot,
     /// How many of each kind of grenade are left.
-    pub grenades: [u8; 3],
+    pub grenades: [u8; 4],
     pub portal_shots: u32,
     /// Where the last portal shot went, and whether a portal opened.
     pub portal_shot: Option<(usize, Vec3, bool)>,
@@ -176,8 +239,9 @@ impl Fighter {
             last_hurt: None,
             last_shot_at: f64::NEG_INFINITY,
             respawn_at: 0.0,
+            arrivals: 0,
             slot: Slot::Rifle,
-            grenades: [0; 3],
+            grenades: [0; 4],
             portal_shots: 0,
             portal_shot: None,
             blind_until: 0.0,
@@ -215,7 +279,7 @@ fn pose(body: &State, aim: Aim) -> Pose {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
     pub time: f64,
     /// When the match is over; practice never ends.
@@ -230,7 +294,7 @@ pub struct Game {
     /// Flashes and blasts that went off in the last second.
     pub bangs: Vec<Bang>,
     /// Grenades given to each fighter per life.
-    pub loadout: [u8; 3],
+    pub loadout: [u8; 4],
     /// Practice: grenades never run out.
     pub endless: bool,
     /// Only in bomb rounds.
@@ -238,12 +302,14 @@ pub struct Game {
     next_id: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Bang {
     pub id: u32,
     pub kind: Kind,
     pub pos: Vec3,
     pub at: f64,
+    /// False if a portal didn't fit after all.
+    pub worked: bool,
 }
 
 impl Game {
@@ -282,7 +348,7 @@ impl Game {
             smokes: Vec::new(),
             gaps: Vec::new(),
             bangs: Vec::new(),
-            loadout: [2, 1, 1],
+            loadout: [2, 1, 1, 1],
             endless: false,
             rounds: None,
             next_id: 0,
@@ -333,6 +399,51 @@ impl Game {
         order
     }
 
+    /// What a player's own machine does instead of `end_tick`: whatever
+    /// depends on others waits for the server.
+    pub fn settle(&mut self) {
+        for fighter in &mut self.fighters {
+            fighter.body.turn = Aim::default();
+        }
+        self.flying
+            .retain(|g| !g.is_done() || matches!(g.kind, Kind::Smoke | Kind::Portal));
+    }
+
+    /// The same game with `who` as fighter 0 and in team 0, as every player
+    /// sees it on their own screen.
+    pub fn seen_by(&self, who: usize) -> Self {
+        let mut game = self.clone();
+        let swap = |i: &mut usize| *i = swapped(*i, who);
+        game.fighters.swap(YOU, who);
+        game.portals.swap(YOU, who);
+        game.flying.iter_mut().for_each(|g| swap(&mut g.owner));
+        for fighter in &mut game.fighters {
+            if let Some(hurt) = &mut fighter.last_hurt {
+                swap(&mut hurt.by);
+            }
+        }
+        let other_team = self.fighters[who].team == Some(1);
+        if other_team {
+            for team in game.fighters.iter_mut().filter_map(|f| f.team.as_mut()) {
+                *team = 1 - *team;
+            }
+        }
+        if let Some(rounds) = &mut game.rounds {
+            match &mut rounds.bomb {
+                Bomb::Carried(by) | Bomb::Dropped { by, .. } => swap(by),
+                _ => {}
+            }
+            if other_team {
+                rounds.wins.reverse();
+                rounds.attackers = 1 - rounds.attackers;
+                if let Some((winner, _)) = &mut rounds.result {
+                    *winner = 1 - *winner;
+                }
+            }
+        }
+        game
+    }
+
     /// Work that belongs to finished ticks only, never to the early look at
     /// an unfinished one: explosions, and bringing back the dead.
     pub fn end_tick(&mut self, level: &Level) {
@@ -370,16 +481,25 @@ impl Game {
             id,
             ..
         } = grenade;
+        if kind == Kind::Portal {
+            let end = grenade::PORTAL_END;
+            let worked = grenade
+                .stuck
+                .is_some_and(|into| open_portal(world, self, owner, end, pos, into));
+            self.bangs.push(Bang {
+                id,
+                kind,
+                pos,
+                at: self.time,
+                worked,
+            });
+            return;
+        }
         // Off the floor, so the floor itself doesn't block it.
         let pos = pos + Vec3::Y * 4.0;
         if kind == Kind::Smoke {
-            let cloud = Arc::new(Cloud::fill(self.space(world), pos));
-            self.smokes.push(Smoke {
-                id,
-                started: self.time,
-                pos,
-                cloud,
-            });
+            let smoke = Smoke::new(world, &self.portals, id, self.time, pos);
+            self.smokes.push(smoke);
             return;
         }
         self.bangs.push(Bang {
@@ -387,6 +507,7 @@ impl Game {
             kind,
             pos,
             at: self.time,
+            worked: true,
         });
         for i in 0..self.fighters.len() {
             let fighter = &self.fighters[i];
@@ -467,6 +588,7 @@ impl Game {
             yaw: spawn.yaw,
             pitch: 0.0,
         };
+        fighter.arrivals = fighter.arrivals.wrapping_add(1);
         fighter.work = 0.0;
         fighter.rifle.refill();
         fighter.health = HEALTH;
@@ -484,7 +606,7 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
     let frozen = game
         .rounds
         .as_ref()
-        .is_some_and(|r| r.phase == Phase::Freeze);
+        .is_some_and(|r| r.phase == Phase::Freeze && game.time < r.phase_ends);
     let mut inputs = inputs.to_vec();
     for (input, fighter) in inputs.iter_mut().zip(&game.fighters) {
         if frozen || fighter.work > 0.0 {
@@ -495,7 +617,9 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
                 ..Default::default()
             };
             input.trigger = None;
-            input.presses.retain(|p| matches!(p.act, Act::Switch(_)));
+            input
+                .presses
+                .retain(|p| matches!(p.act, Act::Switch(_) | Act::Call(_)));
         }
     }
     inputs
@@ -513,6 +637,18 @@ pub fn step(
     inputs: &[Input],
     dt: f32,
 ) -> (Game, Vec<Shot>) {
+    step_with(level, tuning, game, inputs, &Past::default(), dt)
+}
+
+/// Like `step`, for players who see each other in the past.
+pub fn step_with(
+    level: &Level,
+    tuning: &Tuning,
+    game: &Game,
+    inputs: &[Input],
+    past: &Past,
+    dt: f32,
+) -> (Game, Vec<Shot>) {
     let world = &level.world;
     let inputs = &allowed(game, inputs)[..];
     let mut next = game.clone();
@@ -528,7 +664,7 @@ pub fn step(
             rifle.start_reload();
             continue;
         }
-        shots.push(shoot(world, tuning, game, &mut next, inputs, who, at));
+        shots.push(shoot(world, tuning, game, &mut next, inputs, past, who, at));
     }
 
     let space = game.space(world);
@@ -628,6 +764,8 @@ fn act(
     let body = body_at(world, tuning, game, inputs, who, press.at);
     let aim = press.aim.turned(body.turn);
     match press.act {
+        // Handled by whoever runs the bots.
+        Act::Call(_) => {}
         Act::DropBomb => {
             if let Some(rounds) = &mut next.rounds
                 && rounds.bomb == Bomb::Carried(who)
@@ -655,7 +793,7 @@ fn act(
             if time < next.fighters[who].portal_ready_at {
                 return;
             }
-            let opened = open_portal(world, next, who, end, &body, aim);
+            let opened = open_portal(world, next, who, end, body.eye(), aim.dir());
             let to = next.space(world).world.trace(
                 body.eye(),
                 body.eye() + aim.dir() * MAX_RANGE,
@@ -704,8 +842,8 @@ fn open_portal(
     game: &mut Game,
     who: usize,
     end: usize,
-    body: &State,
-    aim: Aim,
+    from: Vec3,
+    dir: Vec3,
 ) -> bool {
     let others = game.portals.iter().enumerate().flat_map(|(owner, pair)| {
         let other = pair.iter().enumerate();
@@ -713,7 +851,7 @@ fn open_portal(
             .filter(move |(i, _)| (owner, *i) != (who, end))
             .filter_map(|(_, p)| *p)
     });
-    let Some(portal) = portal::place(world, body.eye(), aim.dir(), others) else {
+    let Some(portal) = portal::place(world, from, dir, others) else {
         return false;
     };
     let before = game.portals[who][end].replace(portal);
@@ -729,12 +867,14 @@ fn open_portal(
     safe
 }
 
+#[allow(clippy::too_many_arguments)]
 fn shoot(
     world: &World,
     tuning: &Tuning,
     game: &Game,
     next: &mut Game,
     inputs: &[Input],
+    past: &Past,
     who: usize,
     at: f32,
 ) -> Shot {
@@ -775,6 +915,14 @@ fn shoot(
         // Bullets pass teammates.
         .filter(|(i, f)| f.is_alive() && (*i == who || next.are_enemies(who, *i)))
         .map(|(i, _)| {
+            let sees = inputs[who].sees.filter(|_| i != who);
+            let seen = sees.and_then(|sees| {
+                let oldest = game.time - MAX_REWIND;
+                past.at(i, sees.clamp(oldest, game.time) + at as f64)
+            });
+            if let Some(seen) = seen {
+                return (Victim::Fighter(i), seen.pose());
+            }
             let body = body_at(world, tuning, game, inputs, i, at);
             let aim = inputs[i]
                 .aim_at(at)
@@ -807,6 +955,7 @@ fn shoot(
         });
         let base = damage_at(travelled + distance);
         let (damage, killed) = match victim {
+            _ if past.harmless => (0.0, false),
             Victim::Target(i) => {
                 let damage = next.targets[i].hurt(part, base, time);
                 (damage, !next.targets[i].is_up())
