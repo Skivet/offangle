@@ -619,6 +619,23 @@ impl Player {
         varray![to_meters(at), clear]
     }
 
+    /// Where something small comes to lie that flies off towards `toward`:
+    /// walls stop it, and then it drops to the ground.
+    #[func]
+    fn land(&self, from: Vector3, toward: Vector3) -> Vector3 {
+        let world = &self.client.level.world;
+        let half = sim::Vec3::splat(0.5);
+        let hull = sim::Hull {
+            mins: -half,
+            maxs: half,
+        };
+        let ahead = world
+            .trace(from_meters(from), from_meters(toward), hull)
+            .end;
+        let below = ahead - sim::Vec3::Y * 2000.0;
+        to_meters(world.trace(ahead, below, hull).end)
+    }
+
     /// Points out what you look at to your team.
     #[func]
     fn mark(&mut self) {

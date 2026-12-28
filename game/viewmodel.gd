@@ -9,6 +9,52 @@ const HELD: Array[Vector3] = [Vector3(0.14, -0.165, -0.36), Vector3(0.14, -0.165
 ## Distance from the eye with the sights up.
 const SIGHTS_AT: Array[float] = [-0.34, -0.32, -0.2, -0.42]
 const FLASH_SECONDS := 0.03
+## Where the empty shells come out, and the seconds in which a shot throws the
+## bolt back and it comes home again.
+const PORTS: Array[Vector3] = [Vector3(0.025, 0.024, -0.070), Vector3(0.024, 0.022, -0.052), Vector3(0.025, 0.026, -0.050), Vector3(0.010, 0.046, 0.000)]
+const CYCLES: Array[float] = [0.075, 0.065, 0.15, 0.09]
+## You can shoot this long after taking something in hand, so it is up by then.
+const DRAW_SECONDS := 0.3
+## After a throw the arm follows through, and the rest is for what comes next.
+const THROW_SECONDS := 0.2
+const AFTER_THROW := 0.25
+const GRENADE_SIZE := 0.9
+## Moves of the hand, as [time from 0 to 1, position, rotation].
+const SLASH := [
+	[0.0, Vector3.ZERO, Vector3.ZERO],
+	[0.10, Vector3(0.06, 0.05, -0.02), Vector3(0.15, -0.25, -0.25)],
+	[0.38, Vector3(-0.30, -0.01, -0.14), Vector3(0.0, 1.0, 1.0)],
+	[0.52, Vector3(-0.30, -0.05, -0.12), Vector3(0.0, 1.05, 1.1)],
+	[1.0, Vector3.ZERO, Vector3.ZERO],
+]
+## The second of two quick slashes comes back the other way.
+const BACKHAND := [
+	[0.0, Vector3.ZERO, Vector3.ZERO],
+	[0.16, Vector3(-0.27, 0.02, -0.10), Vector3(0.0, 1.0, 1.0)],
+	[0.44, Vector3(0.10, 0.05, -0.16), Vector3(0.1, -0.30, -0.35)],
+	[0.56, Vector3(0.11, 0.04, -0.13), Vector3(0.1, -0.32, -0.40)],
+	[1.0, Vector3.ZERO, Vector3.ZERO],
+]
+const STAB := [
+	[0.0, Vector3.ZERO, Vector3.ZERO],
+	[0.10, Vector3(0.02, -0.01, 0.06), Vector3(-0.05, 0.0, 0.0)],
+	[0.28, Vector3(-0.09, 0.06, -0.24), Vector3(0.12, 0.18, 0.0)],
+	[0.45, Vector3(-0.09, 0.05, -0.21), Vector3(0.10, 0.16, 0.0)],
+	[1.0, Vector3.ZERO, Vector3.ZERO],
+]
+## Arm back over the shoulder or down low, and how each throw goes on.
+const WOUND_UP: Array[Vector3] = [Vector3(0.07, 0.10, 0.09), Vector3(0.55, 0.0, -0.25)]
+const WOUND_LOW: Array[Vector3] = [Vector3(0.05, -0.09, 0.08), Vector3(-0.45, 0.0, -0.10)]
+const OVERHAND := [
+	[0.0, WOUND_UP[0], WOUND_UP[1]],
+	[0.42, Vector3(-0.06, 0.05, -0.26), Vector3(-0.70, 0.10, 0.10)],
+	[1.0, Vector3(-0.12, -0.34, -0.12), Vector3(-1.30, 0.20, 0.30)],
+]
+const UNDERHAND := [
+	[0.0, WOUND_LOW[0], WOUND_LOW[1]],
+	[0.45, Vector3(-0.03, 0.02, -0.26), Vector3(0.55, 0.0, 0.0)],
+	[1.0, Vector3(-0.02, -0.36, -0.10), Vector3(0.20, 0.0, 0.10)],
+]
 
 @onready var player: Player = $"../.."
 @onready var camera: Camera3D = $".."
@@ -22,7 +68,10 @@ var portal_gun: Node3D
 var knife := Node3D.new()
 var crosshair: Control
 var swing := 0.0
-var stabbing := false
+var swing_seconds := 0.0
+var moves := []
+var since_slash := 1.0
+var backhand := false
 var sprint := 0.0
 var skin := -1
 var slide := 0.0
@@ -30,8 +79,28 @@ var slide_sound := AudioStreamPlayer.new()
 var grenades: Array[Node3D] = []
 var slot := 0
 var raise := 1.0
+var raise_seconds := DRAW_SECONDS
 var portal_shots := 0
 var hands := Hands.new()
+
+## Seconds since the last shot, and which way it rolled the gun.
+var since_shot := 1.0
+var roll := 0.0
+## How far landing has pushed everything down, and how fast it moves.
+var dip := 0.0
+var dip_speed := 0.0
+var in_air := 0.0
+## How fast you move, in the world.
+var carried := Vector3.ZERO
+var last_spot := Vector3.ZERO
+var pin := false
+## How far the arm is back with a pulled pin, and how long since it was pulled.
+var wound := 0.0
+var low := false
+var since_pin := 1.0
+## Seconds left of a throw, and which grenade it was.
+var throwing := 0.0
+var thrown := 0
 
 var kick := 0.0
 var sway := Vector2.ZERO
@@ -63,8 +132,7 @@ func _ready() -> void:
 	player.swung.connect(_on_swung)
 	for kind in 4:
 		var grenade: Node3D = preload("res://grenades.gd").model(kind)
-		grenade.position = Vector3(0.0, -0.02, -0.16)
-		grenade.scale = Vector3.ONE * 0.9
+		grenade.transform = _grenade_rest().scaled_local(Vector3.ONE * GRENADE_SIZE)
 		for part: MeshInstance3D in grenade.find_children("*", "MeshInstance3D", true, false):
 			part.material_override.set_shader_parameter("clip_scale", CLIP_SCALE)
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -98,6 +166,12 @@ func _ready() -> void:
 
 	player.shot.connect(_on_shot)
 	last_view = camera.rotation
+	last_spot = camera.global_position
+
+
+## Where the gun in your hands throws out its shells.
+func port(number: int) -> Vector3:
+	return guns[number].to_global(PORTS[number])
 
 
 func _process(delta: float) -> void:
@@ -107,6 +181,12 @@ func _process(delta: float) -> void:
 	last_view = view
 	sway = (sway + turned * 0.12).limit_length(0.035) * exp(-14.0 * delta)
 	kick *= exp(-16.0 * delta)
+	roll *= exp(-13.0 * delta)
+	since_shot += delta
+	# A portal moves you much further in one frame than you could walk.
+	carried = ((camera.global_position - last_spot) / maxf(delta, 0.001)).limit_length(12.0)
+	last_spot = camera.global_position
+	_land(delta)
 
 	var speed := player.get_speed() if player.is_on_ground() else 0.0
 	bob_phase += delta * speed * 0.05
@@ -120,11 +200,10 @@ func _process(delta: float) -> void:
 	var pulled := _bump(progress, Hands.BOLT)
 
 	visible = player.get_fighters()[0].alive
+	_throw(delta)
 	_show_slot(delta)
-	var lowered := 1.0 - raise
-	if player.is_pin_pulled():
-		# Arm back, ready to throw.
-		kick = lerpf(kick, 1.2, 1.0 - exp(-20.0 * delta))
+	# Quick at first, and settled when you can use it.
+	var lowered := pow(1.0 - raise, 3.0) if throwing <= 0.0 else 0.0
 	var sights := smoothstep(0.0, 1.0, player.get_sights())
 	var zoom := player.get_sights_zoom()
 	camera.fov = Settings.zoomed_fov(sights, zoom)
@@ -137,10 +216,10 @@ func _process(delta: float) -> void:
 	var carry := smoothstep(0.0, 1.0, sprint) * hip
 	var eye := Vector3(0, -(GunModels.SCOPE_SIGHT if gun == GunModels.MARKSMAN else GunModels.SIGHT), SIGHTS_AT[gun])
 	position = (HELD[gun] if slot in [0, 7] else REST).lerp(eye, sights) + bob * (1.0 - 0.85 * sights)
-	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.05 - carry * 0.04, kick * 0.055)
+	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.22 - carry * 0.04 + dip * (1.0 - 0.85 * sights), kick * 0.055)
 	position += Hands.GUNS[gun].moved * work + Vector3(0, 0.010 * pushed, 0.014 * pulled)
 	# With the sights up the view shows all recoil already, so they stay put.
-	rotation = Vector3(kick * 0.045 * hip - lowered * 0.25 - carry * 0.15, sway.x * 0.8 * hip + carry * 0.6, lowered * 0.45)
+	rotation = Vector3(kick * (0.07 if gun == GunModels.PISTOL else 0.045) * hip - lowered * 0.5 - carry * 0.15 + dip * 1.8 * hip, sway.x * 0.8 * hip + carry * 0.6, lowered * 0.45 + roll * hip)
 	rotation += Hands.GUNS[gun].turned * work + Vector3(0.030 * pushed - 0.020 * pulled, 0.0, 0.0)
 	# Held at an angle while sliding.
 	slide = move_toward(slide, 1.0 if player.is_sliding() else 0.0, delta / 0.14)
@@ -151,31 +230,82 @@ func _process(delta: float) -> void:
 
 	# The stock is at your shoulder then, below what you see.
 	guns[gun].get_node("Stock").visible = sights < 0.4
-	# A pistol's slide jumps back with each shot.
-	var blown_back := clampf(kick - 0.35, 0.0, 0.5) * 0.07
+	# Each shot throws the bolt or the slide back, and the last one leaves it there.
+	var cycle := clampf(since_shot / CYCLES[gun], 0.0, 1.0)
+	var back := smoothstep(0.0, 0.25, cycle) * (1.0 - smoothstep(0.35, 1.0, cycle))
 
-	swing = maxf(swing - delta / (0.5 if stabbing else 0.28), 0.0)
-	var arc := sin(swing * PI)
-	if stabbing:
-		knife.position = Vector3(-0.08 * arc, 0.05 * arc, -0.22 * arc)
-		knife.rotation = Vector3(0.1 * arc, 0.15 * arc, 0.0)
-	else:
-		knife.position = Vector3(lerpf(-0.3, 0.1, swing) * arc, 0.03 * arc, -0.1 * arc)
-		knife.rotation = Vector3(0.0, 0.9 * arc, 0.9 * arc)
+	since_slash += delta
+	swing = maxf(swing - delta / swing_seconds, 0.0) if swing > 0.0 else 0.0
+	knife.transform = _along(moves, 1.0 - swing) if swing > 0.0 else Transform3D()
 
-	if slot == 6:
+	if throwing > 0.0:
+		var share := 1.0 - throwing / THROW_SECONDS
+		hands.hold_one(true, _along(UNDERHAND if low else OVERHAND, share) * _grenade_rest(), transform, smoothstep(0.15, 0.4, share))
+	elif slot == 6:
 		hands.hold_one(false, knife.transform * knife.get_child(0).transform, transform)
 	elif slot >= 2 and slot <= 5:
-		hands.hold_one(true, grenades[slot - 2].transform.orthonormalized(), transform)
+		var way := WOUND_LOW if low else WOUND_UP
+		var arm := smoothstep(0.0, 1.0, wound)
+		var held := Transform3D(Basis.from_euler(way[1] * arm), way[0] * arm) * _grenade_rest()
+		grenades[slot - 2].transform = held.scaled_local(Vector3.ONE * GRENADE_SIZE)
+		hands.hold_one(true, held, transform)
+		hands.pull_pin(_grenade_rest(), transform, clampf(since_pin / 0.24, 0.0, 1.0))
 	else:
 		var number := GunModels.PORTAL if slot == 1 else gun
-		hands.hold_gun(number, guns[number], progress if slot != 1 else -1.0, sights, transform, delta)
-		if number == GunModels.PISTOL and progress < 0.0:
-			guns[number].get_node("Slide").position.z = blown_back
+		hands.hold_gun(number, guns[number], progress if slot != 1 else -1.0, sights, transform, delta, back, player.get_ammo() == 0)
 
 	flash_left -= delta
 	flash.visible = flash_left > 0.0
 	flash_light.visible = flash.visible
+
+
+## What you hold sinks when you land, more after a longer fall, and springs back.
+func _land(delta: float) -> void:
+	if player.is_on_ground():
+		if in_air > 0.2:
+			dip_speed -= minf(in_air, 1.0) * 1.7 * Settings.values.view_bob
+		in_air = 0.0
+	else:
+		in_air += delta
+	# In small steps, or it would swing up at a low frame rate.
+	var left := minf(delta, 0.1)
+	while left > 0.0:
+		var step := minf(left, 0.008)
+		dip_speed += (-270.0 * dip - 23.0 * dip_speed) * step
+		dip += dip_speed * step
+		left -= step
+
+
+## Arm back while the pin is pulled, and forward when you let go.
+func _throw(delta: float) -> void:
+	var now := player.is_pin_pulled()
+	throwing = maxf(throwing - delta, 0.0)
+	since_pin += delta
+	if now and not pin:
+		since_pin = 0.0
+	if now:
+		# The left button throws far, the right one short and low.
+		low = Input.is_action_pressed("alt_fire") and not Input.is_action_pressed("fire")
+		thrown = slot - 2
+	elif pin and visible and not player.paused and raise >= 1.0:
+		# Changing your mind and taking something else isn't a throw.
+		if player.get_slot() == thrown + 2 or player.get_grenades()[thrown] == 0:
+			throwing = THROW_SECONDS
+	pin = now
+	wound = move_toward(wound, 1.0 if now else 0.0, delta / 0.13)
+
+
+## From one move of the hand to the next. `time` goes from 0 to 1.
+func _along(keys: Array, time: float) -> Transform3D:
+	var i := 1
+	while i < keys.size() - 1 and time > keys[i][0]:
+		i += 1
+	var share := smoothstep(keys[i - 1][0], keys[i][0], time)
+	return Transform3D(Basis.from_euler(keys[i - 1][2].lerp(keys[i][2], share)), keys[i - 1][1].lerp(keys[i][1], share))
+
+
+func _grenade_rest() -> Transform3D:
+	return Transform3D(Basis(), Vector3(0.0, -0.02, -0.16))
 
 
 ## 1 at one moment of a reload, and 0 soon before and after it.
@@ -188,23 +318,32 @@ func _show_slot(delta: float) -> void:
 	if now != slot:
 		slot = now
 		raise = 0.0
-	raise = minf(raise + delta / 0.22, 1.0)
+		raise_seconds = DRAW_SECONDS
+		wound = 0.0
+		since_pin = 1.0
+		if not _just_threw():
+			throwing = 0.0
+	if throwing > 0.0:
+		# What comes next waits until the arm is out of the way.
+		raise = 0.0
+		raise_seconds = AFTER_THROW
+	raise = minf(raise + delta / raise_seconds, 1.0)
 	var held := player.get_gun()
 	if held >= 0 and held != gun:
 		gun = held
 		raise = 0.0
 		muzzle.reparent(guns[gun].get_node("Muzzle"), false)
 	for number in 4:
-		guns[number].visible = number == held
-	portal_gun.visible = slot == 1
+		guns[number].visible = number == held and throwing <= 0.0
+	portal_gun.visible = slot == 1 and throwing <= 0.0
 	if portal_gun.visible:
 		# It spins up with every portal.
 		portal_gun.get_node("Ring").rotation.z += delta * (0.6 + kick * 14.0)
 		portal_gun.get_node("Core").rotation.z -= delta * 0.9
 		portal_gun.get_node("Core").position.y = 0.004 + sin(Time.get_ticks_msec() * 0.0022) * 0.004
-	knife.visible = slot == 6
+	knife.visible = slot == 6 and throwing <= 0.0
 	for kind in 4:
-		grenades[kind].visible = slot == kind + 2
+		grenades[kind].visible = slot == kind + 2 and throwing <= 0.0
 	var shot := player.get_portal_shot()
 	if shot[0] != portal_shots:
 		portal_shots = shot[0]
@@ -214,10 +353,19 @@ func _show_slot(delta: float) -> void:
 				kick = 1.1
 
 
+## Whether the last grenade of a kind has only just left the hand.
+func _just_threw() -> bool:
+	return throwing > THROW_SECONDS - 0.08 and player.get_grenades()[thrown] == 0
+
+
 func _on_swung(info: Dictionary) -> void:
-	if info.shooter == 0:
-		swing = 1.0
-		stabbing = info.stab
+	if info.shooter != 0:
+		return
+	swing = 1.0
+	backhand = not info.stab and since_slash < 0.8 and not backhand
+	moves = STAB if info.stab else BACKHAND if backhand else SLASH
+	swing_seconds = 0.6 if info.stab else 0.38
+	since_slash = 1.0 if info.stab else 0.0
 
 
 ## Puts on the skin from the settings.
@@ -242,6 +390,8 @@ func _on_shot(info: Dictionary) -> void:
 	if info.shooter != 0:
 		return
 	kick = minf(kick + [0.75, 0.5, 1.6, 1.0][info.gun], 1.9 if info.gun == GunModels.MARKSMAN else 1.3)
+	since_shot = 0.0
+	roll = randf_range(-1.0, 1.0) * [0.022, 0.018, 0.035, 0.030][info.gun]
 	flash_left = FLASH_SECONDS
 	flash.rotation.z = randf() * TAU
 	flash.scale = Vector3(1, 1, 1.8) * randf_range(0.8, 1.25)

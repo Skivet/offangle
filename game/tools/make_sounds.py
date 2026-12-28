@@ -206,6 +206,17 @@ versions("impact_metal", 5, sheet_metal([1, 2, 3, 4, 5]), 0.5, 310)
 versions("flyby", 3, flyby, 0.6, 320)
 
 
+def shell(rng):
+    """An empty shell that hits the ground, and once more after a hop."""
+    pitch = rng.uniform(3300, 4100)
+    first = struck(rng, clock(0.3), pitch, 6, 34) + 0.3 * noise(rng, 0.3, 2000, 9000) * fall(clock(0.3), 300)
+    again = struck(rng, clock(0.2), pitch * 1.03, 6, 46)
+    return first + 0.35 * at(0.3, rng.uniform(0.08, 0.1), again)
+
+
+versions("shell", 3, shell, 0.4, 330)
+
+
 # Feet
 
 def step(takes, weight=1.0):

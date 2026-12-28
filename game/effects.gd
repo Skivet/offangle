@@ -20,6 +20,7 @@ var next_tracer := 0
 var sparks: Array[CPUParticles3D] = []
 var next_spark := 0
 var metal: Array[AABB] = []
+var shells := Shells.new()
 
 ## Your own steps and gun handling, as they were a moment ago.
 var reload := -1.0
@@ -36,6 +37,8 @@ func _ready() -> void:
 	_build_holes()
 	_build_tracers()
 	_build_sparks()
+	shells.player = player
+	add_child(shells)
 	player.shot.connect(_on_shot)
 	player.hit.connect(_on_hit)
 	player.swung.connect(_on_swung)
@@ -62,12 +65,14 @@ func _unhandled_input(event: InputEvent) -> void:
 func clear_holes() -> void:
 	holes.visible_instance_count = 0
 	next_hole = 0
+	shells.clear()
 
 
 func _on_shot(info: Dictionary) -> void:
 	var yours: bool = info.shooter == 0
 	if yours:
 		Sound.play(Sound.SHOTS[info.gun], OWN_SHOTS[info.gun], randf_range(0.98, 1.02))
+		shells.eject(info.gun, viewmodel.port(info.gun), viewmodel.camera.global_transform, viewmodel.carried)
 	for i in range(0, info.legs.size(), 2):
 		var start: Vector3 = info.legs[i]
 		if i == 0:

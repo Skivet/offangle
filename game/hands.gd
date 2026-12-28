@@ -19,6 +19,7 @@ const AROUND_MAGAZINE := [[8.0, 26.0, 18.0, 0.0, 42.0], [30.0, 72.0, 34.0], [34.
 const ON_BOLT := [[6.0, 30.0, 24.0, 0.0, 36.0], [56.0, 88.0, 36.0], [60.0, 90.0, 36.0], [72.0, 90.0, 44.0], [80.0, 88.0, 44.0]]
 const OVER_SLIDE := [[12.0, 28.0, 22.0, 0.0, 40.0], [40.0, 60.0, 30.0], [44.0, 62.0, 30.0], [48.0, 62.0, 30.0], [52.0, 60.0, 30.0]]
 const FIST := [[16.0, 44.0, 34.0, 0.0, 56.0], [60.0, 94.0, 60.0], [64.0, 94.0, 60.0], [68.0, 94.0, 60.0], [72.0, 92.0, 60.0]]
+const OPEN := [[2.0, 8.0, 6.0, 0.0, 14.0], [10.0, 16.0, 10.0], [8.0, 14.0, 10.0], [12.0, 16.0, 10.0], [16.0, 18.0, 12.0]]
 const AROUND_GRENADE := [[4.0, 30.0, 26.0, 0.0, 48.0], [26.0, 54.0, 40.0], [30.0, 54.0, 40.0], [34.0, 54.0, 40.0], [38.0, 52.0, 40.0]]
 
 # How far the left forearm is turned against the palm, so that its armor shows.
@@ -111,18 +112,24 @@ func dress(look: Dictionary, team: Color, clip_scale: float) -> void:
 
 ## Both hands on a gun. `reload` is how far that is, or below 0. `view` is where
 ## the gun is before your eyes.
-func hold_gun(number: int, gun: Node3D, reload: float, sights: float, view: Transform3D, delta: float) -> void:
+## `cycle` is how far back the last shot threw what loads the next round, and a
+## gun that is `empty` keeps it there.
+func hold_gun(number: int, gun: Node3D, reload: float, sights: float, view: Transform3D, delta: float, cycle := 0.0, empty := false) -> void:
 	var how: Dictionary = GUNS[number]
 	var rest := [_hold(how.right), _hold(how.left)]
 	if number != held:
 		held = number
-		left = rest[1]
+		# The left hand comes up a moment after the gun.
+		left = [rest[1][0].translated(Vector3(-0.07, -0.20, 0.10)), OPEN, rest[1][2]]
 	arms[0].show()
 	if how.has("loads"):
 		var magazine: Node3D = gun.get_node("Magazine")
 		var moving: Node3D = gun.get_node(how.loads)
 		magazine.transform = _magazine_at(how, reload)
-		moving.position.z = how.travel * smoothstep(BOLT - 0.07, BOLT, reload) * (1.0 - smoothstep(BOLT + 0.02, BOLT + 0.035, reload))
+		var pulled := smoothstep(BOLT - 0.07, BOLT, reload) * (1.0 - smoothstep(BOLT + 0.02, BOLT + 0.035, reload))
+		if empty and reload < BOLT + 0.02:
+			pulled = 1.0
+		moving.position.z = how.travel * maxf(pulled, cycle)
 		if reload >= 0.0:
 			var on_magazine := _hold(how.magazine, magazine.transform)
 			var on_bolt := _hold(how.bolt, moving.transform)
@@ -146,8 +153,9 @@ func hold_gun(number: int, gun: Node3D, reload: float, sights: float, view: Tran
 	_place(1, rest[0], eye * Vector3(0.27, -0.42, -0.02).lerp(Vector3(0.22, -0.36, 0.02), sights))
 
 
-## A knife or a grenade in the right hand alone. `at` is where it is.
-func hold_one(grenade: bool, at: Transform3D, view: Transform3D) -> void:
+## A knife or a grenade in the right hand alone. `at` is where it is, and `let_go`
+## how far the hand has opened.
+func hold_one(grenade: bool, at: Transform3D, view: Transform3D, let_go := 0.0) -> void:
 	held = -1
 	arms[0].hide()
 	var turned := _at(Vector3.ZERO, 14.0, 16.0, -96.0) if grenade else _at(Vector3.ZERO, 6.0, -34.0, -104.0)
@@ -157,8 +165,19 @@ func hold_one(grenade: bool, at: Transform3D, view: Transform3D) -> void:
 	turned.origin = spot - turned.basis * inside
 	var wrist := at * turned
 	# The elbow follows along, so that no swing bends the wrist too far.
-	var elbow := (view.affine_inverse() * Vector3(0.30, -0.44, -0.10)).lerp(wrist * Vector3(0.0, 0.0, 0.34), 0.25 if grenade else 0.5)
-	_place(1, [wrist, AROUND_GRENADE if grenade else FIST, -20.0], elbow)
+	var elbow := (view.affine_inverse() * Vector3(0.30, -0.44, -0.10)).lerp(wrist * Vector3(0.0, 0.0, 0.34), 0.25 if grenade else 0.35)
+	var pose := AROUND_GRENADE if grenade else FIST
+	_place(1, [wrist, pose if let_go <= 0.0 else _mix(pose, OPEN, let_go), -20.0], elbow)
+
+
+## The left hand pulls the pin of a grenade that was at `at`, and leaves with it.
+func pull_pin(at: Transform3D, view: Transform3D, share: float) -> void:
+	arms[0].visible = share < 1.0
+	if share >= 1.0:
+		return
+	var away := Vector3(-0.26, -0.24, 0.10) * share * share
+	var wrist := _at(at.origin + Vector3(-0.050, 0.012, 0.082) + away, -14.0, 8.0 - 20.0 * share, 84.0)
+	_place(0, [wrist, ON_BOLT, SIDE_TWIST], view.affine_inverse() * Vector3(-0.20, -0.42, -0.16))
 
 
 ## Out along the well, down out of sight, and a fresh one back the same way.
