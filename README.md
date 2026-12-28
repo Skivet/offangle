@@ -125,8 +125,6 @@ Redline. Skins only change colors.
 - Jumping out of every slide is about a quarter faster than sprinting, for as
   long as you keep it up. That is more than intended.
 - Bots don't slide, and don't use portals of their own.
-- Online, everyone gets a place in the team with fewer people. You can't choose
-  a side yet, so two friends end up against each other.
 - There is no chat and no way to mark a spot for your team.
 - Your skin is only visible to you. Others see your gun in a skin that the game
   picks.
@@ -162,6 +160,9 @@ docker compose up -d --build
 - Hits count where you saw the enemy, up to 0.3 seconds back. In return, you can
   be hit just after reaching cover.
 - Bots fill empty places and take over for people who leave.
+- You pick a team after joining. *Change team* in the menu (Esc) switches later,
+  before the next round. If the other team has no bot left to replace, you trade
+  places with someone who wants to switch, too.
 - The server only tells you where an enemy is if you could see or hear them now
   or within a quarter of a second. Smoke doesn't count as cover for this, so a
   modified game could still see through smoke. It could also tell who carries the

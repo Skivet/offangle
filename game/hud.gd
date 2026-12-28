@@ -70,7 +70,7 @@ func _ready() -> void:
 	ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -340), Vector2(300, 240))
 	slots.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(clock, Control.PRESET_CENTER_TOP, Vector2(-150, 14), Vector2(300, 40))
+	_place(clock, Control.PRESET_CENTER_TOP, Vector2(-400, 14), Vector2(800, 40))
 	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(message, Control.PRESET_CENTER, Vector2(-500, 120), Vector2(1000, 90))
 	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -203,6 +203,8 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 	var middle := "BOMB" if now.bomb == "planted" else _time(now.time_left)
 	clock.visible = true
 	clock.text = "%d    %s    %d\n%d v %d" % [now.wins, middle, now.losses, alive[0], alive[1]]
+	if player.get_connection().get("changing_team", false):
+		clock.text += "\nYou change teams before the next round"
 	clock.modulate = RED if now.bomb == "planted" else Color.WHITE
 
 	var you: Dictionary = fighters[0]

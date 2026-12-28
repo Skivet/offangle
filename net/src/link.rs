@@ -13,6 +13,8 @@ const RETRY_SECONDS: f64 = 0.4;
 const TIMEOUT: f64 = 8.0;
 /// Snapshots kept to understand differences.
 const KEPT: usize = 128;
+/// How often inputs are repeated that don't fit into one packet.
+const BURST_REPEATS: u32 = 4;
 /// Inputs the server should have in reserve, in seconds.
 const INPUT_RESERVE: f64 = TICK as f64;
 /// How far behind the newest snapshot the others are shown at least.
@@ -37,7 +39,7 @@ pub struct Frame {
     pub shots: Vec<Shot>,
     /// Hits the server confirmed: shooter and details.
     pub hits: Vec<(usize, Hit)>,
-    /// A new match started, maybe on another map.
+    /// A new match started, maybe on another map, or you changed teams.
     pub new_match: bool,
 }
 
@@ -80,11 +82,14 @@ pub struct Link {
     latest: Option<Snapshot>,
     is_new: bool,
     match_number: u32,
+    moves: u32,
     /// Smokes don't change, so their shape is worked out only once.
     smokes: Vec<Smoke>,
 
     unconfirmed: VecDeque<(u32, Input)>,
     next_input: u32,
+    /// The first of many inputs made at once, and how often to repeat them.
+    burst: (u32, u32),
     input_pace: Pace,
     view_pace: Pace,
     /// Shots of others that will be shown when the view gets there.
@@ -115,9 +120,11 @@ impl Link {
             latest: None,
             is_new: false,
             match_number: 0,
+            moves: 0,
             smokes: Vec::new(),
             unconfirmed: VecDeque::new(),
             next_input: 1,
+            burst: (0, 0),
             input_pace: Pace::new(INPUT_RESERVE, 0.03),
             view_pace: Pace::new(VIEW_RESERVE, 0.08),
             upcoming: VecDeque::new(),
@@ -131,6 +138,11 @@ impl Link {
 
     pub fn players(&self) -> &[PlayerInfo] {
         self.latest.as_ref().map_or(&[], |s| &s.players)
+    }
+
+    /// Whether you will change teams as soon as possible.
+    pub fn is_moving(&self) -> bool {
+        self.latest.as_ref().is_some_and(|s| s.moving)
     }
 
     fn send(&mut self, message: &FromPlayer) {
@@ -338,7 +350,13 @@ impl Link {
         let mut game = snapshot.game.clone();
         let confirmed = snapshot.confirmed;
 
-        let new_match = snapshot.match_number != self.match_number;
+        let moved_seat = snapshot.moves != self.moves;
+        let new_match = snapshot.match_number != self.match_number || moved_seat;
+        if moved_seat {
+            // The server only wants inputs made for the new place.
+            self.moves = snapshot.moves;
+            self.unconfirmed.clear();
+        }
         if new_match {
             self.match_number = snapshot.match_number;
             self.smokes.clear();
@@ -394,6 +412,7 @@ impl Link {
         if online.finished.is_empty() {
             return;
         }
+        let mut oldest = self.next_input;
         for input in online.finished.drain(..) {
             self.unconfirmed.push_back((self.next_input, input));
             self.next_input += 1;
@@ -403,24 +422,43 @@ impl Link {
         }
 
         // Repeat what isn't confirmed, as long as it fits and is in a row.
-        let mut inputs: VecDeque<Input> = VecDeque::new();
-        let mut first = self.next_input;
-        let mut size = 32;
-        for (number, input) in self.unconfirmed.iter().rev().take(MAX_REPEATS) {
-            size += pack(input).len();
-            if number + 1 != first || size > MAX_PACKET && !inputs.is_empty() {
+        // After a stutter there is more than one packet of new inputs, and the
+        // click that started it is in the first.
+        if self.next_input - oldest > MAX_REPEATS as u32 {
+            self.burst = (oldest, BURST_REPEATS);
+        } else if self.burst.1 > 0 {
+            self.burst.1 -= 1;
+            oldest = oldest.min(self.burst.0);
+        }
+        let mut packets = Vec::new();
+        let mut end = self.next_input;
+        while end > oldest {
+            let mut inputs: VecDeque<Input> = VecDeque::new();
+            let mut first = end;
+            let mut size = 32;
+            let older = self.unconfirmed.iter().rev().skip_while(|(n, _)| *n >= end);
+            for (number, input) in older.take(MAX_REPEATS) {
+                size += pack(input).len();
+                if number + 1 != first || size > MAX_PACKET && !inputs.is_empty() {
+                    break;
+                }
+                first = *number;
+                inputs.push_front(input.clone());
+            }
+            if inputs.is_empty() {
                 break;
             }
-            first = *number;
-            inputs.push_front(input.clone());
+            packets.push(FromPlayer::Play {
+                session: self.session,
+                have: self.have,
+                first,
+                inputs: inputs.into(),
+            });
+            end = first;
         }
-        let message = FromPlayer::Play {
-            session: self.session,
-            have: self.have,
-            first,
-            inputs: inputs.into(),
-        };
-        self.send(&message);
+        for message in packets.iter().rev() {
+            self.send(message);
+        }
     }
 
     /// Puts everyone else where they were at `view`.

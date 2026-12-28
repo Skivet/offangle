@@ -147,6 +147,11 @@ impl Client {
         self.act(Act::Call(site));
     }
 
+    /// Asks the server for a place in the other team, or to stay in this one.
+    pub fn change_team(&mut self, change: bool) {
+        self.act(Act::ChangeTeam(change));
+    }
+
     pub fn style(&self) -> Option<crate::tactics::Style> {
         self.crew.as_ref().and_then(|crew| crew.style())
     }

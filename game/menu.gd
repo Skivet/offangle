@@ -17,6 +17,10 @@ var online := false
 ## The action waiting for a new key, if any.
 var binding := ""
 var binding_button: Button
+## The two teams to pick from: yours first, each with a button and who is in it.
+var team_buttons: Array[Button] = []
+var team_lists: Array[Label] = []
+var team_note: Label
 var updates: HTTPRequest = preload("res://updates.gd").new()
 
 
@@ -93,6 +97,8 @@ func play(start: Callable) -> void:
 
 
 func _process(_delta: float) -> void:
+	if team_note and team_note.is_visible_in_tree():
+		_fill_teams()
 	if connecting or online:
 		_watch_connection()
 	elif in_game and player.is_match_over() and not was_over:
@@ -117,7 +123,11 @@ func _watch_connection() -> void:
 		online = true
 		in_game = true
 		was_over = false
-		resume()
+		if player.get_round().is_empty():
+			resume()
+		else:
+			open()
+			_show_teams(true)
 
 
 func _join(address: String, password: String) -> void:
@@ -172,6 +182,8 @@ func _fill_side() -> void:
 	elif in_game:
 		side.add_child(_button("Resume", resume, true))
 	if online:
+		if not player.get_round().is_empty():
+			side.add_child(_button("Change team", _show_teams))
 		side.add_child(_button("Leave server", _leave))
 	side.add_child(_button("Play online", _show_online))
 	side.add_child(_button("Bomb rounds", _show_rounds, not in_game))
@@ -213,6 +225,58 @@ func _show_deathmatch() -> void:
 		play(func() -> void:
 			player.set_difficulty(Settings.values.difficulty)
 			player.start_deathmatch(Settings.values.bots, Settings.values.minutes * 60.0)), true))
+
+
+## The first pick after joining counts at once.
+func _show_teams(first := false) -> void:
+	var rows := _new_page("Pick your team", "" if first else "You take a bot's place there, with its points.")
+	team_buttons.clear()
+	team_lists.clear()
+	for change: bool in [false, true]:
+		var button := _button("", func() -> void:
+			player.change_team(change)
+			resume(), not change)
+		rows.add_child(button)
+		team_buttons.append(button)
+		var list := label(19, Color(1, 1, 1, 0.75))
+		rows.add_child(list)
+		team_lists.append(list)
+		_space(rows, 8)
+	team_note = label(17, Color(1, 1, 1, 0.65))
+	rows.add_child(team_note)
+	team_note.set_meta("first", first)
+	_fill_teams()
+
+
+## Keeps up with people who join, leave and change teams.
+func _fill_teams() -> void:
+	var now := player.get_round()
+	if now.is_empty():
+		return
+	var people: Array[PackedStringArray] = [["You"], []]
+	var bots := [0, 0]
+	var fighters := player.get_fighters()
+	for i in range(1, fighters.size()):
+		var team := 0 if fighters[i].friend else 1
+		if fighters[i].bot:
+			bots[team] += 1
+		else:
+			people[team].append(fighters[i].name)
+	for team in 2:
+		var side_name := "Attackers" if now.attacking == (team == 0) else "Defenders"
+		team_buttons[team].text = "%s%s" % [side_name, "  (your team)" if team == 0 else ""]
+		var names := people[team].duplicate()
+		if bots[team]:
+			names.append("1 bot" if bots[team] == 1 else "%d bots" % bots[team])
+		team_lists[team].text = ", ".join(names)
+	var note := "Both teams attack in one half and defend in the other."
+	if player.get_connection().get("changing_team", false):
+		note = "You change teams as soon as you can. Pick your own team to stay."
+	elif bots[1] == 0:
+		note = "The other team is full. You get a place when someone leaves or wants to trade."
+	elif not team_note.get_meta("first") and now.phase in ["live", "after"]:
+		note = "A change happens before the next round."
+	team_note.text = note
 
 
 func _show_online(trouble := "") -> void:

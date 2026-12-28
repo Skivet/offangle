@@ -5,6 +5,7 @@ use net::{Link, Mode, Server, Settings, Status};
 use sim::game::{Slot, YOU};
 use sim::random::Rng;
 use sim::rifle::Aim;
+use sim::rounds::Phase;
 use sim::{BotSkill, Client, Game, Keys, Shot, State, TICK, Vec3};
 use std::net::SocketAddr;
 
@@ -844,5 +845,194 @@ fn unseen_enemies_stay_secret_but_never_pop_up() {
             causes[2] as f32 <= visible as f32 * 0.002,
             "{name}: shown late"
         );
+    }
+}
+
+fn rounds(team_size: usize, first_to: u32) -> Mode {
+    Mode::Rounds {
+        team_size,
+        first_to,
+        competitive: true,
+    }
+}
+
+impl Net {
+    fn team_of(&self, who: usize) -> usize {
+        self.server.game.fighters[self.seat_of(who)].team.unwrap()
+    }
+
+    fn phase(&self) -> Phase {
+        self.server.game.rounds.as_ref().unwrap().phase
+    }
+
+    fn wait_for(&mut self, phase: Phase) {
+        let end = self.time + 200.0;
+        while self.phase() != phase {
+            assert!(self.time < end, "never got to {phase:?}");
+            self.wait(0.05);
+        }
+    }
+
+    /// Everyone sees themselves where the server has them, in team 0, and can
+    /// play from there.
+    fn check_places(&mut self) {
+        self.wait(1.0);
+        for who in 0..self.people.len() {
+            let seat = self.seat_of(who);
+            let me = &self.people[who];
+            assert_eq!(me.link.status, Status::Playing);
+            assert_eq!(me.link.players()[YOU].name, format!("P{who}"));
+            let screen = me.screen.as_ref().unwrap();
+            assert_eq!(screen.fighters[YOU].team, Some(0));
+            for other in (0..self.people.len()).filter(|&o| o != who) {
+                let name = format!("P{other}");
+                let place = me.link.players().iter().position(|p| p.name == name);
+                assert_eq!(
+                    screen.are_enemies(YOU, place.unwrap()),
+                    self.team_of(who) != self.team_of(other)
+                );
+            }
+            let there = &self.server.game.fighters[seat];
+            let apart = screen.fighters[YOU].body.pos.distance(there.body.pos);
+            assert!(apart < 2.0, "P{who} is {apart} units off");
+        }
+    }
+}
+
+#[test]
+fn friends_can_play_in_the_same_team() {
+    for weather in [LAN, FAR, AWFUL] {
+        let people = (0..2).map(|i| person(i, weather, 144.0)).collect();
+        let mut net = Net::new(rounds(5, 7), people);
+        net.wait_for(Phase::Live);
+        net.wait(2.0);
+        assert_ne!(net.team_of(0), net.team_of(1));
+
+        // The first pick counts at once, even during a round.
+        net.people[1].client.change_team(true);
+        net.wait(1.0);
+        assert_eq!(net.phase(), Phase::Live);
+        assert_eq!(net.team_of(0), net.team_of(1));
+        assert_ne!(net.seat_of(0), net.seat_of(1));
+        assert_eq!(net.people[1].matches, 2);
+        net.check_places();
+        // Their controls work in the new place.
+        let seat = net.seat_of(1);
+        let before = net.server.game.fighters[seat].body.pos;
+        let yaw = net.people[1].client.aim.yaw;
+        let end = net.time + 0.6;
+        while net.time < end {
+            net.frame(|who, _| Keys {
+                forward: if who == 1 { 1.0 } else { 0.0 },
+                ..Keys::default()
+            });
+        }
+        let you = &net.server.game.fighters[seat];
+        assert!(!you.is_alive() || you.body.pos.distance(before) > 40.0);
+        assert!(!you.is_alive() || (you.aim.yaw - yaw).abs() < 0.01);
+
+        // From then on it waits for the end of the round.
+        net.people[1].client.change_team(true);
+        net.wait(1.0);
+        assert!(net.people[1].link.is_moving());
+        assert_eq!(net.team_of(0), net.team_of(1));
+        net.wait_for(Phase::Freeze);
+        net.wait(1.0);
+        assert!(!net.people[1].link.is_moving());
+        assert_ne!(net.team_of(0), net.team_of(1));
+        net.check_places();
+        // Bots have all the other places.
+        assert_eq!(net.server.players(), 2);
+        let bots = net.people[0].link.players().iter().filter(|p| p.bot);
+        assert_eq!(bots.count(), 8);
+    }
+}
+
+#[test]
+fn a_change_of_mind_keeps_the_team() {
+    let mut net = Net::new(rounds(3, 7), vec![person(0, GOOD, 144.0)]);
+    net.wait_for(Phase::Live);
+    let team = net.team_of(0);
+    // Staying is a first pick, too.
+    net.people[0].client.change_team(false);
+    net.wait(0.5);
+    net.people[0].client.change_team(true);
+    net.wait(0.5);
+    assert!(net.people[0].link.is_moving());
+    assert_eq!(net.team_of(0), team);
+    net.people[0].client.change_team(false);
+    net.wait(0.5);
+    assert!(!net.people[0].link.is_moving());
+    net.wait_for(Phase::Freeze);
+    net.wait(1.0);
+    assert_eq!(net.team_of(0), team);
+    assert_eq!(net.people[0].matches, 1);
+}
+
+#[test]
+fn full_teams_trade_places() {
+    let people = (0..2).map(|i| person(i, GOOD, 144.0)).collect();
+    let mut net = Net::new(rounds(1, 1), people);
+    net.wait(1.0);
+    let teams = [net.team_of(0), net.team_of(1)];
+    assert_ne!(teams[0], teams[1]);
+    net.people[0].client.change_team(true);
+    net.wait(1.0);
+    assert_eq!(net.team_of(0), teams[0], "there is no free place");
+    // Also between two matches, when nothing moves any more.
+    net.wait_for(Phase::Over);
+    net.people[1].client.change_team(true);
+    net.wait(1.0);
+    assert_eq!([net.team_of(0), net.team_of(1)], [teams[1], teams[0]]);
+    net.wait_for(Phase::Freeze);
+    assert_eq!([net.team_of(0), net.team_of(1)], [teams[1], teams[0]]);
+    net.check_places();
+}
+
+#[test]
+fn there_are_no_teams_to_change_in_deathmatch() {
+    let mut net = Net::new(DUEL, vec![person(0, GOOD, 144.0)]);
+    net.wait(1.0);
+    let seat = net.seat_of(0);
+    net.people[0].client.change_team(true);
+    net.wait(1.0);
+    assert_eq!(net.seat_of(0), seat);
+    assert!(!net.people[0].link.is_moving());
+}
+
+/// Saving something or loading a texture can hold up a frame.
+#[test]
+fn clicks_right_after_a_stutter_count() {
+    for stutter in [0.03, 0.1, 0.2, 0.4] {
+        for weather in [LAN, FAR, AWFUL] {
+            let mut net = Net::new(DUEL, vec![person(0, weather, 200.0)]);
+            net.wait(3.0);
+            let shots = |net: &Net| net.server.game.fighters[0].shots_fired;
+            for click in 0..8 {
+                // The bot has nothing against you.
+                net.server.game.fighters[1].respawn_at = f64::INFINITY;
+                net.server.game.fighters[1].health = 0.0;
+                let before = shots(&net);
+                // The time passes first, then comes the frame that makes up
+                // for it.
+                net.people[0].next_frame += stutter;
+                net.people[0].fps = 1.0 / stutter;
+                let end = net.people[0].next_frame;
+                net.frame(|_, me| {
+                    me.client.press_trigger();
+                    me.client.release_trigger();
+                    Keys::default()
+                });
+                net.people[0].next_frame = end + 0.005;
+                net.people[0].fps = 200.0;
+                net.wait(0.8);
+                assert_eq!(
+                    shots(&net),
+                    before + 1,
+                    "click {click} after a stutter of {stutter} s, ping {}",
+                    weather.ping
+                );
+            }
+        }
     }
 }

@@ -107,6 +107,8 @@ pub enum Act {
     Swing(Cut),
     /// Tells the bots of the team which site to go to.
     Call(usize),
+    /// Asks a server for a place in the other team, or to stay in this one.
+    ChangeTeam(bool),
     /// Buys something, or gives it back. Where nothing costs points, picks the
     /// main gun.
     Shop(Item),
@@ -156,7 +158,11 @@ impl Input {
             let act = match p.act {
                 Act::Portal(end) | Act::Call(end) => end < 2,
                 Act::Throw(strength) => (0.0..=1.0).contains(&strength),
-                Act::Switch(_) | Act::DropBomb | Act::Swing(_) | Act::Shop(_) => true,
+                Act::Switch(_)
+                | Act::DropBomb
+                | Act::Swing(_)
+                | Act::ChangeTeam(_)
+                | Act::Shop(_) => true,
             };
             time(p.at) && aim(&p.aim) && act
         };
@@ -883,9 +889,12 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
                 ..Default::default()
             };
             input.trigger = None;
-            input
-                .presses
-                .retain(|p| matches!(p.act, Act::Switch(_) | Act::Call(_) | Act::Shop(_)));
+            input.presses.retain(|p| {
+                matches!(
+                    p.act,
+                    Act::Switch(_) | Act::Call(_) | Act::ChangeTeam(_) | Act::Shop(_)
+                )
+            });
         }
         let gun = fighter.gun();
         input.movement.aim &= gun.is_some_and(|w| w.reload_left == 0.0);
@@ -1055,8 +1064,8 @@ fn act(
     let body = body_at(world, tuning, game, inputs, who, press.at);
     let aim = press.aim.turned(body.turn);
     match press.act {
-        // Handled by whoever runs the bots.
-        Act::Call(_) => {}
+        // Handled by whoever runs the bots, and by servers.
+        Act::Call(_) | Act::ChangeTeam(_) => {}
         Act::Shop(item) => next.shop(who, item),
         Act::DropBomb => {
             if let Some(rounds) = &mut next.rounds

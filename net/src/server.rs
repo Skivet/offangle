@@ -5,6 +5,7 @@ use crate::protocol::*;
 use sim::crew::Crew;
 use sim::game::{Act, Input, Press, Trigger, step_with};
 use sim::past::Past;
+use sim::rounds::Phase;
 use sim::{BotSkill, Game, Level, Map, Shot, TICK, TICK_RATE, Tuning};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
@@ -65,6 +66,13 @@ struct Peer {
     address: SocketAddr,
     session: u64,
     seat: usize,
+    /// Wants to be in the other team.
+    moving: bool,
+    /// Picked a team since they joined.
+    settled: bool,
+    /// How often they changed teams, and when they last did.
+    moves: u32,
+    moved_at: u32,
     name: String,
     waiting: BTreeMap<u32, Input>,
     /// The number of the input for the next tick, once they started.
@@ -252,6 +260,10 @@ impl Server {
             address,
             session,
             seat,
+            moving: false,
+            settled: false,
+            moves: 0,
+            moved_at: 0,
             name,
             waiting: BTreeMap::new(),
             next: None,
@@ -303,6 +315,52 @@ impl Server {
         bots.min_by_key(|&seat| (people(seat), seat))
     }
 
+    /// Whether this is a moment for changing teams. During a round, someone
+    /// could look at one team's plans and then play for the other.
+    fn is_between_rounds(&self) -> bool {
+        let phase = self.game.rounds.as_ref().map(|r| r.phase);
+        matches!(phase, Some(Phase::Freeze | Phase::Over))
+    }
+
+    /// Gives those who want to change teams a bot's place in the other one, or
+    /// lets two of them trade. The first pick after joining doesn't wait for
+    /// the end of the round.
+    fn change_teams(&mut self) {
+        let may_move = self.is_between_rounds();
+        for index in 0..self.peers.len() {
+            let peer = &self.peers[index];
+            if !peer.moving || peer.settled && !may_move {
+                continue;
+            }
+            let (from, team) = (peer.seat, self.game.fighters[peer.seat].team);
+            let other_team = |seat: usize| self.game.fighters[seat].team != team;
+            let seats = 0..self.game.fighters.len();
+            let mut bots = seats.filter(|&i| self.crew.is_bot(i) && other_team(i));
+            if let Some(to) = bots.next() {
+                self.crew.set_person(from, false);
+                self.crew.set_person(to, true);
+                self.peers[index].move_to(to, self.tick);
+            } else if may_move
+                && let Some(partner) = (0..self.peers.len())
+                    .find(|&i| self.peers[i].moving && other_team(self.peers[i].seat))
+            {
+                let to = self.peers[partner].seat;
+                self.peers[partner].move_to(from, self.tick);
+                self.peers[index].move_to(to, self.tick);
+                let name = &self.peers[partner].name;
+                self.news.push(format!("{name} changed teams"));
+            } else {
+                continue;
+            }
+            let name = &self.peers[index].name;
+            self.news.push(format!("{name} changed teams"));
+        }
+        for peer in &mut self.peers {
+            // Without a free place, the first pick waits like any other.
+            peer.settled |= peer.moving;
+        }
+    }
+
     fn unused_name(&self, wanted: String) -> String {
         let taken = |name: &str| self.peers.iter().any(|p| p.name == name);
         let numbered = (2..).map(|n| format!("{wanted} {n}"));
@@ -341,8 +399,15 @@ impl Server {
         for peer in &mut self.peers {
             people[peer.seat] = peer.next_input(&self.game);
             for press in &people[peer.seat].presses {
-                if let Act::Call(site) = press.act {
-                    self.crew.call(peer.seat, site, &self.level, &self.game);
+                match press.act {
+                    Act::Call(site) => {
+                        self.crew.call(peer.seat, site, &self.level, &self.game);
+                    }
+                    Act::ChangeTeam(change) if self.game.rounds.is_some() => {
+                        peer.moving = change;
+                        peer.settled |= !change;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -357,6 +422,7 @@ impl Server {
         } else if self.tick - *self.over_since.get_or_insert(self.tick) > PAUSE_AFTER_MATCH {
             self.start_match();
         }
+        self.change_teams();
         let oldest = self.tick.saturating_sub(KEPT as u32);
         self.shots.retain(|(tick, _)| *tick >= oldest);
 
@@ -432,6 +498,8 @@ impl Server {
         let snapshot = Snapshot {
             match_number: self.match_number,
             map: self.map,
+            moves: peer.moves,
+            moving: peer.moving,
             confirmed: peer.next.map_or(0, |next| next.wrapping_sub(1)),
             early: peer.early,
             players: self.player_list(seat),
@@ -494,6 +562,21 @@ impl Server {
 }
 
 impl Peer {
+    /// Takes another seat. Inputs made for the old one don't count any more.
+    fn move_to(&mut self, seat: usize, now: u32) {
+        self.seat = seat;
+        self.moving = false;
+        self.settled = true;
+        self.moves += 1;
+        self.moved_at = now;
+        self.waiting.clear();
+        self.next = None;
+        self.last = Input::default();
+        self.missed.clear();
+        self.rescued = Input::default();
+        self.known_until.fill(0);
+    }
+
     fn listen(&mut self, now: u32, have: u32, first: u32, inputs: Vec<Input>) {
         self.packets += 1;
         let too_many = self.packets > MAX_PACKETS_WAITING || inputs.len() > MAX_REPEATS;
@@ -505,6 +588,9 @@ impl Peer {
             self.have = have;
             let round_trip = (now - have) as f32 * TICK * 1000.0;
             self.ping += (round_trip - self.ping) * 0.05;
+        }
+        if self.have < self.moved_at {
+            return;
         }
         let count = inputs.len() as u32;
         for (number, input) in (first..first.saturating_add(count)).zip(inputs) {

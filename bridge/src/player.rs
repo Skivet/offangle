@@ -372,6 +372,7 @@ impl Player {
             "state" => if joined { "playing" } else { "connecting" },
             "trouble" => "",
             "hosting" => self.host.is_some(),
+            "changing_team" => online.link.is_moving(),
             "ping" => stats.ping,
             "view_delay" => stats.view_delay,
             "lost" => stats.lost as f32 / expected as f32,
@@ -520,6 +521,12 @@ impl Player {
                 }
             })
             .collect()
+    }
+
+    /// Asks the server for a place in the other team, or to stay in this one.
+    #[func]
+    fn change_team(&mut self, change: bool) {
+        self.client.change_team(change);
     }
 
     /// Buys or returns something, by its place in `get_shop`.

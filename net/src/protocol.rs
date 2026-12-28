@@ -79,6 +79,10 @@ pub struct Snapshot {
     /// Which match this is; a new one may be on another map.
     pub match_number: u32,
     pub map: Map,
+    /// How often the player changed teams. Everything looks different then.
+    pub moves: u32,
+    /// They get a place in the other team as soon as possible.
+    pub moving: bool,
     /// The last input that went into this.
     pub confirmed: u32,
     /// How many ticks before it was needed the latest input arrived. Negative

@@ -587,6 +587,35 @@ func _host() -> void:
 	_key(KEY_TAB, true)
 	await _save("online_board")
 	_key(KEY_TAB, false)
+	for i in 200:
+		if player.get_round().phase == "live":
+			break
+		await _seconds(0.1)
+	_check("the round is live", player.get_round().phase == "live")
+	menu.open()
+	menu._show_teams()
+	await _save("online_change_team")
+	var attacking: bool = player.get_round().attacking
+	menu.team_buttons[1].pressed.emit()
+	await _seconds(0.4)
+	_check("later changes wait for the next round", player.get_connection().changing_team and player.get_round().attacking == attacking)
+	await _save("online_changing")
+	menu.open()
+	menu._show_teams()
+	menu.team_buttons[0].pressed.emit()
+	await _seconds(0.4)
+	_check("and can be taken back", not player.get_connection().changing_team)
+	# Joining again makes the pick a first one, which counts at once.
+	menu._leave()
+	await _seconds(0.3)
+	menu._host()
+	while not menu.online:
+		await _seconds(0.05)
+	attacking = player.get_round().attacking
+	menu.team_buttons[1].pressed.emit()
+	await _seconds(0.5)
+	_check("the first pick counts at once", player.get_round().attacking != attacking and player.get_fighters()[0].name == "Host")
+	await _save("online_other_team")
 	menu.open()
 	var before: float = player.get_round().time_left
 	await _seconds(0.5)
@@ -629,6 +658,9 @@ func _join() -> void:
 	var clicks := 0
 	for i in 90:
 		await _seconds(0.17)
+		# Nobody can shoot while the teams shop.
+		if player.get_round().get("phase", "live") == "freeze":
+			continue
 		if not player.get_fighters()[0].alive or player.get_ammo() == 0 or player.get_reload_progress() >= 0.0:
 			continue
 		clicks += 1
@@ -638,8 +670,8 @@ func _join() -> void:
 		await _frames(2)
 		var you := player.get_fighters()[0]
 		if shots.is_empty():
-			print("no shot: alive %s, ammo %d, reloading %.2f, slot %d, health %.0f, protected %s" % [
-				you.alive, player.get_ammo(), player.get_reload_progress(), player.get_slot(), you.health, you.protected])
+			print("no shot: phase %s, alive %s, ammo %d, reloading %.2f, slot %d, health %.0f, protected %s" % [
+				player.get_round().get("phase", ""), you.alive, player.get_ammo(), player.get_reload_progress(), player.get_slot(), you.health, you.protected])
 		# Dying in that very moment is no failure.
 		if not you.alive:
 			clicks -= 1
@@ -660,6 +692,11 @@ func _online_starts() -> void:
 		await _seconds(0.05)
 		waited += 0.05
 	_check("gets into the game (%.2f s)" % waited, menu.online and player.get_connection().state == "playing")
+	await _save("online_teams")
+	_check("asks for a team first", menu.page.visible and menu.team_buttons.size() == 2 and player.paused)
+	menu.team_buttons[0].pressed.emit()
+	await _frames(2)
+	_check("then starts to play", not menu.root.visible and not player.paused)
 
 
 func _tap(code: Key) -> void:
