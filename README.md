@@ -274,9 +274,10 @@ docker compose up -d --build
 - `server/`: the dedicated server program.
 - `bridge/`: connects `sim` to Godot.
 - `game/`: the Godot project.
-  - `sounds/`: nothing is recorded, `tools/make_sounds.py` calculates it all. It
-    needs Python with numpy. `sound.gd` plays them and decides how they reach
-    you.
+  - `sounds/`: made by `tools/make_sounds.py`, which needs Python with numpy.
+    Guns, steps and hits start from public domain recordings in
+    `tools/recordings/`, and the rest is calculated. `sound.gd` plays them and
+    decides how they reach you.
   - `style/`: the look of everything. `scenery` builds the city, the signs and
     the shops, `world.gdshader` paints walls and ground, `style` makes skins
     and grenades, and `gun_models.gd` the guns, all in code.
