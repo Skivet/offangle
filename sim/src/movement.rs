@@ -1,5 +1,5 @@
 //! Player movement: ground friction and acceleration, air-strafing, jumping,
-//! ducking, stairs and surfing.
+//! ducking, sliding, stairs and surfing.
 
 use crate::portal::{self, Portal, Space, carry_aim};
 use crate::rifle::Aim;
@@ -23,6 +23,9 @@ const LEAVE_GROUND_SPEED: f32 = 140.0;
 /// Acceleration is scaled as if running at least this fast, so slow-walking
 /// and heavy weapons still respond immediately.
 const MIN_ACCEL_SPEED: f32 = 250.0;
+/// Slides begin above this share of running speed, and end below the other.
+const SLIDE_FROM: f32 = 1.12;
+const SLIDE_UNTIL: f32 = 0.55;
 
 /// Leaving a portal in the floor is at least this fast.
 const FLOOR_EXIT_SPEED: f32 = 270.0;
@@ -84,6 +87,9 @@ pub struct State {
     pub on_ground: bool,
     pub ducked: bool,
     pub eye_height: f32,
+    pub sliding: bool,
+    /// Seconds until a slide gets a push again.
+    pub slide_wait: f32,
     /// How far the sights are up, from 0 to 1.
     pub sights: f32,
     /// How portals turned the view since the start of the tick, to be added
@@ -102,6 +108,8 @@ impl State {
             on_ground: false,
             ducked: false,
             eye_height: STAND_EYE,
+            sliding: false,
+            slide_wait: 0.0,
             sights: 0.0,
             turn: Aim::default(),
             passages: 0,
@@ -172,6 +180,8 @@ impl Mover<'_> {
         let raise = if input.aim { raise } else { -raise };
         self.s.sights = (self.s.sights + raise).clamp(0.0, 1.0);
 
+        self.s.slide_wait = (self.s.slide_wait - self.dt).max(0.0);
+
         // Half of gravity before the move and half after makes jump height
         // independent of the tick rate.
         let half_gravity = 0.5 * self.tuning.gravity * self.dt;
@@ -193,9 +203,15 @@ impl Mover<'_> {
         let start = self.s.pos;
         if self.s.on_ground {
             self.s.vel.y = 0.0;
-            self.friction();
-            self.walk_move(dir, self.ground_speed(input));
+            self.update_slide(input);
+            if self.s.sliding {
+                self.slide(dir);
+            } else {
+                self.friction();
+                self.walk_move(dir, self.ground_speed(input));
+            }
         } else {
+            self.s.sliding = false;
             self.air_move(dir);
         }
 
@@ -205,6 +221,43 @@ impl Mover<'_> {
         if self.s.on_ground {
             self.s.vel.y = 0.0;
         }
+    }
+
+    /// Ducking out of a sprint starts a slide, and so does landing ducked with
+    /// that much speed.
+    fn update_slide(&mut self, input: &Input) {
+        let running = self.tuning.max_speed * input.pace;
+        let speed = self.s.vel.length();
+        if self.s.sliding {
+            self.s.sliding = self.s.ducked && input.duck && speed > running * SLIDE_UNTIL;
+            return;
+        }
+        let sprinting = input.sprint && input.forward > 0.5 && !input.aim;
+        if !(self.s.ducked && input.duck && sprinting && speed > running * SLIDE_FROM) {
+            return;
+        }
+        self.s.sliding = true;
+        if self.s.slide_wait == 0.0 {
+            self.s.slide_wait = self.tuning.slide_wait;
+            let push = (running * self.tuning.slide_scale / speed).max(1.0);
+            self.s.vel *= push;
+        }
+    }
+
+    fn slide(&mut self, dir: Vec3) {
+        // Down a slope it keeps going, up a slope it ends sooner.
+        let below = self.s.pos - Vec3::Y * 2.0;
+        let floor = self.world.trace(self.s.pos, below, self.s.hull());
+        if floor.hit() && floor.normal.y < 0.999 {
+            let downhill = floor.normal.with_y(0.0) * floor.normal.y;
+            self.s.vel += downhill * self.tuning.gravity * self.dt;
+        }
+        let speed = self.s.vel.length();
+        // Keys bend the way, but never add speed.
+        let bent = self.s.vel + dir * self.tuning.slide_steer * self.dt;
+        let left = (speed - self.tuning.slide_drag * self.dt).max(0.0);
+        self.s.vel = bent.normalize_or_zero() * left;
+        self.walk_move(Vec3::ZERO, 0.0);
     }
 
     /// Comes out of the other portal once the middle of the body crosses one.

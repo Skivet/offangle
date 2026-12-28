@@ -509,6 +509,8 @@ impl Player {
                 let owned = match item {
                     Item::Gun(gun) => you.main.as_ref().is_some_and(|w| w.gun == *gun) as i64,
                     Item::PortalGun => you.portal_gun as i64,
+                    // Two throws are one portal grenade.
+                    Item::Grenade(Kind::Portal) => (you.grenades[3] as i64 + 1) / 2,
                     Item::Grenade(kind) => you.grenades[*kind as usize] as i64,
                 };
                 vdict! {
@@ -526,6 +528,11 @@ impl Player {
         if let Some(item) = Item::ALL.get(index as usize) {
             self.client.shop(*item);
         }
+    }
+
+    #[func]
+    fn is_sliding(&self) -> bool {
+        self.now.fighters[YOU].body.sliding
     }
 
     #[func]
@@ -601,6 +608,7 @@ impl Player {
                     "speed" => f.body.speed(),
                     "on_ground" => f.body.on_ground,
                     "loudness" => bot::loudness(f),
+                    "sliding" => f.body.sliding,
                     "passages" => f.body.passages,
                     "gun" => gun_number(f.main.as_ref().map(|w| w.gun)),
                     "points" => if friend || i == YOU { f.points as i64 } else { -1 },
@@ -715,6 +723,18 @@ impl Player {
             .collect()
     }
 
+    /// Everything solid as boxes, a ramp as the box around it.
+    #[func]
+    fn get_solid_boxes(&self) -> Array<Aabb> {
+        let brushes = self.client.level.world.brushes.iter();
+        brushes
+            .map(|b| {
+                let (low, high) = b.bounds();
+                Aabb::new(to_meters(low), to_meters(high - low))
+            })
+            .collect()
+    }
+
     #[func]
     fn get_map_half_size(&self) -> f32 {
         self.client.level.half_size * METERS_PER_UNIT
@@ -787,6 +807,7 @@ impl Player {
                     "key" => (owner * 2 + end) as i64,
                     "owner" => owner as i64,
                     "end" => end as i64,
+                    "thrown" => owner >= self.now.fighters.len(),
                     "open" => pair[1 - end].is_some(),
                     "place" => portal_transform(portal),
                     "exit" => pair[1 - end].as_ref().map_or(Transform3D::IDENTITY, portal_transform),

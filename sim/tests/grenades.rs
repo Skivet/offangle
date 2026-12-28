@@ -277,7 +277,7 @@ fn portal_grenades_open_portals_out_of_sight() {
     let level = level_of(world);
     let from = Vec3::new(0.0, 0.1, 300.0);
     let game = throw_portal(&level, from, looking(0.0, 50.0), 0.55);
-    let portal = game.portals[0][1].expect("orange is open");
+    let portal = game.portals[1][0].expect("the first half is open");
     assert!(
         game.bangs
             .iter()
@@ -287,7 +287,7 @@ fn portal_grenades_open_portals_out_of_sight() {
     let eye = from + Vec3::Y * 64.0;
     let seen = Space::from(&level.world).sight(eye, portal.center + portal.normal * 4.0);
     assert!(seen.is_none(), "could have used the gun");
-    assert!(game.portals[0][0].is_none());
+    assert!(game.portals[1][1].is_none());
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn portal_grenades_bounce_before_they_stick() {
     // Point blank at the wall: too early to stick to it.
     let level = level_of(two_rooms());
     let game = throw_portal(&level, Vec3::new(0.0, 0.1, 100.0), looking(0.0, 0.0), 1.0);
-    let portal = game.portals[0][1].expect("opened after the bounce");
+    let portal = game.portals[1][0].expect("opened after the bounce");
     assert_eq!(portal.normal, Vec3::Y, "on the floor instead");
 }
 
@@ -306,7 +306,8 @@ fn portal_grenades_fizzle_where_nothing_fits() {
         brushes: vec![cuboid([-24.0, -64.0, -24.0], [24.0, 0.0, 24.0])],
     });
     let game = throw_portal(&level, Vec3::new(0.0, 0.1, 0.0), looking(0.0, 89.0), 0.0);
-    assert!(game.portals[0][1].is_none());
+    assert!(game.portals[1].iter().all(|end| end.is_none()));
+    assert_eq!(game.fighters[0].grenades[3], 2, "back in hand");
     assert!(
         game.bangs
             .iter()
@@ -410,4 +411,49 @@ fn rounds_allow_one_pair_of_portals() {
     }
     assert_eq!((opened, game.fighters[0].portals_left), (2, 0));
     assert!(game.fighters[0].portal_shots > 2, "tried more often");
+}
+
+/// Throws the grenade in hand and waits until it went off.
+fn throw_next(level: &sim::Level, game: &mut Game, aim: Aim, strength: f32) {
+    let tuning = Tuning::default();
+    for tick in 0..128 * 6 {
+        let mut input = Input {
+            aims: vec![(0.0, aim)],
+            ..Input::default()
+        };
+        let act = match tick {
+            0 => Act::Switch(Slot::Grenade(Kind::Portal)),
+            100 => Act::Throw(strength),
+            _ => {
+                *game = step(level, &tuning, game, &[input], TICK).0;
+                game.end_tick(level);
+                continue;
+            }
+        };
+        input.presses.push(Press { at: 0.0, aim, act });
+        *game = step(level, &tuning, game, &[input], TICK).0;
+        game.end_tick(level);
+    }
+}
+
+#[test]
+fn the_halves_of_a_portal_grenade_belong_together() {
+    let level = level_of(two_rooms());
+    let mut game = with_portals(&level);
+    game.fighters[0].body = State::at(Vec3::new(0.0, 0.1, 300.0));
+    let gun = game.portals[0];
+    throw_next(&level, &mut game, looking(100.0, 0.0), 0.5);
+    let first = game.portals[1][0].expect("first half");
+    assert!(game.portals[1][1].is_none());
+    throw_next(&level, &mut game, looking(-100.0, 0.0), 0.5);
+    let second = game.portals[1][1].expect("second half");
+    assert!(first.center.distance(second.center) > 200.0);
+    assert_eq!(game.portals[0], gun, "the gun has its own pair");
+
+    // The next first half closes the old pair at once.
+    throw_next(&level, &mut game, looking(170.0, 0.0), 0.3);
+    let next = game.portals[1][0].expect("new first half");
+    assert!(next.center.distance(first.center) > 50.0);
+    assert!(game.portals[1][1].is_none());
+    assert_eq!(game.portals[0], gun);
 }

@@ -37,6 +37,7 @@ if wants macos; then export_for macOS macos/Offangle.zip; fi
 # The texts are the same everywhere.
 for system in linux windows macos; do
   cp LICENSE.md "out/$system/LICENSE-Offangle.txt"
+  cp game/fonts/ChakraPetch-OFL.txt "out/$system/LICENSE-Chakra-Petch-font.txt"
   cp out/licenses.txt "out/$system/LICENSES-packages.txt"
   cp "$tools/LICENSE.txt" "out/$system/LICENSE-Godot.txt"
   cp "$tools/COPYRIGHT.txt" "out/$system/LICENSES-Godot-parts.txt"

@@ -460,7 +460,8 @@ pub struct Game {
     pub ends_at: Option<f64>,
     pub fighters: Vec<Fighter>,
     pub targets: Vec<Target>,
-    /// Everyone's portals, in the order of the fighters.
+    /// Everyone's portals in the order of the fighters: first the pairs of all
+    /// portal guns, then those of all grenades.
     pub portals: Vec<Pair>,
     /// Portals hit by a blast, as owner and end. They close as soon as nobody
     /// stands in them.
@@ -524,14 +525,14 @@ impl Game {
             ends_at,
             fighters: (0..fighters as u64).map(Fighter::new).collect(),
             targets: level.targets.clone(),
-            portals: vec![[None; 2]; fighters],
+            portals: vec![[None; 2]; fighters * 2],
             doomed: Vec::new(),
             portal_limit: None,
             flying: Vec::new(),
             smokes: Vec::new(),
             gaps: Vec::new(),
             bangs: Vec::new(),
-            loadout: [2, 1, 1, 1],
+            loadout: [2, 1, 1, grenade::PORTAL_THROWS],
             endless: false,
             rounds: None,
             next_id: 0,
@@ -598,8 +599,12 @@ impl Game {
         let mut game = self.clone();
         let swap = |i: &mut usize| *i = swapped(*i, who);
         game.fighters.swap(YOU, who);
+        let count = game.fighters.len();
         game.portals.swap(YOU, who);
-        game.doomed.iter_mut().for_each(|(owner, _)| swap(owner));
+        game.portals.swap(count + YOU, count + who);
+        for (pair, _) in &mut game.doomed {
+            *pair = *pair / count * count + swapped(*pair % count, who);
+        }
         game.flying.iter_mut().for_each(|g| swap(&mut g.owner));
         for fighter in &mut game.fighters {
             if let Some(hurt) = &mut fighter.last_hurt {
@@ -724,12 +729,21 @@ impl Game {
             ..
         } = grenade;
         if kind == Kind::Portal {
-            // Without a portal gun, two grenades make a pair.
-            let first = !self.fighters[owner].portal_gun && self.portals[owner][0].is_none();
-            let end = if first { 0 } else { grenade::PORTAL_END };
+            let pair = grenade::portal_pair(&self.portals, owner);
+            let end = grenade::portal_end(&self.portals, pair);
             let worked = grenade
                 .stuck
-                .is_some_and(|into| open_portal(world, self, owner, end, pos, into));
+                .is_some_and(|into| open_portal(world, self, pair, end, pos, into));
+            let thrower = &mut self.fighters[owner];
+            if !worked && thrower.is_alive() {
+                // Half a pair is no use, so it can be thrown again.
+                let left = &mut thrower.grenades[Kind::Portal as usize];
+                *left = if self.endless && *left == grenade::PORTAL_THROWS {
+                    1
+                } else {
+                    (*left + 1).min(grenade::PORTAL_THROWS)
+                };
+            }
             self.bangs.push(Bang {
                 id,
                 kind,
@@ -1173,14 +1187,28 @@ fn act(
             if time < fighter.ready_at || fighter.grenades[kind as usize] == 0 {
                 return;
             }
+            let left = &mut fighter.grenades[kind as usize];
+            // The two halves belong together, so a new first one ends the old
+            // pair, as soon as nobody stands in it.
+            let new_pair = kind == Kind::Portal && left.is_multiple_of(grenade::PORTAL_THROWS);
             if !next.endless {
-                fighter.grenades[kind as usize] -= 1;
+                *left -= 1;
+            } else if kind == Kind::Portal {
+                *left = if new_pair { 1 } else { grenade::PORTAL_THROWS };
             }
             if fighter.grenades[kind as usize] == 0 {
                 fighter.slot = fighter.best_slot();
             }
             fighter.ready_at = time + DRAW_SECONDS * 1.5;
             fighter.protected_until = 0.0;
+            if new_pair {
+                let pair = grenade::portal_pair(&next.portals, who);
+                for end in 0..2 {
+                    if next.portals[pair][end].is_some() && !next.doomed.contains(&(pair, end)) {
+                        next.doomed.push((pair, end));
+                    }
+                }
+            }
             next.next_id += 1;
             let space = game.space(world);
             let mut thrown = Grenade {

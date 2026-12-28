@@ -158,3 +158,11 @@ render("round_start", 0.5, notes([392, 523], 0.12), 0.35)
 render("ring", 2.6, lambda t: math.sin(2 * math.pi * 5200 * t) * math.exp(-t * 1.4), 0.4)
 # Magazine out, magazine in, bolt back, bolt forward.
 render("reload", 2.3, clicks([0.35, 1.25, 1.85, 2.02]), 0.5)
+
+
+def scrape(seed):
+    grit, low = noise(seed, 2600), noise(seed + 1, 320)
+    return lambda t: (0.5 * grit() * (0.7 + 0.3 * math.sin(t * 61)) + low()) * min(t / 0.03, 1.0) * math.exp(-t * 1.9)
+
+
+render("slide", 1.4, scrape(80), 0.5)

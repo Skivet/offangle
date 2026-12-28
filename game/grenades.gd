@@ -2,7 +2,7 @@ extends Node3D
 ## Draws grenades, smoke, flashes, blasts and the practice throw preview.
 
 const KINDS := ["smoke", "flash", "blast", "portal"]
-const COLORS := [Color(0.55, 0.62, 0.66), Color(0.9, 0.92, 1.0), Color(0.35, 0.5, 0.25), Color(1.0, 0.5, 0.08)]
+const COLORS := [Color(0.55, 0.62, 0.66), Color(0.9, 0.92, 1.0), Color(0.85, 0.20, 0.10), Color(0.62, 0.30, 1.0)]
 const TUNNELS := 12
 
 @onready var player: Player = $"../Player"
@@ -183,39 +183,7 @@ func _go_off(kind: String, at: Vector3) -> void:
 
 ## A small grenade, also used for the one in hand.
 static func model(kind: int) -> Node3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = COLORS[kind]
-	material.roughness = 0.5
-	if kind == 3:
-		material.emission_enabled = true
-		material.emission = COLORS[kind]
-	var body := MeshInstance3D.new()
-	if kind >= 2:
-		var ball := SphereMesh.new()
-		ball.radius = 0.045
-		ball.height = 0.1
-		body.mesh = ball
-	else:
-		var can := CylinderMesh.new()
-		can.top_radius = 0.03
-		can.bottom_radius = 0.03
-		can.height = 0.12
-		body.mesh = can
-	body.material_override = material
-	var root := Node3D.new()
-	root.add_child(body)
-	var cap := MeshInstance3D.new()
-	var lid := CylinderMesh.new()
-	lid.top_radius = 0.012
-	lid.bottom_radius = 0.016
-	lid.height = 0.035
-	cap.mesh = lid
-	cap.position.y = 0.07
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = Color(0.15, 0.15, 0.16)
-	cap.material_override = dark
-	root.add_child(cap)
-	return root
+	return Style.grenade(kind, COLORS[kind])
 
 
 func _build_preview() -> void:

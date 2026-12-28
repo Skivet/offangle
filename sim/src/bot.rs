@@ -643,7 +643,7 @@ pub fn loudness(fighter: &Fighter) -> f32 {
     let speed = fighter.body.speed() / crate::Tuning::default().max_speed;
     match speed {
         _ if !fighter.body.on_ground || speed <= LOUD_SPEED => 0.0,
-        _ if speed > SPRINT_SPEED => SPRINT_LOUDNESS,
+        _ if fighter.body.sliding || speed > SPRINT_SPEED => SPRINT_LOUDNESS,
         _ => 1.0,
     }
 }

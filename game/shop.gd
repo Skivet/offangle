@@ -1,16 +1,16 @@
 extends PanelContainer
 ## Buying before a round, or picking a gun where they are free. The number keys
-## buy, and pressing one again returns the item. Two smokes and portal
-## grenades fit, so there the third press returns them.
+## buy, and pressing one again returns the item. Two smokes fit, so there the
+## third press returns them.
 
-const NAMES := ["SMG", "Rifle", "Marksman rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal grenade"]
+const NAMES := ["SMG", "Rifle", "Marksman rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair"]
 const HINTS := ["fast, strong up close", "good at everything", "slow, two hits kill at any distance",
-	"two portals each round", "blocks the view; you can carry two", "blinds", "hurts, and destroys portals", "opens one end; two make a pair"]
+	"two portals each round", "blocks the view; you can carry two", "blinds", "hurts, and destroys portals", "two halves to throw, one portal each"]
 const GUNS := 3
 
 var player: Player
 var rows := GridContainer.new()
-var title := ScaledLayer.label(26)
+var title := ScaledLayer.title(30)
 var note := ScaledLayer.label(17, Color(1, 1, 1, 0.65))
 var wanted := false
 var could := false
@@ -18,7 +18,7 @@ var could := false
 
 func setup(from: Player) -> void:
 	player = from
-	add_theme_stylebox_override("panel", ScaledLayer.box(Color(0.05, 0.06, 0.08, 0.9), 24, 10))
+	add_theme_stylebox_override("panel", ScaledLayer.frame())
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 12)
 	add_child(column)

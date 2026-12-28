@@ -4,6 +4,7 @@
 use crate::arena::Level;
 use crate::depot::Objective;
 use crate::game::{Fighter, Game, hurt};
+use crate::grenade::{Kind, PORTAL_THROWS};
 use crate::gun::Gun;
 use crate::rifle::Weapon;
 use crate::shop;
@@ -292,6 +293,9 @@ impl Game {
             fighter.pistol = Weapon::new(Gun::Pistol);
             fighter.portal_gun = survived && before.portal_gun;
             fighter.grenades = if survived { before.grenades } else { [0; 4] };
+            // The other half went with the last round, so it is replaced.
+            let halves = &mut fighter.grenades[Kind::Portal as usize];
+            *halves = halves.next_multiple_of(PORTAL_THROWS);
             fighter.slot = fighter.best_slot();
             if fresh {
                 fighter.points = shop::START;

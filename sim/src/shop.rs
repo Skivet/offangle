@@ -2,7 +2,7 @@
 //! match. Elsewhere everything is free.
 
 use crate::game::{Fighter, Game, Slot};
-use crate::grenade::Kind;
+use crate::grenade::{Kind, PORTAL_THROWS};
 use crate::gun::Gun;
 use crate::rifle::Weapon;
 use crate::rounds::Phase;
@@ -20,8 +20,6 @@ pub const PLANT: u32 = 300;
 pub const DEFUSE: u32 = 300;
 /// For everyone in a team that planted but lost.
 pub const PLANTED_ANYWAY: u32 = 600;
-/// Enough for a pair of portals without the portal gun.
-const MOST_PORTAL_GRENADES: u8 = 2;
 /// Outside of rounds a new gun can be picked for this long after a respawn.
 const PICK_SECONDS: f64 = 6.0;
 
@@ -57,7 +55,7 @@ impl Item {
             Item::Grenade(Kind::Smoke) => 300,
             Item::Grenade(Kind::Flash) => 200,
             Item::Grenade(Kind::Blast) => 300,
-            Item::Grenade(Kind::Portal) => 1000,
+            Item::Grenade(Kind::Portal) => 1500,
         }
     }
 }
@@ -74,6 +72,14 @@ pub fn reward(with: Slot, gun: Option<Gun>) -> u32 {
 
 pub fn for_loss(in_a_row: u32) -> u32 {
     LOSS + LOSS_MORE * (in_a_row.max(1) - 1).min(LOSS_STEPS)
+}
+
+/// How often one bought grenade can be thrown.
+fn throws(kind: Kind) -> u8 {
+    match kind {
+        Kind::Portal => PORTAL_THROWS,
+        _ => 1,
+    }
 }
 
 impl Fighter {
@@ -96,7 +102,7 @@ impl Fighter {
                 self.slot = Slot::Main;
             }
             Item::PortalGun => self.portal_gun = true,
-            Item::Grenade(kind) => self.grenades[kind as usize] += 1,
+            Item::Grenade(kind) => self.grenades[kind as usize] += throws(kind),
         }
     }
 
@@ -106,7 +112,7 @@ impl Fighter {
         match item {
             Item::Gun(_) => self.main = self.kept.map(Weapon::new),
             Item::PortalGun => self.portal_gun = false,
-            Item::Grenade(kind) => self.grenades[kind as usize] -= 1,
+            Item::Grenade(kind) => self.grenades[kind as usize] -= throws(kind),
         }
         let empty = match self.slot {
             Slot::Main => self.main.is_none(),
@@ -157,8 +163,7 @@ impl Game {
         if !self.can_shop(who) {
             return;
         }
-        let mut most = self.loadout;
-        most[Kind::Portal as usize] = MOST_PORTAL_GRENADES;
+        let most = self.loadout;
         let fighter = &mut self.fighters[who];
         if !competitive {
             if matches!(item, Item::Gun(_)) && !fighter.has(item, &most) {

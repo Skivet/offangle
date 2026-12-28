@@ -2,12 +2,11 @@ extends ScaledLayer
 ## Main menu, pause menu and settings.
 
 const Crosshair := preload("res://crosshair.gd")
-const ACCENT := Color(1.0, 0.62, 0.2)
 
 @onready var player: Player = $"../Player"
 @onready var tuning: ScaledLayer = $"../Tuning"
 
-var shade := ColorRect.new()
+var shade := TextureRect.new()
 var side := VBoxContainer.new()
 var page := PanelContainer.new()
 var in_game := false
@@ -23,7 +22,14 @@ var updates: HTTPRequest = preload("res://updates.gd").new()
 
 func _ready() -> void:
 	root.theme = _theme()
-	shade.color = Color(0.04, 0.05, 0.07, 0.72)
+	# Dark behind the menu, clear towards the city.
+	var fall := Gradient.new()
+	fall.colors = PackedColorArray([Color(0.04, 0.05, 0.10, 0.92), Color(0.05, 0.06, 0.12, 0.62), Color(0.05, 0.06, 0.12, 0.30)])
+	fall.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	var image := GradientTexture2D.new()
+	image.gradient = fall
+	shade.texture = image
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(shade)
 	side.position = Vector2(110, 150)
@@ -32,7 +38,7 @@ func _ready() -> void:
 	root.add_child(side)
 	page.position = Vector2(560, 90)
 	page.custom_minimum_size = Vector2(860, 0)
-	page.add_theme_stylebox_override("panel", box(Color(0.08, 0.09, 0.12, 0.92), 32, 12))
+	page.add_theme_stylebox_override("panel", frame(32))
 	root.add_child(page)
 
 	add_child(updates)
@@ -153,11 +159,14 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _fill_side() -> void:
 	_clear(side)
-	var title := label(58)
-	title.text = "OFF\nANGLE"
-	title.add_theme_constant_override("line_spacing", -14)
-	side.add_child(title)
-	_space(side, 26)
+	var name := title(66)
+	name.text = "OFFANGLE"
+	side.add_child(name)
+	var line := ColorRect.new()
+	line.color = ACCENT
+	line.custom_minimum_size = Vector2(0, 2)
+	side.add_child(line)
+	_space(side, 30)
 	if was_over:
 		side.add_child(_button("Play again", func() -> void: play(restart), true))
 	elif in_game:
@@ -314,6 +323,7 @@ func _show_settings(tab := "Mouse") -> void:
 			_toggle(rows, "Vsync (adds input delay)", "vsync")
 			_choice(rows, "Antialiasing", "antialiasing", ["Off", "2x", "4x", "8x"], [0, 1, 2, 3])
 			_choice(rows, "Portal picture quality", "portal_quality", ["Low", "Medium", "Full"], [0.5, 0.75, 1.0])
+			_choice(rows, "Gun skin", "gun_skin", Style.SKINS.map(func(skin: Dictionary) -> String: return skin.name), [0, 1, 2])
 			_number(rows, "Gun movement while running", "view_bob", 0.0, 1.5, 0.05, "%.2f")
 			_toggle(rows, "Show speed, spread and fps", "show_stats")
 		"Sound":
@@ -431,7 +441,7 @@ func _new_page(title: String, subtitle := "") -> VBoxContainer:
 	_clear(page)
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 12)
-	var heading := label(34)
+	var heading := title(40)
 	heading.text = title
 	rows.add_child(heading)
 	if subtitle:
@@ -463,8 +473,8 @@ func _button(text: String, action: Callable, strong := false) -> Button:
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.pressed.connect(action)
 	if strong:
-		button.add_theme_stylebox_override("normal", box(ACCENT, 14))
-		button.add_theme_stylebox_override("hover", box(ACCENT.lightened(0.2), 14))
+		button.add_theme_stylebox_override("normal", slanted(ACCENT, 14))
+		button.add_theme_stylebox_override("hover", slanted(ACCENT.lightened(0.2), 14))
 		button.add_theme_color_override("font_color", Color(0.08, 0.06, 0.03))
 		button.add_theme_color_override("font_hover_color", Color(0.08, 0.06, 0.03))
 	return button
@@ -560,9 +570,10 @@ func _bind_row(action: String, title: String) -> HBoxContainer:
 func _theme() -> Theme:
 	var theme := Theme.new()
 	theme.default_font_size = 21
-	theme.set_stylebox("normal", "Button", box(Color(1, 1, 1, 0.07), 14))
-	theme.set_stylebox("hover", "Button", box(Color(1, 1, 1, 0.16), 14))
-	theme.set_stylebox("pressed", "Button", box(Color(ACCENT, 0.5), 14))
+	theme.set_font("font", "Button", FONT)
+	theme.set_stylebox("normal", "Button", slanted(Color(1, 1, 1, 0.07), 14))
+	theme.set_stylebox("hover", "Button", slanted(Color(1, 1, 1, 0.16), 14))
+	theme.set_stylebox("pressed", "Button", slanted(Color(ACCENT, 0.5), 14))
 	theme.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	theme.set_stylebox("normal", "OptionButton", box(Color(1, 1, 1, 0.08), 8))
 	theme.set_stylebox("hover", "OptionButton", box(Color(1, 1, 1, 0.16), 8))

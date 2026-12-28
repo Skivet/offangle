@@ -184,6 +184,13 @@ func _weapons() -> void:
 	await _seconds(0.8)
 	_check("sprints (%.0f)" % player.get_speed(), absf(player.get_speed() - 279.5) < 2.0)
 	await _save("weapon_sprint")
+	_key(KEY_CTRL, true)
+	await _seconds(0.25)
+	_check("ducking slides (%.0f)" % player.get_speed(), player.is_sliding() and player.get_speed() > 290.0)
+	await _save("weapon_slide")
+	_key(KEY_CTRL, false)
+	await _seconds(0.6)
+	_check("and ends", not player.is_sliding() and absf(player.get_speed() - 279.5) < 2.0)
 	shots.clear()
 	_mouse(true)
 	await _frames(2)
@@ -455,30 +462,26 @@ func _grenades() -> void:
 
 func _portal_grenade() -> void:
 	menu.play(player.start_practice)
-	# Blue on the back wall, orange by grenade.
-	player.teleport(Vector3(0, 1, 1300), 180.0, 0.0)
-	await _seconds(0.3)
-	_tap(KEY_4)
-	await _seconds(0.45)
-	_mouse(true)
-	_mouse(false)
-	await _seconds(0.3)
-	player.teleport(Vector3(900, 1, 1000), -90.0, 20.0)
-	_tap(KEY_8)
-	await _seconds(0.5)
-	_check("portal grenade in hand", player.get_slot() == 5)
-	_mouse(true)
-	await _seconds(0.2)
-	await _save("portal_grenade_preview")
-	var path := player.get_throw_preview()
-	_mouse(false)
-	var waited := 0.0
-	while player.get_portals().size() < 2 and waited < 7.0:
-		await _seconds(0.1)
-		waited += 0.1
-	var portals := player.get_portals()
-	_check("it opens the orange portal (%.1f s)" % waited, portals.size() == 2 and portals[1].end == 1 and portals[1].open)
-	_check("where the line showed", path.size() > 10 and portals[-1].place.origin.distance_to(path[-1]) < 1.6)
+	# One half out of sight to the right, the other behind.
+	for half in 2:
+		player.teleport(Vector3([900, 0][half], 1, [1000, 1250][half]), [-90.0, 180.0][half], 20.0)
+		await _seconds(0.3)
+		_tap(KEY_8)
+		await _seconds(0.5)
+		_check("portal pair in hand", player.get_slot() == 5)
+		_mouse(true)
+		await _seconds(0.2)
+		if half == 0:
+			await _save("portal_grenade_preview")
+		var path := player.get_throw_preview()
+		_mouse(false)
+		var waited := 0.0
+		while player.get_portals().size() <= half and waited < 7.0:
+			await _seconds(0.1)
+			waited += 0.1
+		var portals := player.get_portals()
+		_check("half %d opens (%.1f s)" % [half + 1, waited], portals.size() == half + 1 and portals[-1].thrown and portals[-1].open == (half == 1))
+		_check("where the line showed", path.size() > 10 and portals[-1].place.origin.distance_to(path[-1]) < 1.6)
 	await _seconds(0.4)
 	await _save("portal_grenade_open")
 
@@ -607,6 +610,13 @@ func _join() -> void:
 	menu._join(address, OS.get_environment("OFFANGLE_PASSWORD"))
 	await _online_starts()
 	await _seconds(2.0)
+	# Nobody can move while the teams still shop.
+	for i in 200:
+		if player.get_round().get("phase", "live") == "live":
+			break
+		await _seconds(0.1)
+	_tap(KEY_2)
+	await _seconds(0.6)
 	var fastest := 0.0
 	_key(KEY_W, true)
 	for i in 30:
@@ -614,11 +624,11 @@ func _join() -> void:
 		fastest = maxf(fastest, player.get_speed())
 	_key(KEY_W, false)
 	# Running along a wall is a little faster, as in Counter-Strike.
-	_check("walks at full speed (%.1f)" % fastest, fastest > 214.0 and fastest < 235.0)
+	_check("walks at full speed (%.1f)" % fastest, fastest > 238.0 and fastest < 262.0)
 	var instant := 0
 	var clicks := 0
 	for i in 90:
-		await _seconds(0.12)
+		await _seconds(0.17)
 		if not player.get_fighters()[0].alive or player.get_ammo() == 0 or player.get_reload_progress() >= 0.0:
 			continue
 		clicks += 1

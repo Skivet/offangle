@@ -38,9 +38,10 @@ All keys can be changed under Settings.
 | WASD, mouse, Space | Move, look, jump |
 | Shift | Sprint: faster and louder, and only forward |
 | Ctrl / C | Duck / walk silently |
+| Ctrl while sprinting | Slide: a fast, loud second. Jump out of it to keep the speed |
 | Left click / R | Fire / reload |
 | 1–4 | Main gun, pistol, knife, portal gun |
-| 5–8 | Smoke, flash, blast, portal grenade |
+| 5–8 | Smoke, flash, blast, portal pair |
 | B, then 1–8 | Buy before a round, or pick a gun |
 | Wheel, Q | Next weapon, previous one |
 | Guns: right click | Aim down the sights: steadier, but slower |
@@ -63,7 +64,7 @@ All keys can be changed under Settings.
   end counts as another one. Other modes have no limit.
 - In competitive bomb rounds, everything but the pistol and the knife costs
   points: SMG 1300, rifle 2700, marksman rifle 3200, portal gun 4750, smoke 300,
-  flash 200, blast 300, portal grenade 1000. You start each half with 800, and
+  flash 200, blast 300, portal pair 1500. You start each half with 800, and
   whoever survives keeps their things.
 - A won round pays 3250, a lost one 1400 and more after several in a row. Kills
   pay 300, with the SMG 600, the marksman rifle 200 and the knife 1500. Planting
@@ -71,10 +72,11 @@ All keys can be changed under Settings.
 - In casual bomb rounds and everywhere else, guns are free to pick.
 - Blasts destroy every portal they reach, yours too. It doesn't matter whose it
   is. Someone standing in it keeps it open until they step out.
-- A portal grenade opens your orange portal on the first surface where one fits,
-  also where the gun can't see. It bounces for 0.4 seconds before it can stick.
-  Shoot the blue end yourself. Without a portal gun, a second grenade makes the
-  pair.
+- A portal pair is two grenades that belong together. Throw them whenever you
+  like: once both have landed, their violet and green portals are linked. The
+  portal gun's blue and orange pair is separate. They stick to the first surface
+  where a portal fits, also where the gun can't see, and bounce for 0.4 seconds
+  before that. Where nothing fits, the half comes back to your hand.
 - The same throw always lands in the same place.
 - Smoke fills the space it lands in, up to a fixed volume. It hides you from
   bots exactly where it looks thick. Blasts push it aside for a moment.

@@ -413,11 +413,13 @@ fn casual_rounds_give_a_free_pick() {
 }
 
 #[test]
-fn two_portal_grenades_make_a_pair_without_the_gun() {
+fn one_portal_grenade_makes_a_pair() {
     let mut duel = Duel::new();
     duel.game.fighters[YOU].points = 2500;
-    assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 1500);
-    assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 500);
+    assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 1000);
+    assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 2500);
+    assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 1000);
+    assert_eq!(duel.game.fighters[YOU].grenades, [0, 0, 0, 2]);
     duel.until(Phase::Live);
     for (n, yaw) in [(1, 0.0_f32), (2, 90.0)] {
         duel.act(YOU, Act::Switch(Slot::Grenade(Kind::Portal)));
@@ -437,7 +439,7 @@ fn two_portal_grenades_make_a_pair_without_the_gun() {
         for _ in 0..(3.0 / TICK) as usize {
             duel.act(YOU, Act::Call(0));
         }
-        let open = duel.game.portals[YOU].iter().flatten().count();
-        assert_eq!(open, n, "after grenade {n}");
+        let open = duel.game.portals[2 + YOU].iter().flatten().count();
+        assert_eq!(open, n, "after throw {n}");
     }
 }

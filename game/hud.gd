@@ -3,13 +3,13 @@ extends ScaledLayer
 
 const RED := Color(1.0, 0.35, 0.3)
 const COLUMNS := 6
-const GOLD := Color(1.0, 0.8, 0.3)
 
 @onready var player: Player = $"../Player"
 @onready var camera: Camera3D = $"../Player/Camera"
 
 var stats := label(17)
 var health := label(44)
+var health_bar := Control.new()
 var ammo := label(44)
 var clock := label(30)
 var message := label(34)
@@ -25,7 +25,7 @@ var radar := Control.new()
 var names := Control.new()
 var work_bar := ProgressBar.new()
 var shop := PanelContainer.new()
-var points := label(24, GOLD)
+var points := label(24, ACCENT)
 var last_points := -1
 var earned := 0
 var earned_for := 0.0
@@ -63,7 +63,9 @@ func _ready() -> void:
 	work_bar.add_theme_stylebox_override("fill", box(Color(1.0, 0.62, 0.2), 4))
 	_place(work_bar, Control.PRESET_CENTER, Vector2(-160, 90), Vector2(320, 12))
 	_place(stats, Control.PRESET_TOP_LEFT, Vector2(20, 14))
-	_place(health, Control.PRESET_BOTTOM_LEFT, Vector2(32, -84))
+	_place(health, Control.PRESET_BOTTOM_LEFT, Vector2(32, -104))
+	_place(health_bar, Control.PRESET_BOTTOM_LEFT, Vector2(36, -42), Vector2(280, 12))
+	health_bar.draw.connect(_draw_health)
 	_place(ammo, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -84), Vector2(300, 60))
 	ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -340), Vector2(300, 240))
@@ -75,7 +77,7 @@ func _ready() -> void:
 	_place(feed, Control.PRESET_TOP_RIGHT, Vector2(-520, 20), Vector2(500, 0))
 	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	board.add_theme_stylebox_override("panel", box(Color(0.05, 0.06, 0.08, 0.88), 24, 10))
+	board.add_theme_stylebox_override("panel", frame())
 	board_rows.columns = COLUMNS
 	board_rows.add_theme_constant_override("h_separation", 40)
 	board_rows.add_theme_constant_override("v_separation", 8)
@@ -86,7 +88,7 @@ func _ready() -> void:
 	shop.set_script(preload("res://shop.gd"))
 	root.add_child(shop)
 	shop.setup(player)
-	_place(points, Control.PRESET_BOTTOM_LEFT, Vector2(32, -120))
+	_place(points, Control.PRESET_BOTTOM_LEFT, Vector2(32, -142))
 
 	ring_sound.stream = load("res://sounds/ring.wav")
 	ring_sound.volume_db = -12.0
@@ -134,6 +136,7 @@ func _process(delta: float) -> void:
 			stats.text += "\nping %d ms\nothers shown %d ms late\n%d%% lost" % [
 				roundi(line.ping), maxi(roundi(line.view_delay), 0), roundi(line.lost * 100.0)]
 	health.text = "%d" % ceili(you.health)
+	health_bar.queue_redraw()
 	health.modulate = RED if you.health <= 30.0 else Color.WHITE
 	ammo.text = "reloading" if player.get_reload_progress() >= 0.0 else "%d / %d" % [player.get_ammo(), player.get_magazine()]
 	ammo.modulate = RED if player.get_ammo() <= player.get_magazine() / 6 else Color.WHITE
@@ -174,6 +177,18 @@ func _process(delta: float) -> void:
 		_fill_board(fighters)
 
 	_track_damage(you, delta)
+
+
+## Four slanted parts, 25 health each.
+func _draw_health() -> void:
+	var left: float = player.get_fighters()[0].health / 25.0
+	var part := Vector2(health_bar.size.x / 4.0 - 4.0, health_bar.size.y)
+	for i in 4:
+		for fill: Array in [[1.0, Color(0.04, 0.05, 0.10, 0.6)], [clampf(left - i, 0.0, 1.0), RED if left <= 1.2 else Color(0.88, 0.95, 1.0)]]:
+			var at := Vector2(i * (part.x + 4.0), 0)
+			var wide: float = part.x * fill[0]
+			if wide > 0.5:
+				health_bar.draw_colored_polygon(PackedVector2Array([at + Vector2(3, 0), at + Vector2(3 + wide, 0), at + Vector2(wide - 1, part.y), at + Vector2(-1, part.y)]), fill[1])
 
 
 func _time(seconds: float) -> String:
@@ -244,7 +259,7 @@ func _show_slots() -> void:
 		var count := "" if left < 0 else "  ×%d" % left
 		if player.carries(i):
 			var held := "▸ " if player.get_slot() == i else ""
-			lines.append("%s%s%s   %s" % [held, [["Rifle", "SMG", "Marksman rifle"][maxi(main, 0)], "Portal gun", "Smoke", "Flash", "Blast", "Portal grenade", "Knife", "Pistol"][i], count,
+			lines.append("%s%s%s   %s" % [held, [["Rifle", "SMG", "Marksman rifle"][maxi(main, 0)], "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol"][i], count,
 				Settings.bind_name("slot_%d" % (i + 1))])
 	slots.text = "\n".join(lines)
 	var playing: bool = player.get_watched() == 0 and player.get_fighters()[0].alive
@@ -310,7 +325,7 @@ func _add_kill(fighters: Array, killer: int, victim: int, part: String) -> void:
 			"%s  %s  %s" % [fighters[killer].name, how, fighters[victim].name]
 	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	if killer == 0:
-		line.modulate = GOLD
+		line.modulate = ACCENT
 	elif victim == 0:
 		line.modulate = RED
 	feed.add_child(line)
@@ -349,7 +364,7 @@ func _fill_board(fighters: Array) -> void:
 
 func _team_color(index: int, fighter: Dictionary) -> Color:
 	if index == 0:
-		return GOLD
+		return ACCENT
 	if player.get_round().is_empty():
 		return Color.WHITE
 	return Color(0.6, 0.8, 1.0) if fighter.friend else Color(1.0, 0.6, 0.55)

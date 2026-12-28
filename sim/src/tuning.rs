@@ -63,6 +63,14 @@ adjustable! {
     walk_scale = 0.52, 0.1, 1.0;
     sprint_scale = 1.3, 1.0, 2.0;
     duck_scale = 0.34, 0.1, 1.0;
+    /// Ducking while sprinting starts a slide at this share of running speed,
+    /// which then falls by so many units per second.
+    slide_scale = 1.7, 1.0, 3.0;
+    slide_drag = 190.0, 20.0, 1000.0;
+    /// How fast keys can bend a slide.
+    slide_steer = 260.0, 0.0, 1000.0;
+    /// Seconds before the next slide gets a push again.
+    slide_wait = 2.0, 0.0, 10.0;
     /// How fast the eyes move between standing and ducking.
     duck_eye_speed = 180.0, 50.0, 1000.0;
     /// Shots per minute.

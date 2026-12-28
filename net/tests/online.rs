@@ -637,7 +637,7 @@ fn other_versions_are_turned_away() {
     assert!(refused && server.players() == 0);
 }
 
-/// Two portals, one by gun and one by grenade, thrown over a bad line.
+/// Both halves of a portal pair, thrown at different times over a bad line.
 #[test]
 fn portal_grenades_work_online() {
     let mut net = Net::new(DUEL, vec![person(0, FAR, 240.0), person(1, FAR, 144.0)]);
@@ -646,22 +646,30 @@ fn portal_grenades_work_online() {
     me.client
         .switch_to(Slot::Grenade(sim::grenade::Kind::Portal));
     net.wait(0.7);
-    net.people[0].client.press_trigger();
-    net.wait(0.1);
-    net.people[0].client.release_trigger();
-    net.wait(4.0);
     let seat = net.seat_of(0);
-    let there = net.server.game.portals[seat][1].expect("open on the server");
-    let mine = net.people[0].screen.as_ref().unwrap().portals[YOU][1].expect("seen by me");
-    assert_eq!(there.center, mine.center);
-    assert_eq!(net.server.game.fighters[seat].grenades[3], 0);
-    assert!(net.people[0].screen.as_ref().unwrap().flying.is_empty());
-    let theirs = &net.people[1].screen.as_ref().unwrap().portals;
-    assert!(
-        theirs
-            .iter()
-            .any(|pair| pair[1].is_some_and(|p| p.center == there.center))
-    );
+    // The pairs of all grenades follow those of all portal guns.
+    let count = net.server.game.fighters.len();
+    for half in 0..2 {
+        net.people[0].client.press_trigger();
+        net.wait(0.1);
+        net.people[0].client.release_trigger();
+        net.wait(4.0);
+        let there = net.server.game.portals[count + seat][half].expect("open on the server");
+        let my_screen = net.people[0].screen.as_ref().unwrap();
+        let mine = my_screen.portals[count + YOU][half].expect("seen by me");
+        assert_eq!(there.center, mine.center);
+        assert!(my_screen.flying.is_empty());
+        let left = net.server.game.fighters[seat].grenades[3];
+        assert_eq!(left as usize, 1 - half);
+        let theirs = &net.people[1].screen.as_ref().unwrap().portals[count..];
+        assert!(
+            theirs
+                .iter()
+                .any(|pair| pair[half].is_some_and(|p| p.center == there.center))
+        );
+        // The other half goes somewhere else.
+        net.people[0].client.aim.yaw += 0.6;
+    }
 }
 
 #[test]

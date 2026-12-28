@@ -1,6 +1,8 @@
 extends Node3D
 ## What you hold in your hands. Purely visual: it never affects where bullets go.
 
+## Draws them as if much closer to the camera, so walls don't cut into them.
+const CLIP_SCALE := 0.15
 const REST := Vector3(0.15, -0.17, -0.42)
 ## Where each gun is held: rifle, SMG, marksman rifle, pistol.
 const HELD: Array[Vector3] = [Vector3(0.14, -0.165, -0.36), Vector3(0.14, -0.165, -0.34), Vector3(0.14, -0.175, -0.34), Vector3(0.16, -0.16, -0.44)]
@@ -16,13 +18,15 @@ var flash := MeshInstance3D.new()
 var flash_light := OmniLight3D.new()
 var guns: Array[Node3D] = []
 var gun := 0
-var portal_gun := Node3D.new()
+var portal_gun: Node3D
 var knife := Node3D.new()
 var crosshair: Control
 var swing := 0.0
 var stabbing := false
 var sprint := 0.0
-var portal_light: StandardMaterial3D
+var skin := -1
+var slide := 0.0
+var slide_sound := AudioStreamPlayer.new()
 var grenades: Array[Node3D] = []
 var slot := 0
 var raise := 1.0
@@ -37,14 +41,23 @@ var last_view := Vector3.ZERO
 
 
 func _ready() -> void:
-	for number in 4:
-		var model := GunModels.build(number, _material)
+	for number in 5:
+		var model := GunModels.build(number)
 		for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(model)
 		guns.append(model)
-	_build_portal_gun()
-	_build_knife()
+	portal_gun = guns[GunModels.PORTAL]
+	slide_sound.stream = load("res://sounds/slide.wav")
+	slide_sound.volume_db = -9.0
+	add_child(slide_sound)
+	var held := GunModels.knife()
+	held.rotation = Vector3(0.35, 0.35, -0.2)
+	Style.dress_gun(held, Style.SKINS[0], CLIP_SCALE)
+	knife.add_child(held)
+	add_child(knife)
+	Settings.changed.connect(_change_skin)
+	_change_skin()
 	crosshair = get_tree().root.find_child("Crosshair", true, false)
 	player.swung.connect(_on_swung)
 	for kind in 4:
@@ -122,6 +135,12 @@ func _process(delta: float) -> void:
 	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.05 - carry * 0.04, kick * 0.055)
 	# With the sights up the view shows all recoil already, so they stay put.
 	rotation = Vector3(kick * 0.045 * hip - lowered * 0.25 - carry * 0.15, sway.x * 0.8 * hip + carry * 0.6, lowered * 0.45)
+	# Held at an angle while sliding.
+	slide = move_toward(slide, 1.0 if player.is_sliding() else 0.0, delta / 0.14)
+	rotation.z += smoothstep(0.0, 1.0, slide) * 0.42 * hip
+	position.y -= slide * 0.012 * hip
+	if player.is_sliding() != slide_sound.playing and (slide_sound.playing or slide < 0.2):
+		slide_sound.playing = player.is_sliding()
 
 	# The stock is at your shoulder then, below what you see.
 	guns[gun].get_node("Stock").visible = sights < 0.4
@@ -156,6 +175,11 @@ func _show_slot(delta: float) -> void:
 	for number in 4:
 		guns[number].visible = number == held
 	portal_gun.visible = slot == 1
+	if portal_gun.visible:
+		# It spins up with every portal.
+		portal_gun.get_node("Ring").rotation.z += delta * (0.6 + kick * 14.0)
+		portal_gun.get_node("Core").rotation.z -= delta * 0.9
+		portal_gun.get_node("Core").position.y = 0.004 + sin(Time.get_ticks_msec() * 0.0022) * 0.004
 	knife.visible = slot == 6
 	for kind in 4:
 		grenades[kind].visible = slot == kind + 2
@@ -163,8 +187,7 @@ func _show_slot(delta: float) -> void:
 	if shot[0] != portal_shots:
 		portal_shots = shot[0]
 		if portal_shots > 0:
-			portal_light.albedo_color = preload("res://portals.gd").COLORS[shot[1]]
-			portal_light.emission = portal_light.albedo_color
+			_light_portal_gun(preload("res://portals.gd").COLORS[shot[1]])
 			if slot == 1:
 				kick = 1.1
 
@@ -175,36 +198,22 @@ func _on_swung(info: Dictionary) -> void:
 		stabbing = info.stab
 
 
-func _build_knife() -> void:
-	add_child(knife)
-	var steel := _material(Color(0.78, 0.8, 0.84), 0.25)
-	steel.metallic = 0.6
-	var grip := _material(Color(0.12, 0.12, 0.13), 0.8)
-	var hand := Node3D.new()
-	hand.rotation = Vector3(0.35, 0.35, -0.2)
-	knife.add_child(hand)
-	_box(grip, Vector3(0.03, 0.036, 0.13), Vector3(0, 0, 0.05), 0.0, hand)
-	_box(grip, Vector3(0.045, 0.06, 0.012), Vector3(0, 0, -0.02), 0.0, hand)
-	_box(steel, Vector3(0.007, 0.036, 0.2), Vector3(0, 0, -0.125), 0.0, hand)
-	_box(steel, Vector3(0.006, 0.026, 0.05), Vector3(0, 0.004, -0.24), 14.0, hand)
+## Puts on the skin from the settings.
+func _change_skin() -> void:
+	if skin == Settings.values.gun_skin:
+		return
+	skin = Settings.values.gun_skin
+	for model in guns:
+		Style.dress_gun(model, Style.SKINS[skin], CLIP_SCALE)
+		for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
-func _build_portal_gun() -> void:
-	add_child(portal_gun)
-	var shell := _material(Color(0.86, 0.88, 0.9), 0.35)
-	var dark := _material(Color(0.12, 0.13, 0.15), 0.5)
-	portal_light = _material(Color(0.15, 0.55, 1.0), 0.4)
-	portal_light.emission_enabled = true
-	portal_light.emission = portal_light.albedo_color
-	portal_light.emission_energy_multiplier = 1.5
-	_box(shell, Vector3(0.11, 0.1, 0.26), Vector3(0, 0, 0.06), 0.0, portal_gun)
-	_box(dark, Vector3(0.07, 0.07, 0.22), Vector3(0, 0, -0.16), 0.0, portal_gun)
-	_box(portal_light, Vector3(0.05, 0.02, 0.2), Vector3(0, 0.055, -0.02), 0.0, portal_gun)
-	_box(portal_light, Vector3(0.04, 0.04, 0.02), Vector3(0, 0, -0.275), 0.0, portal_gun)
-	for angle in 3:
-		var claw := _box(shell, Vector3(0.018, 0.018, 0.17), Vector3.ZERO, 0.0, portal_gun)
-		var out := Vector2.from_angle(TAU * angle / 3.0 + PI / 2) * 0.065
-		claw.position = Vector3(out.x, out.y, -0.27)
+## The charge glows in the color of the portal opened last.
+func _light_portal_gun(color: Color) -> void:
+	for part: MeshInstance3D in portal_gun.find_children("*", "MeshInstance3D", true, false):
+		if part.get_meta("color", "") == "portal":
+			part.material_override.set_shader_parameter("color", color)
 
 
 func _on_shot(info: Dictionary) -> void:
@@ -216,26 +225,3 @@ func _on_shot(info: Dictionary) -> void:
 	flash.scale = Vector3(1, 1, 1.8) * randf_range(0.8, 1.25)
 	flash.show()
 	flash_light.show()
-
-
-func _material(color: Color, roughness: float) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = roughness
-	# Draw as if much closer to the camera, so walls don't cut into the gun.
-	material.use_z_clip_scale = true
-	material.z_clip_scale = 0.15
-	return material
-
-
-func _box(material: Material, size: Vector3, at: Vector3, tilt := 0.0, parent: Node3D = self) -> MeshInstance3D:
-	var part := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	part.mesh = mesh
-	part.material_override = material
-	part.position = at
-	part.rotation_degrees.x = tilt
-	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(part)
-	return part

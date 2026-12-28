@@ -2,7 +2,10 @@ extends Node3D
 ## Draws portals. An open one shows a live picture from a camera placed behind
 ## its exit, exactly as your own eye would be.
 
-const COLORS := [Color(0.15, 0.55, 1.0), Color(1.0, 0.5, 0.08)]
+## As in the shaders of the walls.
+const MAX_HOLES := 40
+## The portal gun's pair, then the grenades' pair.
+const COLORS := [Color(0.15, 0.55, 1.0), Color(1.0, 0.5, 0.08), Color(0.62, 0.30, 1.0), Color(0.22, 0.95, 0.50)]
 const HALF := Vector2(32, 56) * 0.0254
 const DEPTH := 0.3
 
@@ -18,6 +21,7 @@ const CAMERAS := 6
 @onready var player: Player = $"../Player"
 @onready var camera: Camera3D = $"../Player/Camera"
 @onready var walls: ShaderMaterial = $"../Arena".surface
+@onready var scenery: Node3D = $"../Scenery"
 
 var shown := {}
 var cameras: Array[Dictionary] = []
@@ -60,7 +64,7 @@ func _process(delta: float) -> void:
 	for portal in portals:
 		present[portal.key] = true
 		if not shown.has(portal.key):
-			shown[portal.key] = _build(COLORS[portal.end])
+			shown[portal.key] = _build(COLORS[portal.end + (2 if portal.thrown else 0)])
 		_update(shown[portal.key], portal, delta)
 	for key: int in shown.keys():
 		if not present.has(key):
@@ -92,13 +96,17 @@ func _cut_holes(portals: Array) -> void:
 	var ups := PackedVector3Array()
 	var normals := PackedVector3Array()
 	for portal: Dictionary in portals:
-		if portal.open and centers.size() < 24:
+		if portal.open and centers.size() < MAX_HOLES:
 			var place: Transform3D = portal.place
 			centers.append(place.origin)
 			rights.append(place.basis.x / HALF.x)
 			ups.append(place.basis.y / HALF.y)
 			normals.append(place.basis.z)
 	walls.set_shader_parameter("hole_count", centers.size())
+	for material: ShaderMaterial in scenery.wall_materials:
+		material.set_shader_parameter("hole_count", centers.size())
+		if centers:
+			material.set_shader_parameter("hole_center", centers)
 	if not centers.is_empty():
 		walls.set_shader_parameter("hole_center", centers)
 		walls.set_shader_parameter("hole_right", rights)

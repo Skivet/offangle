@@ -352,3 +352,90 @@ fn arena_ledges_can_be_reached_on_foot() {
     assert!(stairs.on_ground && stairs.pos.y > 127.0, "{stairs:?}");
     assert!(ramp.on_ground && ramp.pos.y > 127.0, "{ramp:?}");
 }
+
+/// Sprints for a second, then slides for as long as it lasts.
+fn slide(w: &World, sprint: bool) -> (Vec<f32>, State) {
+    let t = Tuning::default();
+    let run_up = Input {
+        forward: 1.0,
+        sprint,
+        ..Input::default()
+    };
+    let mut s = run(w, &t, standing(w), run_up, 128);
+    let mut speeds = Vec::new();
+    let low = Input {
+        duck: true,
+        ..run_up
+    };
+    for _ in 0..256 {
+        s = step(w, &t, &s, &low, TICK);
+        if !s.sliding {
+            break;
+        }
+        speeds.push(s.speed());
+    }
+    (speeds, s)
+}
+
+#[test]
+fn ducking_out_of_a_sprint_slides() {
+    let w = world(vec![]);
+    let (speeds, after) = slide(&w, true);
+    assert!((360.0..367.0).contains(&speeds[0]), "{}", speeds[0]);
+    let seconds = speeds.len() as f32 * TICK;
+    assert!((0.9..1.6).contains(&seconds), "{seconds} s");
+    assert!(speeds.windows(2).all(|w| w[1] < w[0]), "only slows down");
+    assert!(after.ducked && after.speed() < 130.0);
+    assert!(slide(&w, false).0.is_empty(), "not from a normal run");
+}
+
+#[test]
+fn slides_only_get_a_push_every_two_seconds() {
+    let w = world(vec![]);
+    let t = Tuning::default();
+    let mut s = run(&w, &t, standing(&w), Input::default(), 1);
+    let mut fastest: f32 = 0.0;
+    // Hammering the key while sprinting must not beat a single slide.
+    for i in 0..128 * 6 {
+        let input = Input {
+            forward: 1.0,
+            sprint: true,
+            duck: i % 24 < 12,
+            jump_pressed: i % 48 == 0,
+            // In circles, so the walls don't matter.
+            yaw: i as f32 * 0.02,
+            ..Input::default()
+        };
+        s = step(&w, &t, &s, &input, TICK);
+        fastest = fastest.max(s.speed());
+    }
+    assert!(fastest < t.max_speed * t.slide_scale + 25.0, "{fastest}");
+}
+
+#[test]
+fn slides_can_be_left_at_any_time() {
+    let w = world(vec![]);
+    let t = Tuning::default();
+    let sprint = Input {
+        forward: 1.0,
+        sprint: true,
+        ..Input::default()
+    };
+    let low = Input {
+        duck: true,
+        ..sprint
+    };
+    let start = run(&w, &t, standing(&w), sprint, 128);
+    let sliding = run(&w, &t, start, low, 24);
+    assert!(sliding.sliding);
+    // Standing up brings back normal running at once.
+    let up = run(&w, &t, sliding, sprint, 32);
+    assert!(!up.sliding && !up.ducked && up.speed() < 290.0);
+    // A jump carries the speed along.
+    let jump = Input {
+        jump_pressed: true,
+        ..low
+    };
+    let air = step(&w, &t, &sliding, &jump, TICK);
+    assert!(!air.on_ground && air.speed() > sliding.speed() - 5.0);
+}

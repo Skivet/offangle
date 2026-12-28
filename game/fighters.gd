@@ -1,9 +1,6 @@
 extends Node3D
 ## Draws everyone else, and plays the sounds they make.
 
-const ENEMY := Color(0.8, 0.3, 0.22)
-const FRIEND := Color(0.22, 0.45, 0.8)
-const HEAD := Color(0.95, 0.72, 0.55)
 const STEP_DISTANCE := 2.1
 const SHOTS := [preload("res://sounds/shot.wav"), preload("res://sounds/shot_smg.wav"),
 	preload("res://sounds/shot_marksman.wav"), preload("res://sounds/shot_pistol.wav")]
@@ -77,27 +74,46 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 		leg.scale.y = maxf(1.0 - now.drop / body.hip, 0.3)
 		leg.rotation.x = swing if side == 0 else -swing
 
-	body.glow *= exp(-14.0 * delta)
-	for material: StandardMaterial3D in body.materials:
-		material.emission_energy_multiplier = body.glow
-		material.albedo_color.a = 0.45 if now.protected else 1.0
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if now.protected else BaseMaterial3D.TRANSPARENCY_DISABLED
+	# Sliding: leaning back, feet first.
+	body.slide = move_toward(body.slide, 1.0 if now.sliding and now.alive else 0.0, delta / 0.12)
+	upper.rotation.x = 0.38 * body.slide
+	upper.position.z = 0.22 * body.slide
+	for side in 2:
+		body.legs[side].rotation.x = lerpf(body.legs[side].rotation.x, [1.25, 0.95][side], body.slide)
+	if now.sliding and not body.was_sliding:
+		body.slide_sound.play()
+	elif not now.sliding and body.was_sliding:
+		body.slide_sound.stop()
+	body.was_sliding = now.sliding
 
+	body.glow *= exp(-14.0 * delta)
+	for material: ShaderMaterial in body.toon:
+		material.set_shader_parameter("hit", body.glow)
+		material.set_shader_parameter("fade", 0.55 if now.protected else 0.0)
+
+	# What someone holds tells you what they are up to.
 	body.knife.visible = now.holding == 6
-	body.gun.visible = not body.knife.visible
-	var model: int = GunModels.PISTOL if now.holding == 7 or now.gun < 0 else now.gun
+	var throwing: int = now.holding - 2 if now.holding >= 2 and now.holding <= 5 else -1
+	for kind in 4:
+		body.grenades[kind].visible = kind == throwing
+	var model := -1
+	if now.holding == 1:
+		model = GunModels.PORTAL
+	elif now.holding == 7 or now.holding == 0:
+		model = GunModels.PISTOL if now.holding == 7 or now.gun < 0 else now.gun
 	if model != body.model:
 		body.model = model
-		for number in 4:
+		for number in 5:
 			body.guns[number].visible = number == model
-		body.flash.reparent(body.guns[model].get_node("Muzzle"), false)
+		if model >= 0:
+			body.flash.reparent(body.guns[model].get_node("Muzzle"), false)
 	body.knife_swing = maxf(body.knife_swing - delta / 0.25, 0.0)
 	body.knife.rotation.x = now.pitch - sin(body.knife_swing * PI) * 1.2
 	if now.loudness > 0.0 and index != 0:
 		body.since_step += moved
 		body.step_sound.max_distance = Player.get_step_range() * now.loudness
 		body.step_sound.unit_size = 5.0 * now.loudness
-		if body.since_step > STEP_DISTANCE:
+		if body.since_step > STEP_DISTANCE and not now.sliding:
 			body.since_step = 0.0
 			body.step_sound.pitch_scale = randf_range(0.85, 1.1)
 			body.step_sound.play()
@@ -140,34 +156,20 @@ func muzzle(index: int, from: Vector3) -> Vector3:
 
 func _build(index: int) -> Dictionary:
 	var info := player.get_fighters()[index]
-	var cloth := _material(FRIEND if info.friend or index == 0 else ENEMY)
-	var skin := _material(HEAD)
-	var dark := _material(Color(0.13, 0.13, 0.15))
 	var boxes := Player.get_body_boxes()
 
 	var root := Node3D.new()
 	var upper := Node3D.new()
 	root.add_child(upper)
-	for i in 2:
-		_box(upper, boxes[i][1], cloth, boxes[i][0])
-
 	var head := Node3D.new()
 	head.position = Player.get_head_center()
 	upper.add_child(head)
-	var ball := SphereMesh.new()
-	ball.radius = Player.get_head_radius()
-	ball.height = ball.radius * 2.0
-	_mesh(head, ball, skin, Vector3.ZERO)
-	# A visor shows which way they are looking.
-	_box(head, Vector3(0.2, 0.06, 0.06), dark, Vector3(0, 0.03, -0.1))
 
 	var hip: float = boxes[2][1].y
 	var legs: Array[Node3D] = []
 	for side in [-1.0, 1.0]:
 		var leg := Node3D.new()
 		leg.position = Vector3(side * boxes[2][1].x / 4.0, hip, 0)
-		var size := Vector3(boxes[2][1].x / 2.0 - 0.02, hip, boxes[2][1].z)
-		_box(leg, size, cloth, Vector3(0, -hip / 2.0, 0))
 		root.add_child(leg)
 		legs.append(leg)
 
@@ -175,18 +177,28 @@ func _build(index: int) -> Dictionary:
 	gun.position = Vector3(0.12, 1.36, -0.15)
 	upper.add_child(gun)
 	var models: Array[Node3D] = []
-	for number in 4:
-		var model := GunModels.build(number, _gun_material)
+	for number in 5:
+		var model := GunModels.build(number)
+		Style.dress_gun(model, Style.SKINS[index % Style.SKINS.size()])
 		model.position.z = -0.12
 		model.visible = number == 0
 		gun.add_child(model)
 		models.append(model)
+	var team: Color = Style.TEAMS[1 if info.friend or index == 0 else 0]
+	var toon := Style.person(upper, head, legs, gun, hip, Style.OUTFITS[index % Style.OUTFITS.size()], team)
 
-	var knife := Node3D.new()
-	knife.position = Vector3(0.2, 1.3, -0.25)
+	# In the right hand.
+	var knife := GunModels.knife()
+	Style.dress_gun(knife, Style.SKINS[0])
+	knife.position = Vector3(0.125, 1.275, -0.24)
 	upper.add_child(knife)
-	_box(knife, Vector3(0.035, 0.04, 0.12), dark, Vector3.ZERO)
-	_box(knife, Vector3(0.012, 0.045, 0.24), _material(Color(0.75, 0.78, 0.82)), Vector3(0, 0, -0.17))
+	var grenades: Array[Node3D] = []
+	for kind in 4:
+		var grenade: Node3D = preload("res://grenades.gd").model(kind)
+		grenade.position = Vector3(0.125, 1.335, -0.22) - gun.position
+		grenade.hide()
+		gun.add_child(grenade)
+		grenades.append(grenade)
 
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -201,36 +213,15 @@ func _build(index: int) -> Dictionary:
 	var knife_sound := _sound(upper, "slash", -2.0, 4.0, 2)
 	var step_sound := _sound(root, "step", -4.0, 5.0, 3)
 	step_sound.max_distance = Player.get_step_range()
+	var slide_sound := _sound(root, "slide", -4.0, 7.0, 1)
+	slide_sound.max_distance = Player.get_step_range() * 1.6
 	add_child(root)
 	return {
 		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun, "guns": models, "model": 0,
 		"knife": knife, "knife_swing": 0.0, "knife_sound": knife_sound,
-		"flash": flash, "materials": [cloth, skin], "shot_sound": shot_sound,
-		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "since_step": 0.0, "glow": 0.0,
+		"grenades": grenades, "flash": flash, "toon": toon, "shot_sound": shot_sound,
+		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "slide": 0.0, "was_sliding": false, "slide_sound": slide_sound, "since_step": 0.0, "glow": 0.0,
 	}
-
-
-func _material(color: Color) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 0.8
-	material.emission_enabled = true
-	material.emission = Color(1, 0.9, 0.8)
-	material.emission_energy_multiplier = 0.0
-	return material
-
-
-func _gun_material(color: Color, roughness: float) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = roughness
-	return material
-
-
-func _box(parent: Node3D, size: Vector3, material: Material, at: Vector3) -> MeshInstance3D:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	return _mesh(parent, mesh, material, at)
 
 
 func _mesh(parent: Node3D, mesh: Mesh, material: Material, at: Vector3) -> MeshInstance3D:

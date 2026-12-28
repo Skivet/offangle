@@ -1,11 +1,10 @@
 extends Node3D
-## Draws the practice dummies from the exact shapes that bullets hit, plus a
-## bullseye on the wall behind the spawn for spray practice.
+## Draws the practice dummies, which bullets hit like people, plus a bullseye on the wall behind the spawn for spray practice.
 
 @onready var player: Player = $"../Player"
 
 var bodies: Array[Node3D] = []
-var materials: Array[StandardMaterial3D] = []
+var materials: Array[Array] = []
 var fallen: Array[float] = []
 var glow: Array[float] = []
 var rings: Array[Node3D] = []
@@ -41,9 +40,10 @@ func _process(delta: float) -> void:
 			fallen[i] = 0.0
 		else:
 			fallen[i] = minf(fallen[i] + delta / 0.18, 1.0)
-		bodies[i].rotation.x = -fallen[i] * fallen[i] * PI / 2
+		bodies[i].rotation = Vector3(fallen[i] * fallen[i] * PI / 2, PI, 0)
 		glow[i] *= exp(-14.0 * delta)
-		materials[i].emission_energy_multiplier = glow[i]
+		for material: ShaderMaterial in materials[i]:
+			material.set_shader_parameter("hit", glow[i])
 
 
 func _on_shot(info: Dictionary) -> void:
@@ -52,24 +52,18 @@ func _on_shot(info: Dictionary) -> void:
 
 
 func _build_dummy() -> void:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.85, 0.42, 0.2)
-	material.roughness = 0.8
-	material.emission_enabled = true
-	material.emission = Color(1, 0.9, 0.8)
-	material.emission_energy_multiplier = 0.0
-	var head_material := material.duplicate()
-	head_material.albedo_color = Color(0.95, 0.75, 0.3)
-
 	var body := Node3D.new()
-	for shape in Player.get_body_boxes():
-		var mesh := BoxMesh.new()
-		mesh.size = shape[1]
-		_add_part(body, mesh, material, shape[0])
-	var head := SphereMesh.new()
-	head.radius = Player.get_head_radius()
-	head.height = head.radius * 2.0
-	_add_part(body, head, head_material, Player.get_head_center())
+	var head := Node3D.new()
+	head.position = Player.get_head_center()
+	body.add_child(head)
+	var box: Vector3 = Player.get_body_boxes()[2][1]
+	var legs: Array[Node3D] = []
+	for side: float in [-1.0, 1.0]:
+		var leg := Node3D.new()
+		leg.position = Vector3(side * box.x / 4.0, box.y, 0)
+		body.add_child(leg)
+		legs.append(leg)
+	var material := Style.person(body, head, legs, null, box.y, Style.DUMMY, Style.TEAMS[0])
 	add_child(body)
 
 	bodies.append(body)

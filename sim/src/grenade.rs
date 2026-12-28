@@ -17,8 +17,8 @@ const BOUNCE: f32 = 0.45;
 const FUSE_SECONDS: f32 = 1.5;
 /// A portal grenade bounces until this old, so it can be banked off a wall.
 const ARM_SECONDS: f32 = 0.4;
-/// Which end of its owner's pair a portal grenade opens.
-pub const PORTAL_END: usize = 1;
+/// One portal grenade splits in two, one throw for each end.
+pub const PORTAL_THROWS: u8 = 2;
 const RADIUS: f32 = 2.0;
 const HULL: Hull = Hull {
     mins: vec3(-RADIUS, -RADIUS, -RADIUS),
@@ -49,6 +49,17 @@ pub struct Grenade {
     pub resting: bool,
     /// For portal grenades: the direction into the surface it stuck to.
     pub stuck: Option<Vec3>,
+}
+
+/// Where the pair of someone's grenades is among all portals.
+pub fn portal_pair(portals: &[Pair], owner: usize) -> usize {
+    portals.len() / 2 + owner
+}
+
+/// The end of its pair that a portal grenade opens: the one still missing.
+pub fn portal_end(portals: &[Pair], pair: usize) -> usize {
+    let missing = |pair: &Pair| pair.iter().position(Option::is_none);
+    portals.get(pair).and_then(missing).unwrap_or(0)
 }
 
 impl Grenade {
@@ -88,7 +99,8 @@ impl Grenade {
         &self,
         space: Space<'a>,
     ) -> impl Iterator<Item = Portal> + Clone + use<'a> {
-        let own = (self.owner, PORTAL_END);
+        let pair = portal_pair(space.portals, self.owner);
+        let own = (pair, portal_end(space.portals, pair));
         let all = space.portals.iter().enumerate();
         all.flat_map(move |(owner, pair)| {
             let ends = pair.iter().enumerate();

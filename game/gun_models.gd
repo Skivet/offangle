@@ -6,23 +6,14 @@ const RIFLE := 0
 const SMG := 1
 const MARKSMAN := 2
 const PISTOL := 3
+const PORTAL := 4
 const SIGHT := 0.066
 const SCOPE_SIGHT := 0.088
 
-## Materials by name, in the order they are used below.
-const COLORS := {
-	"steel": Color(0.15, 0.16, 0.18), "dark": Color(0.075, 0.08, 0.09),
-	"sand": Color(0.52, 0.43, 0.31), "green": Color(0.23, 0.28, 0.2),
-	"grey": Color(0.3, 0.32, 0.35), "accent": Color(0.9, 0.42, 0.12),
-	"glass": Color(0.25, 0.35, 0.6),
-}
-const ROUGHNESS := {"steel": 0.35, "glass": 0.08, "accent": 0.6}
-
-
 ## The model with the nodes "Magazine", "Stock", "Slide" (pistol only) and
-## "Muzzle".
-## `material` turns a color and a roughness into a material.
-static func build(gun: int, material: Callable) -> Node3D:
+## "Muzzle", and for the portal gun "Ring" and "Core". Style.dress_gun gives it
+## its materials.
+static func build(gun: int) -> Node3D:
 	var model := Node3D.new()
 	var body := Builder.new()
 	var magazine := Builder.new()
@@ -36,12 +27,14 @@ static func build(gun: int, material: Callable) -> Node3D:
 			muzzle = _smg(body, magazine, stock)
 		MARKSMAN:
 			muzzle = _marksman(body, magazine)
+		PORTAL:
+			muzzle = _portal_gun(body, model)
 		_:
 			muzzle = _pistol(body, magazine, slide)
-	body.finish(model, "Body", material)
-	magazine.finish(model, "Magazine", material)
-	stock.finish(model, "Stock", material)
-	slide.finish(model, "Slide", material)
+	body.finish(model, "Body")
+	magazine.finish(model, "Magazine")
+	stock.finish(model, "Stock")
+	slide.finish(model, "Slide")
 	var end := Node3D.new()
 	end.name = "Muzzle"
 	end.position = Vector3(0, 0.008, muzzle)
@@ -141,6 +134,59 @@ static func _pistol(b: Builder, m: Builder, s: Builder) -> float:
 		s.box("dark", Vector3(0.005, SIGHT - 0.046, 0.008), Vector3(side * 0.0065, (SIGHT + 0.046) / 2.0, 0.062))
 	s.box("accent", Vector3(0.0035, SIGHT - 0.046, 0.006), Vector3(0, (SIGHT + 0.046) / 2.0, -0.105))
 	return -0.13
+
+
+## The one that everybody saves up for: white shells around a floating charge.
+static func _portal_gun(b: Builder, model: Node3D) -> float:
+	b.side("ivory", [0.21, -0.002, 0.175, 0.042, 0.03, 0.056, -0.11, 0.046, -0.15, 0.008, -0.11, -0.034, 0.03, -0.046, 0.16, -0.038], 0.068, 0.014)
+	b.side("inlay", [0.18, 0.040, 0.03, 0.066, -0.12, 0.054, -0.165, 0.010, -0.115, 0.044, 0.03, 0.054, 0.175, 0.030], 0.024, 0.004)
+	b.side("dark", [-0.10, 0.030, -0.175, 0.020, -0.175, -0.014, -0.10, -0.024], 0.044, 0.008)
+	b.side("inlay", [0.215, 0.012, 0.225, -0.002, 0.212, -0.018, 0.185, -0.022, 0.185, 0.018], 0.040, 0.007)
+	# Prongs above and below that hold the ring.
+	for turn: float in [1.0, -1.0]:
+		var outline := [-0.07, 0.040, -0.17, 0.092, -0.30, 0.100, -0.41, 0.052, -0.31, 0.080, -0.18, 0.068, -0.11, 0.022]
+		for i in outline.size() / 2:
+			outline[i * 2 + 1] = outline[i * 2 + 1] * turn + 0.004
+		b.side("ivory", outline, 0.020, 0.005)
+		var edge := [-0.13, 0.076, -0.18, 0.099, -0.30, 0.107, -0.40, 0.060, -0.30, 0.098, -0.18, 0.090]
+		for i in edge.size() / 2:
+			edge[i * 2 + 1] = edge[i * 2 + 1] * turn + 0.004
+		b.side("inlay", edge, 0.008, 0.002)
+	for i in 3:
+		for side in [-1.0, 1.0]:
+			b.side("portal", [0.10 - i * 0.045, -0.012, 0.085 - i * 0.045, 0.026, 0.073 - i * 0.045, 0.026, 0.088 - i * 0.045, -0.012], 0.004, 0.0, side * 0.0335)
+	_grip(b, "dark", 0.125, -0.036)
+	_trigger(b, 0.075, -0.034)
+	var ring := Builder.new()
+	ring.ring("inlay", 0.0, 0.070, 0.0052)
+	ring.ring("inlay", -0.075, 0.056, 0.0040)
+	for i in 3:
+		var out := Vector2.from_angle(TAU * i / 3.0) * 0.070
+		ring.box("portal", Vector3(0.012, 0.012, 0.012), Vector3(out.x, out.y, 0.0))
+	ring.finish(model, "Ring")
+	model.get_node("Ring").position = Vector3(0, 0.004, -0.225)
+	var core := Builder.new()
+	core.tube("portal", 0.024, 0.030, -0.040, 0.0)
+	core.tube("portal", 0.012, 0.052, -0.070, 0.0)
+	core.tube("dark", 0.0265, 0.004, -0.014, 0.0)
+	core.finish(model, "Core")
+	model.get_node("Core").position = Vector3(0, 0.004, -0.262)
+	return -0.40
+
+
+## A curved blade with a light in its spine, pointing along -Z.
+static func knife() -> Node3D:
+	var model := Node3D.new()
+	var b := Builder.new()
+	b.side("blade", [-0.018, -0.017, -0.018, 0.017, -0.12, 0.022, -0.20, 0.014, -0.275, -0.016, -0.20, -0.017, -0.12, -0.010], 0.008, 0.0032)
+	b.side("inlay", [-0.022, 0.006, -0.10, 0.013, -0.16, 0.009, -0.10, 0.007], 0.0088, 0.001)
+	b.side("grey", [0.0, -0.040, 0.010, -0.034, 0.002, 0.0, 0.012, 0.030, -0.004, 0.040, -0.020, 0.016, -0.020, -0.018], 0.018, 0.004)
+	b.side("dark", [0.0, -0.013, 0.0, 0.013, 0.105, 0.015, 0.112, -0.012], 0.022, 0.006)
+	for i in 5:
+		b.box("sand", Vector3(0.0235, 0.029, 0.005), Vector3(0, 0.0, 0.018 + i * 0.018))
+	b.side("grey", [0.105, -0.016, 0.105, 0.018, 0.128, 0.010, 0.128, -0.010], 0.024, 0.005)
+	b.finish(model, "Body")
+	return model
 
 
 static func _grip(b: Builder, color: String, z: float, y: float) -> void:
@@ -251,7 +297,22 @@ class Builder:
 			_facing(tool, Vector3(0, y, back), near_a, near_b, Vector3(0, 0, 1))
 			_facing(tool, Vector3(0, y, front), far_a, far_b, Vector3(0, 0, -1))
 
-	func finish(parent: Node3D, title: String, material: Callable) -> void:
+	## A ring around the line of fire.
+	func ring(color: String, z: float, radius: float, thick: float) -> void:
+		var tool := _tool(color)
+		var spot := func(i: int, j: int) -> Vector3:
+			var out := radius + cos(TAU * j / 6.0) * thick
+			return Vector3(cos(TAU * i / 28.0) * out, sin(TAU * i / 28.0) * out, z + sin(TAU * j / 6.0) * thick * 1.6)
+		for i in 28:
+			var middle := Vector3(cos(TAU * (i + 0.5) / 28.0) * radius, sin(TAU * (i + 0.5) / 28.0) * radius, z)
+			for j in 6:
+				var a: Vector3 = spot.call(i, j)
+				var c: Vector3 = spot.call(i + 1, j + 1)
+				var out := (a + c) / 2.0 - middle
+				_facing(tool, a, spot.call(i + 1, j), c, out)
+				_facing(tool, a, c, spot.call(i, j + 1), out)
+
+	func finish(parent: Node3D, title: String) -> void:
 		var node := Node3D.new()
 		node.name = title
 		parent.add_child(node)
@@ -260,5 +321,5 @@ class Builder:
 			tool.generate_normals()
 			var part := MeshInstance3D.new()
 			part.mesh = tool.commit()
-			part.material_override = material.call(COLORS[color], ROUGHNESS.get(color, 0.75))
+			part.set_meta("color", color)
 			node.add_child(part)

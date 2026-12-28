@@ -75,22 +75,18 @@ func _stripe(center: Vector3, size: Vector2, height: float) -> void:
 
 
 func _build_bomb() -> void:
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = Color(0.2, 0.19, 0.16)
+	var dark := Style.toon(Color(0.20, 0.17, 0.22), Color.BLACK)
 	lamp = StandardMaterial3D.new()
 	lamp.albedo_color = Color(0.9, 0.1, 0.05)
 	lamp.emission_enabled = true
 	lamp.emission = Color(1.0, 0.15, 0.05)
-	for part: Array in [[Vector3(0.34, 0.12, 0.22), Vector3(0, 0.06, 0), dark],
-			[Vector3(0.05, 0.05, 0.05), Vector3(0.1, 0.14, 0), lamp],
-			[Vector3(0.14, 0.03, 0.12), Vector3(-0.06, 0.13, 0), StandardMaterial3D.new()]]:
-		var mesh := BoxMesh.new()
-		mesh.size = part[0]
-		var body := MeshInstance3D.new()
-		body.mesh = mesh
-		body.position = part[1]
-		body.material_override = part[2]
-		bomb.add_child(body)
+	# A flat case in metal bands with a warning light on top.
+	var metal := Style.toon(Color(0.42, 0.45, 0.54), Color.BLACK, 0.6)
+	Style._loft(bomb, dark, [[0.0, 0.17, 0.13, 0.0], [0.10, 0.17, 0.13, 0.0], [0.12, 0.14, 0.10, 0.0]], 8)
+	for height: float in [0.0, 0.078]:
+		Style._loft(bomb, metal, [[height, 0.177, 0.137, 0.0], [height + 0.022, 0.177, 0.137, 0.0]], 8)
+	Style._loft(bomb, metal, [[0.115, 0.075, 0.075, 0.0], [0.145, 0.055, 0.055, 0.0]], 6)
+	Style._loft(bomb, lamp, [[0.12, 0.035, 0.035, 0.0], [0.20, 0.035, 0.035, 0.0], [0.215, 0.022, 0.022, 0.0]], 12)
 	add_child(bomb)
 
 
