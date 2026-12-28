@@ -1,0 +1,10 @@
+; Replaces game/offangle.gdextension in releases, where the libraries for all
+; systems lie in game/bin.
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.7
+
+[libraries]
+linux.release.x86_64 = "res://bin/libbridge.so"
+windows.release.x86_64 = "res://bin/bridge.dll"
+macos.release = "res://bin/libbridge.dylib"

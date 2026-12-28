@@ -37,6 +37,23 @@ func _ready() -> void:
 	_apply_settings()
 	player.start_practice()
 	open()
+	if "--start-check" in OS.get_cmdline_user_args():
+		_start_check()
+
+
+## Opens a server, joins it and plays for a moment, to test a finished package.
+func _start_check() -> void:
+	player.host_address = "127.0.0.1"
+	_host()
+	var waited := 0.0
+	while not online and waited < 5.0:
+		await get_tree().create_timer(0.1).timeout
+		waited += 0.1
+	await get_tree().create_timer(0.5).timeout
+	var fine := online and player.get_fighters().size() > 1
+	print("start check: %s" % ("ok" if fine else "failed"))
+	_leave()
+	get_tree().quit(0 if fine else 1)
 
 
 func open() -> void:
@@ -148,6 +165,9 @@ func _fill_side() -> void:
 	side.add_child(_button("Settings", _show_settings))
 	_space(side, 26)
 	side.add_child(_button("Quit", func() -> void: get_tree().quit()))
+	var version := label(16, Color(1, 1, 1, 0.45))
+	version.text = "Version %s" % ProjectSettings.get_setting("application/config/version")
+	side.add_child(version)
 
 
 func _show_rounds() -> void:

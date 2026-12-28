@@ -3,6 +3,11 @@
 Shooter chess: Counter-Strike-style rounds with portals, thinking smoke and
 team plans. Fluid gunplay and movement come before everything else.
 
+## Download
+
+Ready-made versions for Linux, Windows and Mac are under *Releases* on GitHub,
+with instructions. To build it yourself, read on.
+
 ## Play
 
 Needs Rust and Godot 4.8.
@@ -126,3 +131,15 @@ those. `join` needs a running server: `join address=127.0.0.1`.
 
 Godot 4.8 occasionally hangs while exiting on Wayland, even with an empty
 project. If a finished run doesn't close, kill the process.
+
+## Release
+
+Set `config/version` in `game/project.godot`, commit, then tag it:
+
+```sh
+git tag v0.1.0 && git push github v0.1.0
+```
+
+`.github/workflows/build.yml` tests and packs the game for all three systems and
+starts each package once before publishing it. Versions below 1.0 are marked as
+pre-releases.

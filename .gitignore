@@ -4,3 +4,9 @@ target/
 # Godot
 .godot/
 *.tmp
+
+# Made by release/export.sh
+game/bin/
+dist/
+out/
+run/
