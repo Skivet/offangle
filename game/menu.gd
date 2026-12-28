@@ -203,14 +203,7 @@ func _mark_side() -> void:
 
 func _fill_side() -> void:
 	_clear(side)
-	var name := title(58)
-	name.text = "OFFANGLE"
-	side.add_child(name)
-	var line := ColorRect.new()
-	line.color = ACCENT
-	line.custom_minimum_size = Vector2(56, 4)
-	line.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	side.add_child(line)
+	side.add_child(Logo.new(54))
 	_space(side, 34)
 	if was_over:
 		side.add_child(_button("Play again", func() -> void: play(restart), true))
