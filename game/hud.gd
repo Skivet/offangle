@@ -222,7 +222,7 @@ func _show_deathmatch(fighters: Array, left: float) -> void:
 ## a style, a text in which @action stands for the key to press, and maybe a
 ## color.
 func _say(place: VBoxContainer, lines: Array) -> void:
-	var known := str(lines)
+	var known := str(lines) + str(Pad.active)
 	if place.get_meta("said", "") == known:
 		return
 	place.set_meta("said", known)
@@ -237,7 +237,7 @@ func _say(place: VBoxContainer, lines: Array) -> void:
 		row.add_theme_constant_override("separation", 8)
 		for word: String in line[1].split("|"):
 			if word.begins_with("@"):
-				row.add_child(key_cap(Settings.bind_name(word.trim_prefix("@")), 17))
+				row.add_child(key_cap(Settings.hint(word.trim_prefix("@")), 17))
 				continue
 			var text := label({"#title": 44, "#line": 24, "#small": 18}[line[0]], color if line[0] != "#small" else Color(0.86, 0.89, 0.97), FONT if line[0] == "#title" else STRONG)
 			text.text = word
@@ -422,7 +422,8 @@ func _show_slots() -> void:
 		row.name.text = STRIP_NAMES[slot] if slot else MAIN_NAMES[main]
 		var left: int = grenades[slot - 2] if slot >= 2 and slot < 6 else player.get_portals_left() if slot == 1 else -1
 		row.count.text = "" if left < 0 else "×%d" % left
-		row.key.text = Settings.bind_name("slot_%d" % (slot + 1))
+		row.key.text = Settings.hint("slot_%d" % (slot + 1))
+		row.key.get_parent().visible = row.key.text != ""
 	var playing: bool = player.get_watched() == 0 and player.get_fighters()[0].alive
 	var shoots := player.get_gun() >= 0 and playing
 	ammo.visible = shoots

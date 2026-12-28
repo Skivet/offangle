@@ -36,5 +36,5 @@ func _select(index: int) -> void:
 			style.content_margin_left = 14
 			style.content_margin_right = 14
 			buttons[i].add_theme_stylebox_override(state, style)
-		for state: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+		for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			buttons[i].add_theme_color_override(state, Color(0.06, 0.07, 0.04) if on else Color(0.82, 0.86, 0.95))

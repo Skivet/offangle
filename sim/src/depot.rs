@@ -79,7 +79,9 @@ pub fn depot() -> Level {
     let world = world();
     // Finding the throws takes a moment, and they never change.
     static LINEUPS: OnceLock<Vec<Lineup>> = OnceLock::new();
-    let mut lineups = LINEUPS.get_or_init(|| find_lineups(&world)).clone();
+    let mut lineups = LINEUPS
+        .get_or_init(|| find_lineups(&world, throws()))
+        .clone();
     let halves = lineups.split_off(lineups.len() - 6);
     let links = halves.chunks(2).map(|two| [two[0], two[1]]).collect();
     Level {
@@ -111,7 +113,7 @@ fn bases() -> [Vec<Spawn>; 2] {
     [row(1300.0, 0.0), row(-1300.0, std::f32::consts::PI)]
 }
 
-fn holds(all: &[([f32; 3], [f32; 3])]) -> Vec<Hold> {
+pub(crate) fn holds(all: &[([f32; 3], [f32; 3])]) -> Vec<Hold> {
     all.iter()
         .map(|&(pos, look)| Hold {
             pos: pos.into(),
@@ -255,11 +257,12 @@ fn world() -> World {
     World { brushes }
 }
 
-fn find_lineups(world: &World) -> Vec<Lineup> {
+/// Name, site, for attackers, kind, from (x, z), to.
+pub(crate) type Wanted = (&'static str, usize, bool, Kind, [f32; 2], [f32; 3]);
+
+fn throws() -> Vec<Wanted> {
     use Kind::{Flash, Portal, Smoke};
-    // Name, site, for attackers, kind, from (x, z), to.
-    type Wanted = (&'static str, usize, bool, Kind, [f32; 2], [f32; 3]);
-    let wanted: [Wanted; 15] = [
+    vec![
         (
             "A: defenders' door",
             0,
@@ -381,13 +384,17 @@ fn find_lineups(world: &World) -> Vec<Lineup> {
             [-1080.0, -880.0],
             [-700.0, 60.0, -860.0],
         ),
-    ];
+    ]
+}
+
+/// Works out how to throw each of them.
+pub(crate) fn find_lineups(world: &World, wanted: Vec<Wanted>) -> Vec<Lineup> {
     std::thread::scope(|scope| {
         let searches: Vec<_> = wanted
             .into_iter()
             .map(|(name, site, attack, kind, from, to)| {
                 scope.spawn(move || {
-                    let from = vec3(from[0], 0.05, from[1]);
+                    let from = on_ground(world, from);
                     let (aim, strength, lands) = find_throw(world, kind, from, to.into());
                     Lineup {
                         name,
@@ -407,6 +414,17 @@ fn find_lineups(world: &World) -> Vec<Lineup> {
             .map(|s| s.join().expect("search finishes"));
         found.collect()
     })
+}
+
+/// The highest place to stand on at a spot.
+fn on_ground(world: &World, at: [f32; 2]) -> Vec3 {
+    let point = crate::Hull {
+        mins: vec3(-16.0, 0.0, -16.0),
+        maxs: vec3(16.0, 1.0, 16.0),
+    };
+    let top = vec3(at[0], 220.0, at[1]);
+    let down = world.trace(top, top.with_y(-1.0), point);
+    down.end.with_y(down.end.y.max(0.0) + 0.05)
 }
 
 /// Tries throws until one goes off as close to `target` as possible.

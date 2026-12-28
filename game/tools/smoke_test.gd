@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns, "shop": _shop, "menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns, "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -63,6 +63,192 @@ func _movement() -> void:
 	_check("space jumps", not player.is_on_ground())
 	_key(KEY_SPACE, false)
 	await _seconds(0.7)
+
+
+## A made-up controller.
+func _pad(code: int, pressed: bool) -> void:
+	if code >= 100:
+		# Triggers move through many values.
+		for part: float in ([0.1, 0.4, 0.7, 1.0] if pressed else [0.8, 0.3, 0.0]):
+			_stick(code - 100, part)
+		return
+	var event := InputEventJoypadButton.new()
+	event.device = 7
+	event.button_index = code as JoyButton
+	event.pressed = pressed
+	Input.parse_input_event(event)
+
+
+func _stick(axis: int, value: float, device := 7) -> void:
+	var event := InputEventJoypadMotion.new()
+	event.device = device
+	event.axis = axis as JoyAxis
+	event.axis_value = value
+	Input.parse_input_event(event)
+
+
+func _pad_tap(code: int) -> void:
+	_pad(code, true)
+	_pad(code, false)
+	await _seconds(0.08)
+
+
+func _controller() -> void:
+	var pad := root.get_node("Pad")
+	var settings := root.get_node("Settings")
+	pad.trusted = [7] as Array[int]
+	menu.open()
+	_stick(JOY_AXIS_LEFT_Y, 1.0, 6)
+	await _seconds(0.2)
+	_check("unknown controllers are ignored", not pad.active)
+	# From the menu into a game, with the controller only.
+	await _pad_tap(JOY_BUTTON_A)
+	_check("the first press marks a place", pad.active and pad.outline.visible and not menu.page.visible)
+	while pad._focus().text != "Bomb rounds":
+		await _pad_tap(JOY_BUTTON_DPAD_DOWN)
+	await _pad_tap(JOY_BUTTON_A)
+	_check("opens a page and goes there", menu.page.visible and menu.page.is_ancestor_of(pad._focus()))
+	await _save("controller_menu")
+	await _pad_tap(JOY_BUTTON_B)
+	_check("goes back to where it was", not menu.page.visible and pad._focus().text == "Bomb rounds")
+	menu._show_settings("Keys")
+	await _pad_tap(JOY_BUTTON_RIGHT_SHOULDER)
+	_check("shoulder buttons turn the settings' pages", menu.tab == "Controller")
+	await _save("controller_settings")
+	menu._show_settings("Buttons")
+	await _seconds(0.1)
+	var page: Control = menu.page
+	_check("all buttons fit on the screen", page.position.y + page.size.y <= menu.root.size.y)
+	await _save("controller_buttons")
+	menu._show_settings("Controller")
+	for i in 40:
+		if pad._focus() is HSlider:
+			break
+		await _pad_tap(JOY_BUTTON_DPAD_DOWN)
+	var speed: float = settings.values.pad_speed
+	await _pad_tap(JOY_BUTTON_DPAD_RIGHT)
+	_check("sliders move (%.0f to %.0f)" % [speed, settings.values.pad_speed], settings.values.pad_speed > speed)
+	settings.put("pad_speed", speed)
+	menu.binding = "portal_a"
+	menu.binding_pad = true
+	_pad(JOY_BUTTON_LEFT_SHOULDER, true)
+	_pad(JOY_BUTTON_LEFT_SHOULDER, false)
+	_check("buttons can be changed", settings.pad_binds.portal_a == JOY_BUTTON_LEFT_SHOULDER and settings.pad_binds.previous_weapon == -1)
+	settings.pad_binds = settings.PAD.duplicate()
+
+	menu.play(player.start_practice)
+	await _seconds(0.3)
+	_stick(JOY_AXIS_LEFT_Y, -1.0)
+	await _seconds(0.8)
+	_check("the stick runs as fast as W (%.1f)" % player.get_speed(), absf(player.get_speed() - 215.0) < 0.5)
+	await _pad_tap(JOY_BUTTON_LEFT_STICK)
+	await _seconds(0.5)
+	_check("clicking it sprints (%.1f)" % player.get_speed(), player.get_speed() > 230.0)
+	_stick(JOY_AXIS_LEFT_Y, -0.4)
+	await _seconds(0.7)
+	var walking := player.get_speed()
+	_check("a small tilt walks (%.1f)" % walking, walking > 60.0 and walking < 150.0)
+	_stick(JOY_AXIS_LEFT_Y, -0.05)
+	await _seconds(0.5)
+	_check("the dead zone stands still (%.1f)" % player.get_speed(), player.get_speed() < 0.5)
+	await _pad_tap(JOY_BUTTON_B)
+	await _seconds(0.3)
+	_check("duck stays on", Input.is_action_pressed("duck"))
+	_pad(JOY_BUTTON_A, true)
+	await _seconds(0.15)
+	_check("jumping ends it", not player.is_on_ground() and not Input.is_action_pressed("duck"))
+	_pad(JOY_BUTTON_A, false)
+	await _seconds(0.8)
+
+	player.teleport(Vector3(-40, 1, 380), 0.0, 0.0)
+	await _seconds(0.2)
+	var before := camera.rotation.y
+	var start := Time.get_ticks_usec()
+	_stick(JOY_AXIS_RIGHT_X, 1.0)
+	await _seconds(0.3)
+	_stick(JOY_AXIS_RIGHT_X, 0.0)
+	var passed := (Time.get_ticks_usec() - start) / 1000000.0
+	await _frames(2)
+	var rate := -rad_to_deg(angle_difference(before, camera.rotation.y)) / passed
+	_check("the view turns at the chosen speed (%.0f of %.0f)" % [rate, speed], absf(rate - speed) < speed * 0.08)
+	before = camera.rotation.x
+	_stick(JOY_AXIS_RIGHT_Y, -0.8)
+	await _seconds(0.1)
+	_stick(JOY_AXIS_RIGHT_Y, 0.0)
+	await _frames(2)
+	_check("pushing it forward looks up", camera.rotation.x > before + 0.02)
+	shots.clear()
+	_pad(105, true)
+	await _seconds(0.05)
+	_pad(105, false)
+	await _seconds(0.4)
+	_check("one pull of the trigger is one bullet (%d)" % shots.size(), shots.size() == 1)
+	_pad(104, true)
+	await _seconds(0.5)
+	_check("the other one raises the sights", player.get_sights() > 0.95)
+	_pad(104, false)
+	var ammo := player.get_ammo()
+	await _pad_tap(JOY_BUTTON_X)
+	_check("reloads (%d left)" % ammo, player.get_reload_progress() >= 0.0)
+	var slot := player.get_slot()
+	await _pad_tap(JOY_BUTTON_RIGHT_SHOULDER)
+	_check("changes weapons", player.get_slot() != slot)
+	_stick(JOY_AXIS_LEFT_Y, -1.0)
+	_pad(105, true)
+	await _pad_tap(JOY_BUTTON_START)
+	_check("opens the menu and lets go of everything", menu.root.visible and not Input.is_action_pressed("fire"))
+	_stick(JOY_AXIS_LEFT_Y, 0.0)
+	_pad(105, false)
+	await _pad_tap(JOY_BUTTON_START)
+	_check("and closes it", not menu.root.visible)
+
+	menu.play(player.start_rounds.bind(5, 4, true, false))
+	await _seconds(0.8)
+	var shop: Control = get_first_node_in_group("shop")
+	_check("the shop is open", shop.visible)
+	for i in 12:
+		if shop.marked == 4:
+			break
+		await _pad_tap(JOY_BUTTON_DPAD_DOWN if shop.marked < 4 else JOY_BUTTON_DPAD_LEFT)
+	await _pad_tap(JOY_BUTTON_A)
+	_check("buys the marked thing", player.get_shop()[4].owned == 1)
+	await _save("controller_shop")
+	await _pad_tap(JOY_BUTTON_B)
+	_check("and closes without ducking", not shop.visible and not Input.is_action_pressed("duck"))
+	await _save("controller_round")
+	_key(KEY_F9, true)
+	_key(KEY_F9, false)
+	_check("the keyboard takes over again", not pad.active and settings.hint("fire") == "Left mouse")
+	pad.trusted.clear()
+
+
+func _controller_plant() -> void:
+	root.get_node("Pad").trusted = [7] as Array[int]
+	# Alone in the team, you have the bomb.
+	menu.play(player.start_rounds.bind(1, 4, false, false))
+	await _seconds(0.5)
+	while player.get_round().phase != "live":
+		await _seconds(0.1)
+	_check("attacks with the bomb", player.get_round().attacking and player.get_round().bomb_carrier == 0)
+	_pad(105, true)
+	await _seconds(0.1)
+	_pad(105, false)
+	await _pad_tap(JOY_BUTTON_X)
+	_check("X reloads out in the street", player.get_reload_progress() >= 0.0)
+	var site: Array = player.get_sites()[1]
+	var middle: Vector3 = (site[1] + site[2]) / 2.0 / 0.0254
+	player.teleport(Vector3(middle.x, 1, middle.z), 0.0, 0.0)
+	await _seconds(0.3)
+	_pad(JOY_BUTTON_X, true)
+	await _seconds(0.5)
+	await _save("controller_plant")
+	_check("and plants at a site", player.get_work().x > 0.2)
+	for i in 50:
+		if player.get_round().bomb == "planted" or not player.get_fighters()[0].alive:
+			break
+		await _seconds(0.1)
+	_check("until the bomb is down", player.get_round().bomb == "planted")
+	_pad(JOY_BUTTON_X, false)
 
 
 func _shooting() -> void:
@@ -324,6 +510,9 @@ func _guns() -> void:
 
 
 func _shop() -> void:
+	# As from the menu, where the practice range is already running.
+	menu.play(player.start_practice)
+	await _seconds(0.3)
 	menu.play(player.start_rounds.bind(5, 4, true, false))
 	var shop: Control = root.get_node("Main/Hud").shop
 	await _seconds(1.0)

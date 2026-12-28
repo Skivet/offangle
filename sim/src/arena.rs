@@ -19,6 +19,8 @@ pub enum Map {
     Practice,
     Yard,
     Depot,
+    /// A draft that servers don't offer yet.
+    Viaduct,
 }
 
 impl Map {
@@ -27,6 +29,7 @@ impl Map {
             Map::Practice => practice(),
             Map::Yard => yard(),
             Map::Depot => crate::depot::depot(),
+            Map::Viaduct => crate::viaduct::viaduct(),
         }
     }
 }

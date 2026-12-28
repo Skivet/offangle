@@ -26,6 +26,7 @@ pub mod shop;
 pub mod tactics;
 pub mod target;
 pub mod tuning;
+pub mod viaduct;
 pub mod world;
 
 pub use arena::{Level, Map};

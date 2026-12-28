@@ -119,7 +119,18 @@ impl Client {
         seed: u64,
         watch: bool,
     ) -> Self {
-        let level = Map::Depot.load();
+        Self::bomb_rounds_on(Map::Depot, team_size, first_to, competitive, seed, watch)
+    }
+
+    pub fn bomb_rounds_on(
+        map: Map,
+        team_size: usize,
+        first_to: u32,
+        competitive: bool,
+        seed: u64,
+        watch: bool,
+    ) -> Self {
+        let level = map.load();
         let game = Game::bomb_rounds(&level, team_size, first_to, competitive);
         Self::with_bots(level, game, seed, watch)
     }

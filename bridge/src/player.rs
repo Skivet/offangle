@@ -16,7 +16,7 @@ use sim::mark::MARK_SECONDS;
 use sim::portal::Portal;
 use sim::rounds::{BOMB_SECONDS, Bomb, Phase, Reason};
 use sim::shop::Item;
-use sim::{BotSkill, Client, Game, Keys, Shot, State, Tuning, body, bot};
+use sim::{BotSkill, Client, Game, Keys, Map, Shot, State, Tuning, body, bot};
 
 /// Degrees turned per mouse count at sensitivity 1, as in Counter-Strike.
 const DEGREES_PER_COUNT: f32 = 0.022;
@@ -51,6 +51,19 @@ struct Player {
     #[var]
     #[init(val = 1.0)]
     sights_sensitivity: f32,
+    /// Where a controller's left stick points, right and forward, and whether
+    /// it is tilted so little that you walk silently.
+    #[var]
+    pad_move: Vector2,
+    #[var]
+    pad_walk: bool,
+    /// How fast its right stick turns the view, right and up, in degrees per
+    /// second, and the share of that left with the sights fully up.
+    #[var]
+    pad_turn: Vector2,
+    #[var]
+    #[init(val = 1.0)]
+    pad_sights: f32,
     /// While paused, input is ignored, and time stands still unless others are
     /// playing too.
     #[var]
@@ -64,6 +77,7 @@ struct Player {
     /// Whose last knife hit was already reported.
     knife_hits: u32,
     skin: u8,
+    draft_map: bool,
 
     /// Which network an own server listens on: all, unless a test says otherwise.
     #[var]
@@ -124,8 +138,7 @@ impl INode3D for Player {
         }
         if let Ok(motion) = event.clone().try_cast::<InputEventMouseMotion>() {
             // The same hand movement covers the same part of the screen.
-            let raised = self.sights_sensitivity / self.get_sights_zoom();
-            let zoom = 1.0 + (raised - 1.0) * self.get_sights();
+            let zoom = self.turning_share(self.sights_sensitivity);
             let turn = motion.get_screen_relative() * self.sensitivity * zoom * DEGREES_PER_COUNT;
             self.client.look(turn.x, -turn.y);
         } else if event.is_action_pressed("fire") {
@@ -168,6 +181,7 @@ impl INode3D for Player {
     }
 
     fn process(&mut self, delta: f64) {
+        self.turn_by_stick(delta as f32);
         let (now, shots, hits) = if self.online.is_some() {
             let Some(frame) = self.advance_online(delta as f32) else {
                 return;
@@ -176,7 +190,7 @@ impl INode3D for Player {
         } else if self.paused {
             return;
         } else {
-            let (now, shots) = self.client.advance(delta as f32, read_keys());
+            let (now, shots) = self.client.advance(delta as f32, self.read_keys());
             let hits = shots.iter().filter_map(|s| Some((s.shooter, s.hit?)));
             let hits = hits.collect();
             (now, shots, hits)
@@ -254,13 +268,25 @@ impl Player {
         let seed = godot::classes::Time::singleton().get_ticks_usec();
         let size = team_size.clamp(1, 5) as usize;
         let first_to = first_to.max(1);
-        self.start(Client::bomb_rounds(
+        let map = if self.draft_map {
+            Map::Viaduct
+        } else {
+            Map::Depot
+        };
+        self.start(Client::bomb_rounds_on(
+            map,
             size,
             first_to,
             competitive,
             seed,
             watch,
         ));
+    }
+
+    /// Whether bomb rounds with bots happen on the map that is still a draft.
+    #[func]
+    fn use_draft_map(&mut self, draft: bool) {
+        self.draft_map = draft;
     }
 
     /// The bomb map without enemies, to learn throws.
@@ -385,13 +411,52 @@ impl Player {
         }
     }
 
+    /// How much turning is left with the sights as far up as they are now.
+    fn turning_share(&self, with_sights: f32) -> f32 {
+        let raised = with_sights / self.get_sights_zoom();
+        1.0 + (raised - 1.0) * self.get_sights()
+    }
+
+    fn turn_by_stick(&mut self, delta: f32) {
+        let captured = godot::classes::Input::singleton().get_mouse_mode() == MouseMode::CAPTURED;
+        if self.paused || !captured || self.pad_turn == Vector2::ZERO {
+            return;
+        }
+        // After a hiccup the view must not have spun around.
+        let turn = self.pad_turn * self.turning_share(self.pad_sights) * delta.min(0.05);
+        self.client.look(turn.x, turn.y);
+    }
+
+    fn read_keys(&self) -> Keys {
+        let input = godot::classes::Input::singleton();
+        let down = |action: &str| input.is_action_pressed(action);
+        let axis = |minus, plus| down(plus) as i8 as f32 - down(minus) as i8 as f32;
+        let stick = self.pad_move != Vector2::ZERO;
+        let (side, forward) = if stick {
+            let way = self.pad_move.clamp(-Vector2::ONE, Vector2::ONE);
+            (way.x, way.y)
+        } else {
+            (axis("left", "right"), axis("back", "forward"))
+        };
+        Keys {
+            forward,
+            side,
+            jump: down("jump"),
+            duck: down("duck"),
+            walk: down("walk") || stick && self.pad_walk,
+            sprint: down("sprint"),
+            aim: down("alt_fire"),
+            using: down("use"),
+        }
+    }
+
     #[allow(clippy::type_complexity)]
     fn advance_online(&mut self, delta: f32) -> Option<(Game, Vec<Shot>, Vec<(usize, Hit)>)> {
         let mut online = self.online.take()?;
         let keys = if self.paused {
             Keys::default()
         } else {
-            read_keys()
+            self.read_keys()
         };
         let opened = online.receive();
         // Asking makes no sense before there is an address to ask.
@@ -1333,22 +1398,6 @@ fn portal_transform(portal: &Portal) -> Transform3D {
 fn gun_number(gun: Option<Gun>) -> i64 {
     let place = |gun| Gun::ALL.iter().position(|g| *g == gun);
     gun.and_then(place).map_or(-1, |i| i as i64)
-}
-
-fn read_keys() -> Keys {
-    let input = godot::classes::Input::singleton();
-    let down = |action: &str| input.is_action_pressed(action);
-    let axis = |minus, plus| down(plus) as i8 as f32 - down(minus) as i8 as f32;
-    Keys {
-        forward: axis("back", "forward"),
-        side: axis("left", "right"),
-        jump: down("jump"),
-        duck: down("duck"),
-        walk: down("walk"),
-        sprint: down("sprint"),
-        aim: down("alt_fire"),
-        using: down("use"),
-    }
 }
 
 fn describe(shot: &Shot) -> VarDictionary {

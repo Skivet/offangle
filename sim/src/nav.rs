@@ -141,6 +141,27 @@ impl Nav {
             .expect("level has walkable ground")
     }
 
+    /// How far it is on foot to every spot, infinite where nobody gets.
+    pub fn distances(&self, from: Vec3) -> Vec<f32> {
+        let mut far = vec![f32::INFINITY; self.nodes.len()];
+        let mut open = BinaryHeap::new();
+        let start = self.nearest(from);
+        far[start] = 0.0;
+        open.push((Reverse(0u32), start));
+        while let Some((Reverse(so_far), node)) = open.pop() {
+            if so_far as f32 > far[node] * 8.0 + 1.0 {
+                continue;
+            }
+            for &(next, length) in &self.links[node] {
+                if far[node] + length < far[next] {
+                    far[next] = far[node] + length;
+                    open.push((Reverse((far[next] * 8.0) as u32), next));
+                }
+            }
+        }
+        far
+    }
+
     /// The portals someone can walk into, in both directions.
     pub fn doors(&self, world: &World, portals: &[Pair]) -> Vec<Door> {
         let mut doors = Vec::new();

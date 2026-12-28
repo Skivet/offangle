@@ -26,6 +26,9 @@ var online := false
 ## The action waiting for a new key, if any.
 var binding := ""
 var binding_button: Button
+var binding_pad := false
+## Which part of the settings is open.
+var tab := ""
 ## The two teams to pick from: yours first, each with a button and who is in it.
 var team_buttons: Array[Button] = []
 var team_names: Array[Label] = []
@@ -51,6 +54,7 @@ func _ready() -> void:
 	page.visibility_changed.connect(_on_page_changed)
 	root.add_child(page)
 
+	Pad.setup(player, self)
 	add_child(updates)
 	updates.found.connect(_fill_side)
 	Settings.changed.connect(_apply_settings)
@@ -166,13 +170,31 @@ func _input(event: InputEvent) -> void:
 		chat.close()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
-		if root.visible and page.visible:
-			page.hide()
-		elif not root.visible:
+		if root.visible:
+			back()
+		else:
 			open()
-		elif in_game and (online or not was_over):
-			resume()
 		get_viewport().set_input_as_handled()
+
+
+func back() -> void:
+	if page.visible:
+		page.hide()
+	else:
+		leave_menu()
+
+
+## Goes on playing, if there is a game to go back to.
+func leave_menu() -> void:
+	if in_game and (online or not was_over):
+		resume()
+
+
+func turn_tab(by: int) -> void:
+	if page.visible and current == "Settings":
+		var index := posmod(TABS.find(tab) + by, TABS.size())
+		Pad.last_index = index
+		_show_settings(TABS[index])
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -248,6 +270,7 @@ func _side_button(text: String, action: Callable) -> void:
 
 func _show_rounds() -> void:
 	var rows := _new_page("Bomb rounds", "Attackers plant the bomb at A or B, defenders stop them. No respawns until the next\nround, and the teams swap sides at half time.")
+	_choice(rows, "Map", "draft_map", ["Depot", "Viaduct (a draft)"], [false, true])
 	_choice(rows, "Guns", "competitive", ["Cost points you earn", "Free to pick"], [true, false])
 	_number(rows, "Players per team", "team_size", 1, 5, 1, "%d")
 	_choice(rows, "Difficulty", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
@@ -256,6 +279,7 @@ func _show_rounds() -> void:
 	var start := func(watch: bool) -> void:
 		play(func() -> void:
 			player.set_difficulty(Settings.values.difficulty)
+			player.use_draft_map(Settings.values.draft_map)
 			player.start_rounds(Settings.values.team_size, Settings.values.first_to, Settings.values.competitive, watch))
 	_side_by_side(rows, [_button("Start", start.bind(false), true), _button("Just watch the bots", start.bind(true))])
 
@@ -417,13 +441,16 @@ func _own_addresses() -> PackedStringArray:
 	return found
 
 
-func _show_settings(tab := "Mouse") -> void:
+const TABS: Array[String] = ["Mouse", "Keys", "Controller", "Buttons", "Crosshair", "Video", "Sound"]
+
+
+func _show_settings(which := "Mouse") -> void:
+	tab = which
 	var rows := _new_page("Settings")
-	var titles := ["Mouse", "Keys", "Crosshair", "Video", "Sound"]
 	var tabs := Choice.new()
 	tabs.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	tabs.setup(titles, titles.find(tab))
-	tabs.chosen.connect(func(index: int) -> void: _show_settings(titles[index]))
+	tabs.setup(TABS, TABS.find(tab))
+	tabs.chosen.connect(func(index: int) -> void: _show_settings(TABS[index]))
 	rows.add_child(tabs)
 	_space(rows, 8)
 	match tab:
@@ -438,6 +465,22 @@ func _show_settings(tab := "Mouse") -> void:
 			for action: Array in Settings.ACTIONS:
 				keys.add_child(_bind_row(action[0], action[1]))
 			rows.add_child(keys)
+		"Controller":
+			_number(rows, "Turning speed", "pad_speed", 60, 600, 5, "%d")
+			_number(rows, "Turning speed with sights up", "pad_sights", 0.2, 1.5, 0.05, "%.2f")
+			_number(rows, "Finer aim at small tilts", "pad_curve", 1.0, 3.0, 0.1, "%.1f")
+			_number(rows, "Dead zone of the sticks", "pad_dead_zone", 0.0, 0.4, 0.01, "%.2f")
+			_toggle(rows, "Invert up and down", "pad_invert")
+			_toggle(rows, "Duck stays on until pressed again", "pad_duck_toggle")
+		"Buttons":
+			var buttons := GridContainer.new()
+			buttons.columns = 2
+			buttons.add_theme_constant_override("h_separation", 40)
+			buttons.add_theme_constant_override("v_separation", 4)
+			for action: Array in Settings.ACTIONS:
+				if not action[0] in Settings.NOT_ON_PAD:
+					buttons.add_child(_bind_row(action[0], action[1], true))
+			rows.add_child(buttons)
 		"Crosshair":
 			_crosshair_page(rows)
 		"Video":
@@ -560,10 +603,14 @@ func _small_button(text: String, action: Callable) -> Button:
 func _apply_settings() -> void:
 	player.sensitivity = Settings.values.sensitivity
 	player.sights_sensitivity = Settings.values.sights_sensitivity
+	player.pad_sights = Settings.values.pad_sights
 	player.wear(Settings.values.gun_skin)
 
 
 func _take_bind(event: InputEvent) -> void:
+	if binding_pad:
+		_take_pad_bind(event)
+		return
 	var code := 0
 	if event is InputEventKey and event.pressed:
 		code = event.physical_keycode
@@ -576,6 +623,22 @@ func _take_bind(event: InputEvent) -> void:
 		Settings.bind(binding, code)
 	binding = ""
 	_show_settings("Keys")
+
+
+func _take_pad_bind(event: InputEvent) -> void:
+	var code := -1
+	if event is InputEventJoypadButton and event.pressed:
+		code = event.button_index
+	elif event is InputEventJoypadMotion and event.axis >= JOY_AXIS_TRIGGER_LEFT and event.axis_value > 0.6:
+		code = 100 + event.axis
+	elif not (event is InputEventKey and event.pressed and event.physical_keycode == KEY_ESCAPE):
+		return
+	get_viewport().set_input_as_handled()
+	# The button for the menu always stays that.
+	if code >= 0 and code != JOY_BUTTON_START:
+		Settings.bind_pad(binding, code)
+	binding = ""
+	_show_settings("Buttons")
 
 
 # Building blocks.
@@ -622,7 +685,7 @@ func _button(text: String, action: Callable, strong := false) -> Button:
 		button.add_theme_stylebox_override("normal", box(ACCENT, 13))
 		button.add_theme_stylebox_override("hover", box(ACCENT.lightened(0.35), 13))
 		button.add_theme_stylebox_override("pressed", box(ACCENT.darkened(0.2), 13))
-		for state: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+		for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			button.add_theme_color_override(state, Color(0.06, 0.07, 0.04))
 	return button
 
@@ -672,6 +735,7 @@ func _number(parent: Node, title: String, key: String, low: float, high: float, 
 		if entry.text.is_valid_float():
 			slider.value = entry.text.to_float()
 		entry.text = format % slider.value
+	entry.focus_mode = Control.FOCUS_CLICK
 	entry.text_submitted.connect(accept)
 	entry.focus_exited.connect(accept)
 	row.add_child(slider)
@@ -712,7 +776,7 @@ func _choice(parent: Node, title: String, key: String, names: Array, options: Ar
 	row.add_child(picker)
 
 
-func _bind_row(action: String, title: String) -> HBoxContainer:
+func _bind_row(action: String, title: String, pad := false) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	var text := plain(18, Color(0.88, 0.91, 0.98))
 	text.text = title
@@ -720,6 +784,10 @@ func _bind_row(action: String, title: String) -> HBoxContainer:
 	row.add_child(text)
 	var button := Button.new()
 	button.text = Settings.bind_name(action)
+	if pad:
+		button.text = Settings.pad_name(Settings.pad_binds.get(action, -1))
+		if button.text == "":
+			button.text = "not set"
 	button.custom_minimum_size.x = 180
 	button.add_theme_font_size_override("font_size", 17)
 	button.focus_mode = Control.FOCUS_NONE
@@ -728,7 +796,8 @@ func _bind_row(action: String, title: String) -> HBoxContainer:
 	button.add_theme_stylebox_override("pressed", box(Color(1, 1, 1, 0.24), 5, 5))
 	button.pressed.connect(func() -> void:
 		binding = action
-		button.text = "press a key"
+		binding_pad = pad
+		button.text = "press a button" if pad else "press a key"
 		button.add_theme_stylebox_override("normal", box(ACCENT, 5, 5))
 		button.add_theme_color_override("font_color", Color(0.06, 0.07, 0.04)))
 	row.add_child(button)

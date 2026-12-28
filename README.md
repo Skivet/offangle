@@ -40,6 +40,8 @@ Godot reports missing sounds or an unknown `Player` type.
   sides follow a plan: smoke and take a site, rush, or fake one and take the
   other. You can overrule your team's plan. "Just watch the bots" shows how
   they do it.
+  *Viaduct* is the draft of a second map, only for matches against bots so far:
+  A is up on a terrace, B down in a yard, and a bridge joins them.
 - **Deathmatch**: everyone against everyone.
 - **Throws**, under Practice: the bomb map with marked throws. Stand in a ring,
   put the crosshair on the dot, throw. While you hold a grenade, a line shows
@@ -73,6 +75,23 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | Tab | Scoreboard |
 | T / V | Practice: back to the start / clear bullet holes |
 | F1 | Live tuning panel |
+
+Controllers work too, in the menu as well. Plug one in and press something; the
+hints on the screen follow whatever you used last. There is no aim assist.
+
+| Controller (Xbox names) | Action |
+|---|---|
+| Left stick | Run, or walk silently if tilted less than half. Click: sprint |
+| Right stick | Look. Click: mark for your team |
+| RT / LT | Fire / sights, and whatever else the mouse buttons do |
+| A / B | Jump / duck, until pressed again |
+| X | Reload. At a site or the bomb: hold to plant or defuse |
+| Y, LB, RB | Last weapon, previous one, next one |
+| D-pad | Up: shop. Left / right: send your team to A / B. Down: drop the bomb |
+| View / Menu | Scoreboard / menu |
+
+Settings has the turning speed, dead zone and so on under Controller, and every
+button under Buttons.
 
 ## On the screen
 
@@ -184,14 +203,14 @@ RX 5700 XT:
 - Smoke fills the space it lands in, up to a fixed volume. It hides you from
   bots exactly where it looks thick. Blasts push it aside for a moment.
 - Bots slide, buy portal pairs and take routes through them. One of their plans
-  is built around it. They don't use the portal gun.
+  is built around it. They also use the portal gun if they can afford it.
 - There is no friendly fire, but your own blast hurts you and flashes blind
   everyone.
 
 ## Known limits
 
-- Bots don't use the portal gun, don't chat, and only hear you directly, not
-  through portals.
+- Bots don't chat. They use the portal gun only from places they worked out
+  before the match, not on the spur of the moment.
 - Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
   quality* under Settings, Video helps on slower machines.
@@ -243,7 +262,7 @@ docker compose up -d --build
   units and a 128 Hz tick.
   - `movement`, `rifle`, `body`, `portal`, `grenade`: how things behave.
   - `game`: one tick of everything together. `rounds`: the bomb mode.
-  - `arena`, `depot`: the levels. `nav`: finds routes on any level.
+  - `arena`, `depot`, `viaduct`: the levels. `nav`: finds routes on any level.
   - `bot`: one bot. `tactics`: the plan of a team.
   - `client`: turns mouse and keys at any frame rate into ticks, and makes
     shots appear on the next frame.
@@ -266,6 +285,7 @@ docker compose up -d --build
   - `scaled_layer.gd`: colors, fonts and building blocks that the menu and the
     display share. `menu`, `hud`, `chat`, `score_bar`, `scoreboard`, `shop` and
     `radar` use them.
+  - `pad.gd`: controllers. Their buttons become the same actions as keys.
   - `icons/`: the weapon pictures, drawn from the real models. After changing a
     gun, run `godot --path game -s tools/make_icons.gd`.
 - `docs/images/`: the pictures on this page.

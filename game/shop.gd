@@ -18,10 +18,14 @@ var purse := ScaledLayer.title(30, ScaledLayer.ACCENT)
 var note := ScaledLayer.plain(17, ScaledLayer.DIM)
 var wanted := false
 var could := false
+var last_game := []
+## The card that a controller is on.
+var marked := 1
 
 
 func setup(from: Player) -> void:
 	player = from
+	add_to_group("shop")
 	add_theme_stylebox_override("panel", ScaledLayer.frame())
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var column := VBoxContainer.new()
@@ -52,7 +56,8 @@ func _card(index: int) -> Dictionary:
 	column.add_theme_constant_override("separation", 3)
 	card.add_child(column)
 	var top := HBoxContainer.new()
-	top.add_child(ScaledLayer.key_cap(str(index + 1), 16))
+	var key := ScaledLayer.key_cap(str(index + 1), 16)
+	top.add_child(key)
 	var price := ScaledLayer.plain(18, Color.WHITE, ScaledLayer.STRONG)
 	price.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	price.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -70,15 +75,18 @@ func _card(index: int) -> Dictionary:
 	hint.custom_minimum_size = Vector2(CARD.x - 24, 40)
 	column.add_child(hint)
 	grid.add_child(card)
-	return {"card": card, "style": style, "price": price}
+	return {"card": card, "key": key, "style": style, "price": price}
 
 
 func _process(_delta: float) -> void:
 	var can := player.can_shop()
-	# Before each round that costs points, it opens by itself.
-	if can and not could:
+	# Before each round that costs points, it opens by itself. The practice
+	# behind the menu is a shop too, so also look at which game this is.
+	var game := [player.is_competitive(), player.get_round().get("number", 0)]
+	if can and (not could or game != last_game):
 		wanted = player.is_competitive()
 	could = can
+	last_game = game
 	visible = can and wanted and not player.paused and not Input.is_action_pressed("scoreboard")
 	if visible:
 		_fill()
@@ -97,6 +105,24 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
+## Takes a controller button while the shop is open, and says whether it did.
+func take_pad(code: int) -> bool:
+	if code == JOY_BUTTON_A:
+		player.shop(marked)
+	elif code == JOY_BUTTON_B:
+		wanted = false
+		hide()
+	elif code in Pad.DIRECTIONS:
+		var way: Vector2i = Pad.DIRECTIONS[code]
+		var next := marked + way.x + way.y * grid.columns
+		# Not around the edge of a row.
+		if next >= 0 and next < _offered() and (way.x == 0 or next / grid.columns == marked / grid.columns):
+			marked = next
+	else:
+		return false
+	return true
+
+
 func _offered() -> int:
 	return NAMES.size() if player.is_competitive() else GUNS
 
@@ -105,9 +131,12 @@ func _fill() -> void:
 	var costs := player.is_competitive()
 	title.text = "Buy" if costs else "Pick your gun"
 	purse.text = "%d points" % player.get_points() if costs else ""
+	marked = mini(marked, _offered() - 1)
 	var close := Settings.bind_name("buy")
 	note.text = "Press a number to buy, and again to return it.   %s closes this." % close if costs \
 			else "Press a number. It stays your gun until you pick another.   %s closes this." % close
+	if Pad.active:
+		note.text = "%s %s.   %s closes this." % [Settings.pad_name(JOY_BUTTON_A), "buys it, and again returns it" if costs else "picks it", Settings.pad_name(JOY_BUTTON_B)]
 	grid.columns = 4 if costs else 3
 	var offers := player.get_shop()
 	for i in cards.size():
@@ -118,6 +147,9 @@ func _fill() -> void:
 		card.price.text = "%s bought" % owned if owned > 1 else "yours" if owned else str(offer.price) if costs else ""
 		card.price.modulate = ScaledLayer.ACCENT if owned else Color.WHITE
 		card.style.border_color = ScaledLayer.ACCENT if owned else Color.TRANSPARENT
+		if Pad.active and i == marked:
+			card.style.border_color = Color.WHITE
+		card.key.visible = not Pad.active
 		card.style.bg_color = Color(ScaledLayer.ACCENT, 0.10) if owned else Color(1, 1, 1, 0.06)
 		card.card.modulate.a = 1.0 if owned or offer.affordable or not costs else 0.55
 	reset_size()

@@ -45,13 +45,18 @@ impl Crew {
     /// Bots for every fighter. `seed` makes them behave differently.
     pub fn new(level: &Level, game: &Game, seed: u64) -> Self {
         let count = game.fighters.len();
+        let nav = Nav::build(level);
+        let tactics = game
+            .rounds
+            .as_ref()
+            .map(|_| Tactics::new(seed, count, level, &nav));
         let mut crew = Self {
-            nav: Nav::build(level),
+            nav,
             portals: Vec::new(),
             doors: Vec::new(),
             seed: seed.wrapping_mul(1000),
             bots: Vec::new(),
-            tactics: game.rounds.as_ref().map(|_| Tactics::new(seed, count)),
+            tactics,
             inputs: vec![Input::default(); count],
         };
         crew.bots = (0..count).map(|i| Some(crew.hire(i))).collect();

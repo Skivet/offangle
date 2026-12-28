@@ -6,12 +6,17 @@ use sim::rifle::Aim;
 use sim::rounds::{Bomb, Phase, Reason};
 use sim::shop::Item;
 use sim::tactics::Style;
-use sim::{Client, Game, Keys, State, TICK, Tuning, Vec3, depot::depot};
+use sim::{Client, Game, Keys, Map, State, TICK, Tuning, Vec3, depot::depot};
 
 #[test]
-fn every_useful_place_on_the_map_can_be_reached() {
-    let level = depot();
-    let nav = Nav::build(&level);
+fn every_useful_place_on_the_maps_can_be_reached() {
+    for map in [Map::Depot, Map::Viaduct] {
+        check_places(&map.load());
+    }
+}
+
+fn check_places(level: &sim::Level) {
+    let nav = Nav::build(level);
     let objective = level.objective.as_ref().unwrap();
     let mut places: Vec<(String, Vec3)> = Vec::new();
     for site in &objective.sites {
@@ -592,4 +597,68 @@ fn reloading_nearby_can_be_heard() {
     assert_eq!((gun.reload_left, gun.ammo), (1.0, gun.gun.stats().magazine));
     seen.conceal(true);
     assert!(seen.gun().is_none_or(|gun| gun.reload_left == 0.0));
+}
+
+#[test]
+fn bots_know_where_to_fire_the_portal_gun() {
+    for map in [Map::Depot, Map::Viaduct] {
+        let level = map.load();
+        let nav = Nav::build(&level);
+        let tactics = sim::tactics::Tactics::new(1, 10, &level, &nav);
+        let pairs = &tactics.shot_pairs;
+        let sides: Vec<_> = pairs.iter().map(|p| (p.attack, p.site)).collect();
+        assert_eq!(sides, [(true, 0), (true, 1), (false, 0)]);
+        for pair in pairs {
+            // Both shots open a portal, and the pair can be walked through.
+            let ends = pair.shots.map(|shot| {
+                let eye = shot.from + Vec3::Y * 64.0;
+                let dir = (shot.at - eye).normalize();
+                sim::portal::place(&level.world, eye, dir, std::iter::empty())
+            });
+            assert!(ends.iter().all(Option::is_some), "{pair:?}");
+            assert_eq!(nav.doors(&level.world, &[ends]).len(), 2, "{pair:?}");
+        }
+    }
+}
+
+/// The draft of the second map gets a shorter check than the first.
+#[test]
+fn bots_can_play_the_draft_map() {
+    let matches = [1, 2, 3].map(|seed| {
+        std::thread::spawn(move || {
+            let mut client = Client::bomb_rounds_on(Map::Viaduct, 5, 2, false, seed, true);
+            let mut planted = false;
+            for _ in 0..(700.0 / TICK) as usize {
+                client.advance(TICK, Keys::default());
+                planted |= client.game.rounds.as_ref().unwrap().is_planted();
+                for f in &client.game.fighters {
+                    let p = f.body.pos;
+                    assert!(
+                        p.x.abs() < 1536.0 && p.z.abs() < 1408.0 && p.y > -1.0,
+                        "escaped {p}"
+                    );
+                }
+                if client.game.is_over() {
+                    return planted;
+                }
+            }
+            panic!("match {seed} never ended");
+        })
+    });
+    let planted = matches.map(|m| m.join().unwrap());
+    assert!(planted.contains(&true));
+}
+
+#[test]
+fn bots_open_pairs_with_the_portal_gun() {
+    let mut pairs = 0;
+    for seed in 1..=4 {
+        let mut client = Client::bomb_rounds(5, 2, false, seed, true);
+        for _ in 0..(90.0 / TICK) as usize {
+            client.advance(TICK, Keys::default());
+        }
+        let game = &client.game;
+        pairs += game.fighters.iter().filter(|f| f.portal_shots >= 2).count();
+    }
+    assert!(pairs > 0, "nobody opened a pair in four matches");
 }

@@ -8,6 +8,12 @@ const PATH := "user://settings.cfg"
 const DEFAULTS := {
 	"sensitivity": 1.5,
 	"sights_sensitivity": 1.0,
+	"pad_speed": 260.0,
+	"pad_sights": 0.7,
+	"pad_curve": 2.0,
+	"pad_dead_zone": 0.12,
+	"pad_invert": false,
+	"pad_duck_toggle": true,
 	"fov": 90.0,
 	"volume": 0.8,
 	"city_volume": 0.5,
@@ -41,6 +47,7 @@ const DEFAULTS := {
 	"team_size": 5,
 	"first_to": 7,
 	"competitive": true,
+	"draft_map": false,
 	"name": "",
 	"address": "",
 	"password": "",
@@ -97,9 +104,35 @@ const ACTIONS := [
 	["tuning", "Tuning panel", [KEY_F1]],
 ]
 
+## What each controller button does, by its Xbox name. Triggers are 100 plus
+## their axis. Reloading and planting share one: near a site or bomb it does the
+## latter.
+const PAD := {
+	"fire": 100 + JOY_AXIS_TRIGGER_RIGHT,
+	"alt_fire": 100 + JOY_AXIS_TRIGGER_LEFT,
+	"jump": JOY_BUTTON_A,
+	"duck": JOY_BUTTON_B,
+	"reload": JOY_BUTTON_X,
+	"use": JOY_BUTTON_X,
+	"last_weapon": JOY_BUTTON_Y,
+	"next_weapon": JOY_BUTTON_RIGHT_SHOULDER,
+	"previous_weapon": JOY_BUTTON_LEFT_SHOULDER,
+	"sprint": JOY_BUTTON_LEFT_STICK,
+	"mark": JOY_BUTTON_RIGHT_STICK,
+	"buy": JOY_BUTTON_DPAD_UP,
+	"drop_bomb": JOY_BUTTON_DPAD_DOWN,
+	"call_a": JOY_BUTTON_DPAD_LEFT,
+	"call_b": JOY_BUTTON_DPAD_RIGHT,
+	"scoreboard": JOY_BUTTON_BACK,
+}
+## What a controller has no use for: the sticks move and walk, and chatting
+## needs a keyboard.
+const NOT_ON_PAD := ["forward", "back", "left", "right", "walk", "chat", "chat_team", "tuning", "clear_holes"]
+
 var values := DEFAULTS.duplicate()
 ## Keys are positive, mouse buttons negative.
 var binds := {}
+var pad_binds := PAD.duplicate()
 
 
 func _ready() -> void:
@@ -115,6 +148,8 @@ func _ready() -> void:
 		InputMap.add_action(action[0])
 		binds[action[0]] = file.get_value("binds", action[0], action[2]) if loaded else action[2]
 		_apply_bind(action[0])
+		if loaded and file.has_section_key("pad", action[0]):
+			pad_binds[action[0]] = file.get_value("pad", action[0])
 	if loaded and not file.has_section_key("binds", "buy"):
 		_make_room(file)
 	elif loaded:
@@ -198,8 +233,18 @@ func bind(action: String, code: int) -> void:
 	save()
 
 
+func bind_pad(action: String, code: int) -> void:
+	var pair := ["reload", "use"]
+	for other: String in pad_binds:
+		if pad_binds[other] == code and not (action in pair and other in pair):
+			pad_binds[other] = -1
+	pad_binds[action] = code
+	save()
+
+
 func reset() -> void:
 	values = DEFAULTS.duplicate()
+	pad_binds = PAD.duplicate()
 	for action: Array in ACTIONS:
 		binds[action[0]] = action[2]
 		_apply_bind(action[0])
@@ -216,6 +261,8 @@ func save() -> void:
 		file.set_value("settings", key, values[key])
 	for action: String in binds:
 		file.set_value("binds", action, binds[action])
+	for action: String in pad_binds:
+		file.set_value("pad", action, pad_binds[action])
 	file.save(PATH)
 
 
@@ -253,6 +300,43 @@ func bind_name(action: String) -> String:
 	for code: int in binds[action]:
 		names.append(code_name(code))
 	return " / ".join(names) if names else "not set"
+
+
+## What to press for something, on whatever was used last. Empty if a
+## controller has no button for it.
+func hint(action: String) -> String:
+	return pad_name(pad_binds.get(action, -1)) if Pad.active else bind_name(action)
+
+
+func pad_name(code: int) -> String:
+	var maker := ""
+	for device in Input.get_connected_joypads():
+		if Input.is_joy_known(device):
+			maker = Input.get_joy_name(device).to_lower()
+	var sony := ["ps3", "ps4", "ps5", "playstation", "dualsense", "dualshock", "sony"].any(func(word: String) -> bool: return word in maker)
+	var names := {
+		JOY_BUTTON_A: "A", JOY_BUTTON_B: "B", JOY_BUTTON_X: "X", JOY_BUTTON_Y: "Y",
+		JOY_BUTTON_LEFT_SHOULDER: "LB", JOY_BUTTON_RIGHT_SHOULDER: "RB",
+		100 + JOY_AXIS_TRIGGER_LEFT: "LT", 100 + JOY_AXIS_TRIGGER_RIGHT: "RT",
+		JOY_BUTTON_LEFT_STICK: "Left stick click", JOY_BUTTON_RIGHT_STICK: "Right stick click",
+		JOY_BUTTON_DPAD_UP: "D-pad up", JOY_BUTTON_DPAD_DOWN: "D-pad down",
+		JOY_BUTTON_DPAD_LEFT: "D-pad left", JOY_BUTTON_DPAD_RIGHT: "D-pad right",
+		JOY_BUTTON_BACK: "View", JOY_BUTTON_START: "Menu",
+	}
+	if sony:
+		names.merge({
+			JOY_BUTTON_A: "Cross", JOY_BUTTON_B: "Circle", JOY_BUTTON_X: "Square", JOY_BUTTON_Y: "Triangle",
+			JOY_BUTTON_LEFT_SHOULDER: "L1", JOY_BUTTON_RIGHT_SHOULDER: "R1",
+			100 + JOY_AXIS_TRIGGER_LEFT: "L2", 100 + JOY_AXIS_TRIGGER_RIGHT: "R2",
+			JOY_BUTTON_BACK: "Create", JOY_BUTTON_START: "Options",
+		}, true)
+	elif "nintendo" in maker or "switch" in maker:
+		# Its letters sit the other way round.
+		names.merge({JOY_BUTTON_A: "B", JOY_BUTTON_B: "A", JOY_BUTTON_X: "Y", JOY_BUTTON_Y: "X",
+			JOY_BUTTON_LEFT_SHOULDER: "L", JOY_BUTTON_RIGHT_SHOULDER: "R",
+			100 + JOY_AXIS_TRIGGER_LEFT: "ZL", 100 + JOY_AXIS_TRIGGER_RIGHT: "ZR",
+			JOY_BUTTON_BACK: "Minus", JOY_BUTTON_START: "Plus"}, true)
+	return "" if code < 0 else names.get(code, "Button %d" % code)
 
 
 func code_name(code: int) -> String:

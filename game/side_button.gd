@@ -16,7 +16,7 @@ func _init() -> void:
 	for state: String in ["normal", "hover", "pressed", "focus"]:
 		add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	# The text is drawn here instead, so it can move.
-	for state: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+	for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		add_theme_color_override(state, Color.TRANSPARENT)
 
 

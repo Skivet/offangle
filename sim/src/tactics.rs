@@ -5,6 +5,9 @@ use crate::arena::Level;
 use crate::depot::{Hold, Lineup, Objective};
 use crate::game::Game;
 use crate::grenade::{Kind, PORTAL_THROWS, portal_pair};
+use crate::movement::STAND_EYE;
+use crate::nav::Nav;
+use crate::portal::{Portal, place};
 use crate::random::Rng;
 use crate::rounds::{Bomb, Phase};
 use glam::Vec3;
@@ -16,7 +19,7 @@ pub struct Order {
     pub task: Task,
     /// The pair of portals to go through on the way.
     pub via: Option<usize>,
-    /// Whether the plan needs this bot to have portal grenades.
+    /// Whether the plan needs this bot to open portals.
     pub buys_portals: bool,
 }
 
@@ -33,6 +36,7 @@ const NOWHERE: Order = Order {
 pub enum Task {
     Wait,
     Throw(Lineup),
+    Open(Shot),
     Plant,
     Defuse,
 }
@@ -49,14 +53,89 @@ pub enum Style {
     Portals,
 }
 
-/// Throws one grenade of the lineup's kind; done once fewer than `had` are
-/// left.
+/// Opens one end of a pair with the portal gun.
 #[derive(Clone, Copy, Debug)]
-struct Job {
-    lineup: Lineup,
-    had: u8,
-    /// What to throw after that.
-    then: Option<Lineup>,
+pub struct Shot {
+    pub from: Vec3,
+    pub at: Vec3,
+    pub end: usize,
+}
+
+/// The two shots that do the same as a link of the objective.
+#[derive(Clone, Copy, Debug)]
+pub struct ShotPair {
+    pub site: usize,
+    pub attack: bool,
+    pub shots: [Shot; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Job {
+    /// Throws one grenade of the lineup's kind; done once fewer than `had` are
+    /// left.
+    Throw {
+        lineup: Lineup,
+        had: u8,
+        /// What to throw after that.
+        then: Option<Lineup>,
+    },
+    /// Fires the portal gun until both ends are open, or gives up once it was
+    /// fired `limit` times.
+    Shoot { shots: [Shot; 2], limit: u32 },
+}
+
+impl Job {
+    fn opens_portals(&self) -> bool {
+        match self {
+            Self::Throw { lineup, .. } => lineup.kind == Kind::Portal,
+            Self::Shoot { .. } => true,
+        }
+    }
+}
+
+/// Where to stand for the shots of each link: the shortest way on foot, with
+/// the wall in view and room for a portal on it.
+fn find_shots(level: &Level, nav: &Nav) -> Vec<ShotPair> {
+    let Some(objective) = &level.objective else {
+        return Vec::new();
+    };
+    let opens = |from: Vec3, at: Vec3| -> Option<Portal> {
+        let eye = from + Vec3::Y * STAND_EYE;
+        let dir = (at - eye).normalize_or_zero();
+        // Looking for room on a wall takes long, so only on the right one.
+        let hit = eye + dir * (eye.distance(at) - 4.0);
+        if !level.world.is_clear(eye, hit) {
+            return None;
+        }
+        let portal = place(&level.world, eye, dir, std::iter::empty())?;
+        (portal.center.distance(at) < 40.0).then_some(portal)
+    };
+    let links = objective.links.iter().filter_map(|link| {
+        let attack = link[0].attack;
+        let mut start = objective.bases[!attack as usize][2].pos;
+        let mut shots = Vec::new();
+        for (end, half) in link.iter().enumerate() {
+            let far = nav.distances(start);
+            let mut spots: Vec<usize> = (0..nav.nodes.len())
+                .filter(|&i| far[i].is_finite())
+                .collect();
+            spots.sort_by(|&a, &b| far[a].total_cmp(&far[b]));
+            let good = |&&i: &&usize| opens(nav.nodes[i], half.lands).is_some();
+            let from = nav.nodes[*spots.iter().find(good)?];
+            shots.push(Shot {
+                from,
+                at: half.lands,
+                end,
+            });
+            start = from;
+        }
+        Some(ShotPair {
+            site: link[0].site,
+            attack,
+            shots: [shots[0], shots[1]],
+        })
+    });
+    links.collect()
 }
 
 pub struct Tactics {
@@ -74,6 +153,7 @@ pub struct Tactics {
     /// How many portals each fighter had passed when the attack began.
     passages: Vec<u32>,
     jobs: Vec<Option<Job>>,
+    pub shot_pairs: Vec<ShotPair>,
     posts: Vec<(usize, Hold)>,
     /// The site the defenders are helping, and until when.
     pub alarm: Option<(usize, f64)>,
@@ -87,7 +167,7 @@ pub struct Tactics {
 const MID: usize = 2;
 
 impl Tactics {
-    pub fn new(seed: u64, fighters: usize) -> Self {
+    pub fn new(seed: u64, fighters: usize, level: &Level, nav: &Nav) -> Self {
         Self {
             rng: Rng::new(seed ^ 0x7AC7),
             round: 0,
@@ -98,6 +178,7 @@ impl Tactics {
             makers: [None; 2],
             passages: vec![0; fighters],
             jobs: vec![None; fighters],
+            shot_pairs: find_shots(level, nav),
             posts: Vec::new(),
             alarm: None,
             sightings: vec![None; fighters],
@@ -164,11 +245,14 @@ impl Tactics {
             self.give_jobs(objective, game);
         }
         for (job, fighter) in self.jobs.iter_mut().zip(&game.fighters) {
-            if let Some(now) = job
-                && let Some(then) = now.then
-                && fighter.grenades[now.lineup.kind as usize] < now.had
+            if let Some(Job::Throw {
+                lineup,
+                had,
+                then: Some(then),
+            }) = *job
+                && fighter.grenades[lineup.kind as usize] < had
             {
-                *job = Some(Job {
+                *job = Some(Job::Throw {
                     lineup: then,
                     had: fighter.grenades[then.kind as usize],
                     then: None,
@@ -186,7 +270,9 @@ impl Tactics {
         if self.go_at.is_none() && rounds.phase == Phase::Live {
             let left = rounds.phase_ends - game.time;
             let smokes_done = self.jobs.iter().enumerate().all(|(i, job)| match job {
-                Some(job) if job.lineup.kind == Kind::Smoke && job.lineup.attack => {
+                Some(job @ Job::Throw { lineup, .. })
+                    if lineup.kind == Kind::Smoke && lineup.attack =>
+                {
                     is_done(game, i, job)
                 }
                 _ => true,
@@ -207,7 +293,11 @@ impl Tactics {
 
     fn plan(&mut self, objective: &Objective, game: &Game) {
         self.site = self.rng.index(objective.sites.len());
+        // Someone who still has a portal gun is a reason to use it, unless
+        // everyone gets one anyway.
+        let gun = game.is_competitive() && self.gunner(true, game).is_some();
         self.style = match self.rng.unit() {
+            r if gun && r < 0.5 => Style::Portals,
             r if r < 0.45 => Style::Execute,
             r if r < 0.65 => Style::Rush,
             r if r < 0.8 => Style::Fake,
@@ -241,6 +331,18 @@ impl Tactics {
         self.give_jobs(objective, game);
     }
 
+    /// A bot with a portal gun, other than the one with the bomb.
+    fn gunner(&self, attacks: bool, game: &Game) -> Option<usize> {
+        let carrier = match game.rounds.as_ref().map(|r| r.bomb) {
+            Some(Bomb::Carried(who)) => who,
+            _ => usize::MAX,
+        };
+        (0..game.fighters.len()).find(|&i| {
+            let free = i != carrier && !self.people[i];
+            free && game.is_attacker(i) == attacks && game.fighters[i].portal_gun
+        })
+    }
+
     /// Someone other than the one with the bomb, and for the defenders the one
     /// who watches mid.
     fn choose_makers(&mut self, game: &Game) {
@@ -252,19 +354,26 @@ impl Tactics {
             let all = 0..game.fighters.len();
             all.filter(move |&i| game.is_attacker(i) == attacks && i != carrier)
         };
-        let attacker = bots(true).rfind(|&i| !self.people[i]);
-        let defender = bots(false).find(|&i| !self.people[i] && self.posts[i].0 == MID);
+        // Best of all someone with a portal gun.
+        let armed = |attacks| {
+            let gunner = self.gunner(attacks, game);
+            gunner.filter(|_| game.is_competitive())
+        };
+        let attacker = armed(true).or_else(|| bots(true).rfind(|&i| !self.people[i]));
+        let middle = bots(false).find(|&i| !self.people[i] && self.posts[i].0 == MID);
+        let (gunner, chance) = (armed(false), self.rng.chance(0.35));
         self.makers = [
             attacker.filter(|_| self.style == Style::Portals),
-            defender.filter(|_| self.rng.chance(0.35)),
+            gunner.or(middle.filter(|_| chance)),
         ];
     }
 
     /// The pair that the maker of a team has opened.
     fn open_pair(&self, team: usize, game: &Game) -> Option<usize> {
-        let pair = portal_pair(&game.portals, self.makers[team]?);
-        let open = game.portals[pair].iter().all(Option::is_some);
-        open.then_some(pair)
+        let maker = self.makers[team]?;
+        let pairs = [maker, portal_pair(&game.portals, maker)];
+        let open = |pair: &usize| game.portals[*pair].iter().all(Option::is_some);
+        pairs.into_iter().find(open)
     }
 
     fn give_jobs(&mut self, objective: &Objective, game: &Game) {
@@ -312,15 +421,25 @@ impl Tactics {
                     links.find(|l| l[0].attack == attacks && (!attacks || l[0].site == target));
                 job = link.map(|[first, second]| (*first, Some(*second))).or(job);
             }
-            self.jobs[i] = job.map(|(lineup, then)| Job {
+            self.jobs[i] = job.map(|(lineup, then)| Job::Throw {
                 lineup,
                 had: fighter.grenades[lineup.kind as usize],
                 then,
             });
+            if fighter.portal_gun && self.makers[!attacks as usize] == Some(i) {
+                let mut pairs = self.shot_pairs.iter();
+                let pair = pairs.find(|p| p.attack == attacks && (!attacks || p.site == target));
+                if let Some(pair) = pair {
+                    self.jobs[i] = Some(Job::Shoot {
+                        shots: pair.shots,
+                        limit: fighter.portal_shots + 6,
+                    });
+                }
+            }
         }
         // Without portals it is an ordinary attack.
         let made = self.makers[0].and_then(|who| self.jobs[who]);
-        let made = made.is_some_and(|job| job.lineup.kind == Kind::Portal);
+        let made = made.is_some_and(|job| job.opens_portals());
         if self.style == Style::Portals && !made && self.equipped == self.round {
             self.style = Style::Execute;
             self.makers[0] = None;
@@ -402,16 +521,30 @@ impl Tactics {
         if let Some(job) = &self.jobs[who]
             && !is_done(game, who, job)
             && !rounds.is_planted()
-            // The flash comes last, just before going in.
-            && (job.lineup.kind != Kind::Flash || self.go_at.is_some_and(|t| game.time > t - 1.8))
             && self.go_at.is_none_or(|t| game.time < t + 4.0)
         {
-            return Order {
-                goal: job.lineup.from,
-                look: job.lineup.lands,
-                task: Task::Throw(job.lineup),
+            let doing = |goal, look, task| Order {
+                goal,
+                look,
+                task,
                 ..NOWHERE
             };
+            match job {
+                // The flash comes last, just before going in.
+                Job::Throw { lineup, .. }
+                    if lineup.kind != Kind::Flash
+                        || self.go_at.is_some_and(|t| game.time > t - 1.8) =>
+                {
+                    return doing(lineup.from, lineup.lands, Task::Throw(*lineup));
+                }
+                Job::Shoot { shots, .. } => {
+                    let next = shots.iter().find(|s| game.portals[who][s.end].is_none());
+                    if let Some(shot) = next {
+                        return doing(shot.from, shot.at, Task::Open(*shot));
+                    }
+                }
+                _ => {}
+            }
         }
         if game.is_attacker(who) {
             self.attack(who, objective, game, rounds.bomb)
@@ -524,5 +657,11 @@ impl Tactics {
 
 fn is_done(game: &Game, who: usize, job: &Job) -> bool {
     let fighter = &game.fighters[who];
-    !fighter.is_alive() || fighter.grenades[job.lineup.kind as usize] < job.had
+    let done = match job {
+        Job::Throw { lineup, had, .. } => fighter.grenades[lineup.kind as usize] < *had,
+        Job::Shoot { limit, .. } => {
+            fighter.portal_shots >= *limit || game.portals[who].iter().all(Option::is_some)
+        }
+    };
+    done || !fighter.is_alive()
 }

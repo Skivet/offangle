@@ -167,7 +167,7 @@ impl Bot {
 
         self.mind_portals(my, ways);
         self.look_for_enemies(me, level, skill, game);
-        self.listen(me, ways, game, order.is_some());
+        self.listen(me, level, ways, game, order.is_some());
 
         let noticed = |c: &Contact| c.seen_for >= c.reaction && c.unseen_for < 0.25;
         let mut input = Input::default();
@@ -267,7 +267,8 @@ impl Bot {
             buy(Item::Gun(Gun::Smg), 0);
         }
         let keep = if armed { 0 } else { 1000 };
-        if portals && armed && my.grenades[Kind::Portal as usize] == 0 {
+        let has_portals = my.portal_gun || my.grenades[Kind::Portal as usize] > 0;
+        if portals && armed && !has_portals && !buy(Item::PortalGun, 0) {
             buy(Item::Grenade(Kind::Portal), 0);
         }
         for kind in [Kind::Smoke, Kind::Flash, Kind::Blast] {
@@ -371,29 +372,43 @@ impl Bot {
         })
     }
 
-    /// Turns towards noises, and goes to have a look.
-    fn listen(&mut self, me: usize, ways: &Ways, game: &Game, has_orders: bool) {
-        if self.contact.is_some() || game.time < self.listen_again_at {
+    /// Turns towards noises, and goes to have a look. Noise from a portal draws
+    /// eyes to the portal.
+    fn listen(&mut self, me: usize, level: &Level, ways: &Ways, game: &Game, has_orders: bool) {
+        // Shots stay loud for longer than eight ticks.
+        let busy = self.contact.is_some() || game.time < self.listen_again_at;
+        if busy || !self.ticks.is_multiple_of(8) {
             return;
         }
         let my_pos = game.fighters[me].body.pos;
+        let ear = game.fighters[me].body.eye();
+        let space = game.space(&level.world);
         let heard = game
             .fighters
             .iter()
             .enumerate()
             .filter(|(i, f)| game.are_enemies(me, *i) && f.is_alive());
         let heard = heard.filter_map(|(_, f)| {
-            let distance = f.body.pos.distance(my_pos);
-            let shot = game.time - f.last_shot_at < 0.1 && distance < HEAR_SHOTS;
-            (shot || distance < HEAR_STEPS * loudness(f)).then_some((distance, f.body.pos))
+            let just_shot = game.time - f.last_shot_at < 0.1;
+            let reach = if just_shot {
+                HEAR_SHOTS
+            } else {
+                HEAR_STEPS * loudness(f)
+            };
+            if reach == 0.0 {
+                return None;
+            }
+            let (at, _) = space.hear(ear, f.body.pos + Vec3::Y * STAND_EYE);
+            let distance = at.distance(ear);
+            (distance < reach).then_some((distance, f.body.pos, at))
         });
-        let Some((distance, pos)) = heard.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+        let Some((distance, pos, at)) = heard.min_by(|a, b| a.0.total_cmp(&b.0)) else {
             return;
         };
 
         self.listen_again_at = game.time + self.rng.range(1.0, 2.5) as f64;
         if distance < HEAR_STEPS {
-            self.glance = Some((pos + Vec3::Y * STAND_EYE, game.time + 0.8));
+            self.glance = Some((at, game.time + 0.8));
         }
         if !has_orders && self.rng.chance(0.6) {
             self.go_to(my_pos, pos, ways);
@@ -516,7 +531,7 @@ impl Bot {
 
         self.progress_from = Vec3::INFINITY;
         // The last steps are slow, to stop on the spot.
-        let precise = matches!(order.task, Task::Throw(_));
+        let precise = matches!(order.task, Task::Throw(_) | Task::Open(_));
         let near_enough = if precise { 5.0 } else { 24.0 };
         let wish = if left.length() > near_enough {
             input.movement.walk = precise || left.length() < 30.0;
@@ -544,6 +559,18 @@ impl Bot {
                     act(Act::Throw(lineup.strength));
                 }
                 lineup.aim
+            }
+            // The gun can be fired without taking it in hand, as people can.
+            Task::Open(shot) => {
+                let aim = Aim::towards(shot.at - eye);
+                if arrived && self.aim.degrees_to(aim).length() < 0.5 {
+                    input.presses.push(Press {
+                        at: 0.0,
+                        aim,
+                        act: Act::Portal(shot.end),
+                    });
+                }
+                aim
             }
             _ if alert.is_some() => {
                 let contact = alert.as_ref().expect("checked above");
