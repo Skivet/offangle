@@ -32,7 +32,7 @@ pub enum Item {
 
 impl Item {
     /// The order they are offered in.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Gun(Gun::Heavy),
         Self::Gun(Gun::Smg),
         Self::Gun(Gun::Shotgun),
@@ -43,6 +43,7 @@ impl Item {
         Self::Grenade(Kind::Flash),
         Self::Grenade(Kind::Blast),
         Self::Grenade(Kind::Portal),
+        Self::Grenade(Kind::Sensor),
     ];
 
     /// Whether you can carry only one of the two.
@@ -68,6 +69,7 @@ impl Item {
             Item::Grenade(Kind::Flash) => 200,
             Item::Grenade(Kind::Blast) => 300,
             Item::Grenade(Kind::Portal) => 1500,
+            Item::Grenade(Kind::Sensor) => 400,
         }
     }
 }
@@ -100,7 +102,7 @@ impl Fighter {
         self.points = (self.points + points).min(MOST);
     }
 
-    fn has(&self, item: Item, most: &[u8; 4]) -> bool {
+    fn has(&self, item: Item, most: &[u8; 5]) -> bool {
         match item {
             Item::Gun(gun) if gun.is_sidearm() => self.pistol.gun == gun,
             Item::Gun(gun) => self.main.as_ref().is_some_and(|w| w.gun == gun),
@@ -159,6 +161,11 @@ impl Game {
         self.rounds.as_ref().is_some_and(|r| r.competitive)
     }
 
+    /// Whether this side can have it.
+    pub fn is_for(&self, who: usize, item: Item) -> bool {
+        item != Item::Grenade(Kind::Sensor) || self.has_sensors(who)
+    }
+
     /// Whether this fighter can buy, or pick a gun, right now.
     pub fn can_shop(&self, who: usize) -> bool {
         let fighter = &self.fighters[who];
@@ -189,7 +196,7 @@ impl Game {
                 fighter.pick_sidearm = gun;
             }
         }
-        if !self.can_shop(who) {
+        if !self.can_shop(who) || !self.is_for(who, item) {
             return;
         }
         let most = self.loadout;

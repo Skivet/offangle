@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "bomb": _bomb, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "sensor": _sensor, "bomb": _bomb, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -593,12 +593,12 @@ func _weapons() -> void:
 	await _seconds(0.4)
 
 	var seen := []
-	for i in 8:
+	for i in 9:
 		_mouse(true, MOUSE_BUTTON_WHEEL_DOWN)
 		_mouse(false, MOUSE_BUTTON_WHEEL_DOWN)
 		await _frames(4)
 		seen.append(player.get_slot())
-	_check("scrolling goes through everything %s" % [seen], seen == [7, 6, 1, 2, 3, 4, 5, 0])
+	_check("scrolling goes through everything %s" % [seen], seen == [7, 6, 1, 2, 3, 4, 5, 8, 0])
 	_tap(KEY_3)
 	await _seconds(0.5)
 	_check("knife in hand", player.get_slot() == 6)
@@ -1129,6 +1129,59 @@ func _rounds() -> void:
 	_check("and nothing if there was none", hud._about_death(two, {"killer": 1, "late_by": 0.0}).size() == 1)
 	place.free()
 	print("average fps in rounds: %d" % ((Engine.get_process_frames() - frames) / ((Time.get_ticks_msec() - started) / 1000.0)))
+
+
+func _sensor() -> void:
+	menu.play(player.start_practice)
+	await _seconds(0.4)
+	_check("no sensor yet", player.get_sensors().is_empty())
+	_tap(KEY_9)
+	await _seconds(0.5)
+	_check("9 takes the sensor", player.get_slot() == 8)
+	await _save("sensor_hand")
+	_mouse(true, MOUSE_BUTTON_RIGHT)
+	await _seconds(0.4)
+	_mouse(false, MOUSE_BUTTON_RIGHT)
+	await _seconds(3.0)
+	var sensors: Array = player.get_sensors()
+	_check("it sticks where it lands", sensors.size() == 1 and sensors[0][3])
+	if sensors.is_empty():
+		return
+	_check("and hears nobody standing", sensors[0][4] < 0.0)
+	await _seconds(1.0)
+	_key(KEY_D, true)
+	await _seconds(0.35)
+	_key(KEY_D, false)
+	_key(KEY_A, true)
+	await _seconds(0.35)
+	_key(KEY_A, false)
+	sensors = player.get_sensors()
+	_check("running wakes it", sensors[0][4] >= 0.0 and sensors[0][5] == 1)
+	await _save("sensor_hears")
+	var drawn: Node3D = root.get_node("Main/Grenades").sensors.values()[0]
+	_check("it is drawn there", drawn.position.distance_to(sensors[0][1]) < 0.01)
+	# From close up, a little to the side.
+	var at: Vector3 = sensors[0][1]
+	var from: Vector3 = at + (camera.global_position - at).normalized() * 1.6
+	player.teleport(Vector3(from.x, 0, from.z) / 0.0254 + Vector3.UP, 0.0, 0.0)
+	await _seconds(0.3)
+	var way: Vector3 = at - camera.global_position
+	player.teleport(Vector3(from.x, 0, from.z) / 0.0254 + Vector3.UP, rad_to_deg(atan2(-way.x, -way.z)), rad_to_deg(asin(way.normalized().y)))
+	await _seconds(0.3)
+	await _save("sensor_near")
+	_tap(KEY_1)
+	await _seconds(0.6)
+	_mouse(true)
+	_mouse(false)
+	await _seconds(0.3)
+	_check("a shot breaks it", player.get_sensors().is_empty())
+
+	# You attack first, and attackers have none.
+	menu.play(player.start_rounds.bind(5, 4, true, false))
+	await _seconds(1.0)
+	var attacks: bool = player.get_round().attacking
+	_check("only defenders are offered one", player.get_shop()[-1].offered != attacks)
+	await _save("sensor_shop")
 
 
 func _sounds() -> void:

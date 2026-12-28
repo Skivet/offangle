@@ -449,7 +449,7 @@ fn everything_but_the_pistol_costs_points() {
     assert_eq!(duel.shop(Item::Gun(Gun::Rifle)), 800);
     assert_eq!(duel.shop(Item::Grenade(Kind::Flash)), 600);
     assert_eq!(duel.shop(Item::Grenade(Kind::Flash)), 800);
-    assert_eq!(you(&duel).grenades, [0; 4]);
+    assert_eq!(you(&duel).grenades, [0; 5]);
     // Two smokes fit.
     let points = [0; 3].map(|_| duel.shop(Item::Grenade(Kind::Smoke)));
     assert_eq!(points, [500, 200, 800]);
@@ -541,7 +541,7 @@ fn one_portal_grenade_makes_a_pair() {
     assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 1000);
     assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 2500);
     assert_eq!(duel.shop(Item::Grenade(Kind::Portal)), 1000);
-    assert_eq!(duel.game.fighters[YOU].grenades, [0, 0, 0, 2]);
+    assert_eq!(duel.game.fighters[YOU].grenades, [0, 0, 0, 2, 0]);
     duel.until(Phase::Live);
     for (n, yaw) in [(1, 0.0_f32), (2, 90.0)] {
         duel.act(YOU, Act::Switch(Slot::Grenade(Kind::Portal)));

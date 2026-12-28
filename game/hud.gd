@@ -5,8 +5,8 @@ const ScoreBar := preload("res://score_bar.gd")
 const Scoreboard := preload("res://scoreboard.gd")
 const Chat := preload("res://chat.gd")
 ## In the order of the number keys.
-const STRIP := [0, 7, 6, 1, 2, 3, 4, 5]
-const STRIP_NAMES := ["", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol"]
+const STRIP := [0, 7, 6, 1, 2, 3, 4, 5, 8]
+const STRIP_NAMES := ["", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol", "Sensor"]
 const GUN_NAMES := ["Rifle", "SMG", "Marksman rifle", "Pistol", "Heavy pistol", "Shotgun"]
 
 @onready var player: Player = $"../Player"
@@ -389,6 +389,11 @@ func _draw_names() -> void:
 			Sound.play("mark", -6.0)
 			marked[spot.by] = spot.at
 		_draw_mark(spot, fighters[spot.by].name, scale_to_layer)
+	for sensor in player.get_sensors():
+		var ago: float = sensor[4]
+		if sensor[3] and ago >= 0.0 and ago < 2.5:
+			var warning := {"position": sensor[1], "enemy": true, "left": 1.0 - ago / 2.5, "up": 0.3}
+			_draw_mark(warning, "Sensor hears %d" % sensor[5], scale_to_layer)
 
 
 ## What a teammate pointed out. At the edge of the screen if it is elsewhere.
@@ -397,7 +402,7 @@ func _draw_mark(spot: Dictionary, by: String, scale_to_layer: Vector2) -> void:
 	color.a = clampf(spot.left * 5.0, 0.0, 1.0)
 	var shadow := Color(INK, 0.6 * color.a)
 	var foot: Vector3 = spot.position
-	var top := foot + Vector3.UP * (1.9 if spot.enemy else 1.0)
+	var top: Vector3 = foot + Vector3.UP * spot.get("up", 1.9 if spot.enemy else 1.0)
 	var away := camera.global_position.distance_to(top)
 	var at := camera.unproject_position(top) * scale_to_layer
 	var middle := names.size / 2.0
@@ -473,7 +478,8 @@ func _show_slots() -> void:
 			row.gun = gun
 			set_icon(row.picture, GUN_ICONS[gun])
 		row.name.text = STRIP_NAMES[slot] if gun < 0 else GUN_NAMES[gun]
-		var left: int = grenades[slot - 2] if slot >= 2 and slot < 6 else -1
+		var kind := Style.grenade_in(slot)
+		var left: int = grenades[kind] if kind >= 0 else -1
 		row.count.text = "" if left < 0 else "×%d" % left
 		if slot == 1:
 			# Until both ends are charged again.

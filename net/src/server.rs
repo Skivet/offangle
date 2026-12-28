@@ -8,6 +8,7 @@ use sim::duel;
 use sim::game::{Act, Hit, Input, Press, Trigger, step_with};
 use sim::past::Past;
 use sim::rounds::{Bomb, Phase};
+use sim::sensor;
 use sim::{BotSkill, Game, Level, Map, Shot, TICK, TICK_RATE, Tuning, Vec3};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
@@ -112,6 +113,8 @@ struct Peer {
     bomb_until: u32,
     /// The dropped guns they have seen, which they may remember.
     seen_guns: Vec<u32>,
+    /// Sensors of the other team this player saw or heard.
+    seen_sensors: Vec<u32>,
     skin: u8,
     /// The number of their last chat message, and when it came.
     said: u32,
@@ -384,6 +387,7 @@ impl Server {
             known_until: vec![0; self.game.fighters.len()],
             bomb_until: 0,
             seen_guns: Vec::new(),
+            seen_sensors: Vec::new(),
             skin: 0,
             said: 0,
             said_at: 0,
@@ -546,6 +550,7 @@ impl Server {
             if (self.tick + index as u32).is_multiple_of(LOOK_EVERY) {
                 self.look_around(index);
                 self.look_for_guns(index);
+                self.look_for_sensors(index);
             }
             self.send_snapshot(index);
         }
@@ -573,6 +578,7 @@ impl Server {
             peer.known_until.fill(0);
             peer.bomb_until = 0;
             peer.seen_guns.clear();
+            peer.seen_sensors.clear();
         }
         self.think();
         self.news
@@ -616,6 +622,26 @@ impl Server {
         self.peers[index].seen_guns = seen;
     }
 
+    /// The same for sensors, which can also be heard when they beep.
+    fn look_for_sensors(&mut self, index: usize) {
+        let (game, world) = (&self.game, &self.level.world);
+        let eyes = self.eyes_of(self.peers[index].seat);
+        let mut seen = std::mem::take(&mut self.peers[index].seen_sensors);
+        seen.retain(|id| game.sensors.iter().any(|s| s.id == *id));
+        for sensor in &game.sensors {
+            let points = [sensor.pos + sensor.normal * 2.0];
+            let beeps = sensor.count(game.time, 0.5) > 0;
+            let notices = |eye: &usize| {
+                let away = game.fighters[*eye].body.eye().distance(sensor.pos);
+                beeps && away < sensor::RANGE || game.could_see(world, *eye, &points)
+            };
+            if !seen.contains(&sensor.id) && eyes.iter().any(notices) {
+                seen.push(sensor.id);
+            }
+        }
+        self.peers[index].seen_sensors = seen;
+    }
+
     /// The dead look through the eyes of their teammates.
     fn eyes_of(&self, seat: usize) -> Vec<usize> {
         let game = &self.game;
@@ -638,6 +664,9 @@ impl Server {
         // Your own is there at once, or it would vanish for a moment.
         game.loose
             .retain(|l| l.by == peer.seat || peer.seen_guns.contains(&l.id));
+        game.sensors.retain(|s| {
+            !self.game.are_enemies(peer.seat, s.owner) || peer.seen_sensors.contains(&s.id)
+        });
         game.marks
             .retain(|m| !self.game.are_enemies(peer.seat, m.by));
         let attacks = self.game.is_attacker(peer.seat);
@@ -750,6 +779,7 @@ impl Peer {
         self.known_until.fill(0);
         self.bomb_until = 0;
         self.seen_guns.clear();
+        self.seen_sensors.clear();
     }
 
     /// Takes inputs that arrived `at`, in seconds since the server started.

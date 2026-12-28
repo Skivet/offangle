@@ -26,6 +26,7 @@ pub mod portal;
 pub mod random;
 pub mod rifle;
 pub mod rounds;
+pub mod sensor;
 pub mod shop;
 pub mod tactics;
 pub mod target;

@@ -25,7 +25,7 @@ const DEGREES_PER_COUNT: f32 = 0.022;
 const STAIR_SMOOTHING: f32 = 18.0;
 /// How quickly the view levels out after a portal turned it, per second.
 const LEVEL_OUT: f32 = 9.0;
-const SLOTS: [Slot; 8] = [
+const SLOTS: [Slot; 9] = [
     Slot::Main,
     Slot::PortalGun,
     Slot::Grenade(Kind::Smoke),
@@ -34,6 +34,7 @@ const SLOTS: [Slot; 8] = [
     Slot::Grenade(Kind::Portal),
     Slot::Knife,
     Slot::Pistol,
+    Slot::Grenade(Kind::Sensor),
 ];
 const NAMES: [&str; 12] = [
     "You", "Moss", "Pixel", "Juno", "Brick", "Otter", "Vex", "Nacho", "Fern", "Turbo", "Echo",
@@ -601,6 +602,7 @@ impl Player {
                 vdict! {
                     "price" => item.price(),
                     "owned" => owned,
+                    "offered" => self.now.is_for(YOU, *item),
                     // Points missing, if you return the gun you bought.
                     "short" => item.price().saturating_sub(you.points + back),
                 }
@@ -1151,6 +1153,32 @@ impl Player {
     fn get_takeable(&self) -> i64 {
         let found = self.now.within_reach(&self.client.level.world, YOU);
         found.map_or(-1, |i| thing_number(self.now.loose[i].thing))
+    }
+
+    /// How far sensors hear someone run, in meters.
+    #[func]
+    fn get_sensor_range() -> f32 {
+        sim::sensor::RANGE * METERS_PER_UNIT
+    }
+
+    /// Sensors as `[id, position, normal, whether it is your team's, seconds
+    /// since it heard someone, how many]`. The time is -1 if it never did.
+    #[func]
+    fn get_sensors(&self) -> Array<VarArray> {
+        let sensors = self.now.sensors.iter();
+        sensors
+            .map(|s| {
+                let (at, count) = s.heard.unwrap_or((self.now.time + 1.0, 0));
+                varray![
+                    s.id as i64,
+                    to_meters(s.pos),
+                    to_godot(s.normal),
+                    !self.now.are_enemies(YOU, s.owner),
+                    self.now.time - at,
+                    count as i64
+                ]
+            })
+            .collect()
     }
 
     /// Flashes, blasts and portal grenades that just went off, as

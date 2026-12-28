@@ -32,10 +32,18 @@ pub enum Kind {
     Blast,
     /// Opens the thrower's orange portal where it sticks.
     Portal,
+    /// Sticks where it lands and hears enemies run by. Only for defenders.
+    Sensor,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Smoke, Kind::Flash, Kind::Blast, Kind::Portal];
+    pub const ALL: [Kind; 5] = [
+        Kind::Smoke,
+        Kind::Flash,
+        Kind::Blast,
+        Kind::Portal,
+        Kind::Sensor,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -47,7 +55,7 @@ pub struct Grenade {
     pub vel: Vec3,
     pub age: f32,
     pub resting: bool,
-    /// For portal grenades: the direction into the surface it stuck to.
+    /// For portals and sensors: the direction into the surface it stuck to.
     pub stuck: Option<Vec3>,
 }
 
@@ -128,7 +136,7 @@ impl Grenade {
     }
 
     pub fn advance(&mut self, space: Space, dt: f32) {
-        if self.kind == Kind::Portal && self.is_done() {
+        if matches!(self.kind, Kind::Portal | Kind::Sensor) && self.is_done() {
             return;
         }
         self.age += dt;
@@ -140,6 +148,11 @@ impl Grenade {
             let Some(normal) = glide(space, &mut self.pos, &mut self.vel, &mut left) else {
                 continue;
             };
+            if self.kind == Kind::Sensor {
+                self.stuck = Some(-normal);
+                self.resting = true;
+                return;
+            }
             if self.kind == Kind::Portal && self.age - left >= ARM_SECONDS {
                 self.stick(space, normal);
                 if self.stuck.is_some() {
@@ -155,6 +168,7 @@ impl Grenade {
         match self.kind {
             Kind::Smoke => (self.resting && self.age > 0.5) || self.age > 6.0,
             Kind::Flash | Kind::Blast => self.age >= FUSE_SECONDS,
+            Kind::Sensor => self.stuck.is_some() || self.age > 6.0,
             // Lying around where nothing fits, it fizzles.
             Kind::Portal => {
                 self.stuck.is_some() || (self.resting && self.age >= FUSE_SECONDS) || self.age > 6.0

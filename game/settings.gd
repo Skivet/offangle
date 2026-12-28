@@ -85,6 +85,7 @@ const ACTIONS := [
 	["slot_4", "Flash", [KEY_6]],
 	["slot_5", "Blast", [KEY_7]],
 	["slot_6", "Portal pair", [KEY_8]],
+	["slot_9", "Sensor", [KEY_9]],
 	["buy", "Buy / pick a gun", [KEY_B]],
 	["use", "Plant, defuse, take a gun", [KEY_E]],
 	["drop_bomb", "Throw gun, hold for the bomb", [KEY_G]],

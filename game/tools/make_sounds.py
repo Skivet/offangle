@@ -389,6 +389,7 @@ one("round_start", 803, lambda r: tune([294, 440], 0.13, 0.9) + 0.25 * noise(r, 
 one("won", 809, lambda r: tune([440, 587], 0.13, 1.8) + sum(0.6 * at(1.8, 0.26, bell(p, 1.5, 3.2)) for p in (587, 740, 880)) + 0.7 * at(1.8, 0.26, drop(clock(0.7), 170, 62, 14) * fall(clock(0.7), 6)), 0.44)
 one("lost", 810, lambda r: tune([330, 311], 0.20, 1.8) + sum(0.6 * at(1.8, 0.40, bell(p, 1.3, 3.6)) for p in (233, 277)) + 0.8 * at(1.8, 0.40, drop(clock(0.8), 110, 41, 9) * fall(clock(0.8), 5)), 0.44)
 one("kill", 804, lambda r: tune([880, 1319], 0.05, 0.4), 0.42)
+one("sensor", 811, lambda r: at(0.42, 0.0, 0.7 * np.sin(2 * np.pi * 1650 * clock(0.07)) * fall(clock(0.07), 26, 0.002)) + at(0.42, 0.11, np.sin(2 * np.pi * 2200 * clock(0.3)) * fall(clock(0.3), 15, 0.002)), 0.4)
 one("mark", 805, lambda r: tune([1175, 1760], 0.055, 0.35), 0.35)
 one("hover", 807, lambda r: bell(1400, 0.05, 110), 0.12)
 one("press", 808, lambda r: bell(760, 0.12, 48) + 0.35 * click(r, 0.12, 2400, 110, 0.4), 0.26)

@@ -1,14 +1,15 @@
 extends Node3D
 ## Draws grenades, smoke, flashes, blasts and the practice throw preview.
 
-const KINDS := ["smoke", "flash", "blast", "portal"]
-const COLORS := [Color(0.55, 0.62, 0.66), Color(0.9, 0.92, 1.0), Color(0.85, 0.20, 0.10), Color(0.62, 0.30, 1.0)]
+const KINDS := ["smoke", "flash", "blast", "portal", "sensor"]
+const COLORS := [Color(0.55, 0.62, 0.66), Color(0.9, 0.92, 1.0), Color(0.85, 0.20, 0.10), Color(0.62, 0.30, 1.0), Color(0.30, 0.85, 1.0)]
 const TUNNELS := 12
 
 @onready var player: Player = $"../Player"
 
 var flying := {}
 var smokes := {}
+var sensors := {}
 var heard_bangs := {}
 var noise: NoiseTexture3D
 var tunnels: Array[Dictionary] = []
@@ -38,7 +39,7 @@ func _ready() -> void:
 
 
 func _clear() -> void:
-	for table: Dictionary in [flying, smokes]:
+	for table: Dictionary in [flying, smokes, sensors]:
 		for key: int in table.keys():
 			table[key].queue_free()
 		table.clear()
@@ -48,11 +49,14 @@ func _clear() -> void:
 func _process(delta: float) -> void:
 	_update_flying(delta)
 	_update_smokes(delta)
+	_update_sensors()
 	for bang in player.get_bangs():
 		if not heard_bangs.has(bang[0]):
 			heard_bangs[bang[0]] = true
 			if KINDS[bang[1]] == "portal":
 				Sound.play_at("portal" if bang[3] else "portal_fail", bang[2], 2.0, 14.0)
+			elif KINDS[bang[1]] == "sensor":
+				Sound.play_at("mag_in" if bang[3] else "impact_metal", bang[2], -2.0, 6.0)
 			else:
 				_go_off(KINDS[bang[1]], bang[2])
 	_update_preview()
@@ -78,6 +82,43 @@ func _update_flying(delta: float) -> void:
 		if not present.has(id):
 			flying[id].queue_free()
 			flying.erase(id)
+
+
+## Yours glow blue and theirs red. They light up when they hear someone, and
+## beep for the enemies too.
+func _update_sensors() -> void:
+	var present := {}
+	for sensor in player.get_sensors():
+		var id: int = sensor[0]
+		var friend: bool = sensor[3]
+		present[id] = true
+		if not sensors.has(id):
+			var body := Style.sensor(ScaledLayer.FRIEND if friend else ScaledLayer.ENEMY)
+			var up: Vector3 = sensor[2]
+			var side := up.cross(Vector3.RIGHT if absf(up.x) < 0.8 else Vector3.FORWARD).normalized()
+			body.transform = Transform3D(Basis(side, up, side.cross(up)).scaled(Vector3.ONE * 2.2), sensor[1])
+			var glow := OmniLight3D.new()
+			glow.light_color = ScaledLayer.FRIEND if friend else ScaledLayer.ENEMY
+			glow.omni_range = 2.5
+			glow.position.y = 0.05
+			body.add_child(glow)
+			body.set_meta("glow", glow)
+			body.set_meta("ago", 99.0)
+			add_child(body)
+			sensors[id] = body
+		var body: Node3D = sensors[id]
+		var ago: float = sensor[4] if sensor[4] >= 0.0 else 99.0
+		if ago < body.get_meta("ago") - 0.2:
+			if friend:
+				Sound.play("sensor", -7.0)
+			else:
+				Sound.play_at("sensor", body.position, 0.0, 7.0)
+		body.set_meta("ago", ago)
+		body.get_meta("glow").light_energy = 0.25 + 2.5 * clampf(1.0 - ago / 0.6, 0.0, 1.0)
+	for id: int in sensors.keys():
+		if not present.has(id):
+			sensors[id].queue_free()
+			sensors.erase(id)
 
 
 func _update_smokes(delta: float) -> void:

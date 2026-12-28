@@ -63,8 +63,8 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | Y / U or Enter | Chat with everyone / with your team |
 | Left click / R | Fire / reload |
 | 1–4 | Main gun, pistol, knife, portal gun |
-| 5–8 | Smoke, flash, blast, portal pair |
-| B, then 1–9 and 0 | Buy before a round, or pick your guns |
+| 5–9 | Smoke, flash, blast, portal pair, sensor |
+| B, then 1–9, 0 and - | Buy before a round, or pick your guns |
 | Wheel, Q | Next weapon, previous one |
 | Guns: right click | Aim down the sights: steadier, but slower |
 | Knife: left / right click | Slash / stab, deadly from behind |
@@ -191,8 +191,8 @@ RX 5700 XT:
   recharging where it was, and practice has no wait at all.
 - In competitive bomb rounds, everything but the pistol and the knife costs
   points: heavy pistol 700, SMG 1300, shotgun 1500, rifle 2700, marksman rifle
-  3200, portal gun 4750, smoke 300, flash 200, blast 300, portal pair 1500. You
-  start each half with 800, and whoever survives keeps their things.
+  3200, portal gun 4750, smoke 300, flash 200, blast 300, portal pair 1500,
+  sensor 400. You start each half with 800, and whoever survives keeps their things.
 - A won round pays 3250, a lost one 1400 and more after several in a row. Kills
   pay 300, with the shotgun 900, the SMG 600, the marksman rifle 200 and the
   knife 1500. Planting and defusing pay 300.
@@ -224,6 +224,14 @@ RX 5700 XT:
 - The shotgun fires eight bullets in a fixed pattern, of which only the turn is
   random. It kills with one shot across a small room, about five meters. At ten
   meters it takes two, and across a street it hardly hurts.
+- Only defenders have sensors. You throw one like a grenade, and it sticks to
+  whatever it hits first. It hears enemies who run within 15 meters, through
+  walls and portals too, and sprinting from further away. The team learns which
+  sensor it was and how many it heard, never where they are. Walking and ducking
+  are silent. It beeps out loud, so attackers know that they were noticed, and
+  one bullet or a blast breaks it. A team can have two at once, and a third
+  replaces the oldest. It costs 400 points, and in casual rounds every defender
+  gets one.
 - Blasts destroy every portal they reach, yours too. It doesn't matter whose it
   is. Someone standing in it keeps it open until they step out.
 - A portal pair is two grenades that belong together. Throw them whenever you

@@ -201,8 +201,8 @@ func _stand(body: Dictionary, now: Dictionary, step: Vector3, moved: float, delt
 func _show_held(body: Dictionary, now: Dictionary) -> int:
 	body.knife.visible = now.holding == 6 and not now.planting
 	body.bomb.visible = now.planting
-	var throwing: int = now.holding - 2 if now.holding >= 2 and now.holding <= 5 and not now.planting else -1
-	for kind in 4:
+	var throwing: int = -1 if now.planting else Style.grenade_in(now.holding)
+	for kind in 5:
 		body.grenades[kind].visible = kind == throwing
 	var model := -1
 	if now.empty or now.planting:
@@ -351,7 +351,7 @@ func _build(index: int) -> Dictionary:
 	knife.position = Vector3(0.125, 1.275, -0.24) - gun.position
 	gun.add_child(knife)
 	var grenades: Array[Node3D] = []
-	for kind in 4:
+	for kind in 5:
 		var grenade: Node3D = preload("res://grenades.gd").model(kind)
 		grenade.position = Vector3(0.125, 1.335, -0.22) - gun.position
 		grenade.hide()

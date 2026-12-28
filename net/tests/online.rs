@@ -1467,3 +1467,74 @@ fn standing_on_a_teammate_is_steady_online() {
     assert!((53.5..54.5).contains(&lowest), "{lowest}");
     assert!(corrections < 20, "{corrections} corrections");
 }
+
+#[test]
+fn enemies_learn_of_a_sensor_when_it_beeps() {
+    use sim::sensor::Sensor;
+    let people = (0..2).map(|i| person(i, FAR, 100.0)).collect();
+    let mut net = Net::new(rounds(5, 13), people);
+    net.wait_for(Phase::Live);
+    let seats = [net.seat_of(0), net.seat_of(1)];
+    let attacks = net.server.game.is_attacker(seats[0]);
+    let (attacker, defender) = if attacks { (0, 1) } else { (1, 0) };
+    let home = net.server.game.fighters[seats[attacker]].body.pos;
+    let far = net.server.game.fighters[seats[defender]].body.pos;
+    // Through a wall, close enough to be heard running. Never seen.
+    let world = net.people[0].client.level.world.clone();
+    let hidden = |p: &Vec3| {
+        let eye = home + Vec3::Y * 64.0;
+        let around = [Vec3::ZERO, Vec3::X * 60.0, Vec3::NEG_X * 60.0];
+        let around = around
+            .into_iter()
+            .chain([Vec3::Z * 60.0, Vec3::NEG_Z * 60.0]);
+        let mut around = around.map(|side| eye + side);
+        let point = sim::Hull {
+            mins: Vec3::ZERO,
+            maxs: Vec3::ZERO,
+        };
+        world.trace(*p, *p - Vec3::Y * 6.0, point).hit()
+            && !world.trace(*p, *p + Vec3::Y * 6.0, point).hit()
+            && around.all(|eye| !world.is_clear(eye, *p + Vec3::Y * 2.0))
+    };
+    let spots =
+        (0..60 * 60).map(|i| Vec3::new((i % 60) as f32 * 14.0, 2.0, (i / 60) as f32 * 14.0));
+    let mut spots = spots.map(|p| home + Vec3::new(p.x - 420.0, 0.0, p.z - 420.0));
+    let spot = spots
+        .find_map(|p| Some(p.with_y(2.0)).filter(|p| p.distance(home) < 420.0 && hidden(p)))
+        .expect("somewhere behind a wall");
+    net.server.game.sensors.push(Sensor {
+        id: 9999,
+        owner: seats[defender],
+        pos: spot,
+        normal: Vec3::Y,
+        placed_at: net.server.game.time,
+        heard: None,
+        broken: false,
+    });
+    let calm = |net: &mut Net, seconds: f64, run: bool| {
+        // One step is one frame of one of the two.
+        for step in 0..(seconds * 200.0) as usize {
+            for (i, fighter) in net.server.game.fighters.iter_mut().enumerate() {
+                fighter.health = 100.0;
+                if !seats.contains(&i) {
+                    fighter.body = State::at(far + Vec3::X * 60.0);
+                }
+            }
+            let way = if step / 60 % 2 == 0 { 1.0 } else { -1.0 };
+            net.frame(|who, _| Keys {
+                side: if run && who == attacker { way } else { 0.0 },
+                ..Keys::default()
+            });
+        }
+    };
+    let known = |net: &Net, who: usize| {
+        let screen = net.people[who].screen.as_ref().unwrap();
+        screen.sensors.iter().filter(|s| s.id == 9999).count()
+    };
+    calm(&mut net, 1.5, false);
+    assert_eq!((known(&net, defender), known(&net, attacker)), (1, 0));
+    calm(&mut net, 2.5, true);
+    let heard = net.server.game.sensors.iter().find(|s| s.id == 9999);
+    assert!(heard.expect("still there").heard.is_some(), "heard nobody");
+    assert_eq!((known(&net, defender), known(&net, attacker)), (1, 1));
+}

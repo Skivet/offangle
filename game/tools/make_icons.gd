@@ -3,7 +3,7 @@ extends SceneTree
 ## godot --path game -s tools/make_icons.gd
 
 const SIZE := Vector2i(256, 96)
-const NAMES := ["rifle", "smg", "marksman", "pistol", "heavy", "shotgun", "portal_gun", "knife", "smoke", "flash", "blast", "portal_pair"]
+const NAMES := ["rifle", "smg", "marksman", "pistol", "heavy", "shotgun", "portal_gun", "knife", "smoke", "flash", "blast", "portal_pair", "sensor"]
 
 
 func _initialize() -> void:

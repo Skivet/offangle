@@ -143,7 +143,7 @@ func _ready() -> void:
 	_change_skin()
 	crosshair = get_tree().root.find_child("Crosshair", true, false)
 	player.swung.connect(_on_swung)
-	for kind in 4:
+	for kind in 5:
 		var grenade: Node3D = preload("res://grenades.gd").model(kind)
 		grenade.transform = _grenade_rest().scaled_local(Vector3.ONE * GRENADE_SIZE)
 		for part: MeshInstance3D in grenade.find_children("*", "MeshInstance3D", true, false):
@@ -273,11 +273,11 @@ func _process(delta: float) -> void:
 		hands.hold_bomb(transform, typed)
 	elif slot == 6:
 		hands.hold_one(false, knife.transform * knife.get_child(0).transform, transform)
-	elif slot >= 2 and slot <= 5:
+	elif Style.grenade_in(slot) >= 0:
 		var way := WOUND_LOW if low else WOUND_UP
 		var arm := smoothstep(0.0, 1.0, wound)
 		var held := Transform3D(Basis.from_euler(way[1] * arm), way[0] * arm) * _grenade_rest()
-		grenades[slot - 2].transform = held.scaled_local(Vector3.ONE * GRENADE_SIZE)
+		grenades[Style.grenade_in(slot)].transform = held.scaled_local(Vector3.ONE * GRENADE_SIZE)
 		hands.hold_one(true, held, transform)
 		hands.pull_pin(_grenade_rest(), transform, clampf(since_pin / 0.24, 0.0, 1.0))
 	else:
@@ -316,10 +316,10 @@ func _throw(delta: float) -> void:
 	if now:
 		# The left button throws far, the right one short and low.
 		low = Input.is_action_pressed("alt_fire") and not Input.is_action_pressed("fire")
-		thrown = slot - 2
+		thrown = maxi(Style.grenade_in(slot), 0)
 	elif pin and visible and not player.paused and raise >= 1.0 and not player.is_planting():
 		# Changing your mind and taking something else isn't a throw.
-		if player.get_slot() == thrown + 2 or player.get_grenades()[thrown] == 0:
+		if Style.grenade_in(player.get_slot()) == thrown or player.get_grenades()[thrown] == 0:
 			throwing = THROW_SECONDS
 	pin = now
 	wound = move_toward(wound, 1.0 if now else 0.0, delta / 0.13)
@@ -373,8 +373,8 @@ func _show_slot(delta: float) -> void:
 		portal_gun.get_node("Core").position.y = 0.004 + sin(Time.get_ticks_msec() * 0.0022) * 0.004
 	knife.visible = slot == 6 and throwing <= 0.0
 	bomb.visible = slot == BOMB and throwing <= 0.0
-	for kind in 4:
-		grenades[kind].visible = slot == kind + 2 and throwing <= 0.0
+	for kind in 5:
+		grenades[kind].visible = Style.grenade_in(slot) == kind and throwing <= 0.0
 	var shot := player.get_portal_shot()
 	if shot[0] != portal_shots:
 		portal_shots = shot[0]

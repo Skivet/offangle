@@ -293,6 +293,7 @@ impl Game {
         self.loose.clear();
         self.smokes.clear();
         self.gaps.clear();
+        self.sensors.clear();
         let mut places = [0; 2];
         for who in 0..self.fighters.len() {
             let team = self.fighters[who].team.expect("rounds are played in teams");
@@ -303,7 +304,9 @@ impl Game {
             self.arrive(who, base[place % base.len()]);
             let fighter = &mut self.fighters[who];
             fighter.protected_until = 0.0;
+            let defends = team != rounds.attackers;
             if !rounds.competitive {
+                fighter.grenades[Kind::Sensor as usize] = defends as u8;
                 continue;
             }
             // Survivors keep what they have.
@@ -316,7 +319,7 @@ impl Game {
                 Gun::Pistol
             });
             fighter.portal_gun = survived && before.portal_gun;
-            fighter.grenades = if survived { before.grenades } else { [0; 4] };
+            fighter.grenades = if survived { before.grenades } else { [0; 5] };
             // The other half went with the last round, so it is replaced.
             let halves = &mut fighter.grenades[Kind::Portal as usize];
             *halves = halves.next_multiple_of(PORTAL_THROWS);

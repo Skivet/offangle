@@ -162,8 +162,31 @@ static func _dummy(upper: Node3D, head: Node3D, m: Dictionary) -> void:
 	_part(head, _box(0.075, 0.010, 0.008), m.light, Vector3(0, 0.002, -0.098))
 
 
+## Which grenade is in a slot, or -1. Sensors came after the knife and pistol.
+static func grenade_in(slot: int) -> int:
+	return slot - 2 if slot >= 2 and slot <= 5 else 4 if slot == 8 else -1
+
+
+## A flat drum with a glowing ring and a bright eye on top, which is up.
+static func sensor(color: Color) -> Node3D:
+	var root := Node3D.new()
+	var dark := _still(Color(0.13, 0.13, 0.18))
+	var metal := _still(Color(0.40, 0.43, 0.51), 0.6)
+	var light := _still(color, 0.0, 1.5)
+	_loft(root, dark, [[-0.020, 0.030, 0.030, 0.0], [-0.016, 0.037, 0.037, 0.0], [-0.004, 0.037, 0.037, 0.0], [0.0, 0.032, 0.032, 0.0]], 8)
+	_loft(root, light, [[-0.002, 0.033, 0.033, 0.0], [0.004, 0.033, 0.033, 0.0]], 16)
+	_loft(root, metal, [[0.002, 0.034, 0.034, 0.0], [0.008, 0.031, 0.031, 0.0], [0.014, 0.018, 0.018, 0.0], [0.015, 0.0, 0.0, 0.0]], 8)
+	_loft(root, light, [[0.012, 0.010, 0.010, 0.0], [0.020, 0.008, 0.008, 0.0], [0.023, 0.0, 0.0, 0.0]], 10)
+	for i in 4:
+		var out := Vector2.from_angle(TAU * (i + 0.5) / 4.0) * 0.036
+		_part(root, _box(0.010, 0.016, 0.014), metal, Vector3(out.x, -0.011, out.y)).rotation.y = -TAU * (i + 0.5) / 4.0
+	return root
+
+
 ## Canisters for smoke and light, a caged charge, and one half of a portal.
 static func grenade(kind: int, color: Color) -> Node3D:
+	if kind == 4:
+		return sensor(color)
 	var root := Node3D.new()
 	var metal := _still(Color(0.40, 0.43, 0.51), 0.6)
 	var dark := _still(Color(0.13, 0.13, 0.18))

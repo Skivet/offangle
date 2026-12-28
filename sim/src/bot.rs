@@ -275,14 +275,15 @@ impl Bot {
             });
         }
         let pair = order.is_some_and(|o| o.buys_portals);
-        for item in self.shop(me, game, pair) {
+        let sensor = order.is_some_and(|o| o.buys_sensor);
+        for item in self.shop(me, game, pair, sensor) {
             input.presses.push(press(Act::Shop(item)));
         }
         input
     }
 
     /// Decides once per round or life what to buy or pick.
-    fn shop(&mut self, me: usize, game: &Game, portals: bool) -> Vec<Item> {
+    fn shop(&mut self, me: usize, game: &Game, portals: bool, sensors: bool) -> Vec<Item> {
         let my = &game.fighters[me];
         if self.shopped == my.arrivals || !game.can_shop(me) {
             return Vec::new();
@@ -328,6 +329,10 @@ impl Bot {
         let has_portals = my.portal_gun || my.grenades[Kind::Portal as usize] > 0;
         if portals && armed && !has_portals && !buy(Item::PortalGun, 0) {
             buy(Item::Grenade(Kind::Portal), 0);
+        }
+        let sensor = Kind::Sensor as usize;
+        if sensors && my.grenades[sensor] == 0 {
+            buy(Item::Grenade(Kind::Sensor), 0);
         }
         for kind in [Kind::Smoke, Kind::Flash, Kind::Blast] {
             if my.grenades[kind as usize] == 0 {

@@ -16,6 +16,7 @@ use crate::portal::{self, Leg, Pair, Space, Wood};
 use crate::random;
 use crate::rifle::{Aim, Weapon};
 use crate::rounds::{Bomb, Phase, Rounds};
+use crate::sensor::Sensor;
 use crate::shop::{self, Item};
 use crate::target::Target;
 use crate::{TICK, Tuning, World};
@@ -61,7 +62,7 @@ pub enum Slot {
 
 impl Slot {
     /// The order in which scrolling goes through them.
-    pub const ORDER: [Self; 8] = [
+    pub const ORDER: [Self; 9] = [
         Self::Main,
         Self::Pistol,
         Self::Knife,
@@ -70,6 +71,7 @@ impl Slot {
         Self::Grenade(Kind::Flash),
         Self::Grenade(Kind::Blast),
         Self::Grenade(Kind::Portal),
+        Self::Grenade(Kind::Sensor),
     ];
 }
 
@@ -321,7 +323,7 @@ pub struct Fighter {
     pub(crate) arrived_at: f64,
     pub slot: Slot,
     /// How many of each kind of grenade are left.
-    pub grenades: [u8; 4],
+    pub grenades: [u8; 5],
     /// When the portal gun can open its first and second portal again.
     pub portal_charged_at: [f64; 2],
     pub portal_shots: u32,
@@ -373,7 +375,7 @@ impl Fighter {
             arrivals: 0,
             arrived_at: 0.0,
             slot: Slot::Main,
-            grenades: [0; 4],
+            grenades: [0; 5],
             portal_charged_at: [0.0; 2],
             portal_shots: 0,
             portal_shot: None,
@@ -546,10 +548,12 @@ pub struct Game {
     pub flying: Vec<Grenade>,
     pub smokes: Vec<Smoke>,
     pub gaps: Vec<Gap>,
+    /// Sensors in place, the oldest first.
+    pub sensors: Vec<Sensor>,
     /// Flashes and blasts that went off in the last second.
     pub bangs: Vec<Bang>,
     /// Grenades given to each fighter per life.
-    pub loadout: [u8; 4],
+    pub loadout: [u8; 5],
     /// Practice: grenades never run out.
     pub endless: bool,
     /// Only in bomb rounds.
@@ -584,19 +588,19 @@ impl Game {
         Self {
             endless: true,
             portal_recharge: 0.0,
-            ..Self::new(level, 1, None)
+            ..Self::new(level, 1, None, true)
         }
     }
 
     /// Everyone against everyone. Fighter 0 is the person playing.
     pub fn deathmatch(level: &Level, fighters: usize, seconds: f64) -> Self {
-        Self::new(level, fighters, Some(seconds))
+        Self::new(level, fighters, Some(seconds), false)
     }
 
     /// Two teams on a level with bomb sites. The first team is yours.
     /// In a `competitive` match, everything but the pistol costs points.
     pub fn bomb_rounds(level: &Level, team_size: usize, first_to: u32, competitive: bool) -> Self {
-        let mut game = Self::new(level, team_size * 2, None);
+        let mut game = Self::new(level, team_size * 2, None, true);
         for (i, fighter) in game.fighters.iter_mut().enumerate() {
             fighter.team = Some(i / team_size);
         }
@@ -610,7 +614,7 @@ impl Game {
         game
     }
 
-    fn new(level: &Level, fighters: usize, ends_at: Option<f64>) -> Self {
+    fn new(level: &Level, fighters: usize, ends_at: Option<f64>, rounds: bool) -> Self {
         let mut game = Self {
             time: 0.0,
             ends_at,
@@ -622,8 +626,10 @@ impl Game {
             flying: Vec::new(),
             smokes: Vec::new(),
             gaps: Vec::new(),
+            sensors: Vec::new(),
             bangs: Vec::new(),
-            loadout: [2, 1, 1, grenade::PORTAL_THROWS],
+            // Sensors are for defenders, who get theirs when a round starts.
+            loadout: [2, 1, 1, grenade::PORTAL_THROWS, rounds as u8],
             endless: false,
             rounds: None,
             next_id: 0,
@@ -710,8 +716,9 @@ impl Game {
         for fighter in &mut self.fighters {
             fighter.body.turn = Aim::default();
         }
-        self.flying
-            .retain(|g| !g.is_done() || matches!(g.kind, Kind::Smoke | Kind::Portal));
+        self.flying.retain(|g| {
+            !g.is_done() || matches!(g.kind, Kind::Smoke | Kind::Portal | Kind::Sensor)
+        });
     }
 
     /// The same game with `who` as fighter 0 and in team 0, as every player
@@ -728,6 +735,7 @@ impl Game {
         }
         game.flying.iter_mut().for_each(|g| swap(&mut g.owner));
         game.loose.iter_mut().for_each(|l| swap(&mut l.by));
+        game.sensors.iter_mut().for_each(|s| swap(&mut s.owner));
         for mark in &mut game.marks {
             swap(&mut mark.by);
             mark.enemy.iter_mut().for_each(swap);
@@ -785,6 +793,7 @@ impl Game {
             self.go_off(&level.world, done);
         }
         self.close_doomed(&level.world);
+        self.update_sensors(&level.world);
         self.smokes.retain(|s| !s.is_over(time));
         self.gaps.retain(|g| time < g.until);
         self.bangs.retain(|b| time < b.at + 1.0);
@@ -856,6 +865,10 @@ impl Game {
             id,
             ..
         } = grenade;
+        if kind == Kind::Sensor {
+            self.place_sensor(grenade);
+            return;
+        }
         if kind == Kind::Portal {
             let pair = grenade::portal_pair(&self.portals, owner);
             let end = grenade::portal_end(&self.portals, pair);
@@ -936,6 +949,7 @@ impl Game {
             let until = self.time + grenade::GAP_SECONDS;
             self.gaps.push(Gap { center: pos, until });
             self.doom_portals(world, pos);
+            self.blast_sensors(world, pos, PORTAL_BLAST_RADIUS);
             for target in &mut self.targets {
                 let distance = (target.pos(self.time) + Vec3::Y * 40.0).distance(pos);
                 if target.is_up() && world.is_clear(target.pos(self.time) + Vec3::Y * 40.0, pos) {
@@ -1614,6 +1628,9 @@ fn shoot(
         // Everyone hears it and sees where it went, but it hurts nobody.
         if late && hit.take().is_some() {
             next.note_late(who, click);
+        }
+        if !harmless {
+            next.shoot_sensors(who, &legs);
         }
         let stopped = legs.last().map(|l| l.to) != path_end;
         shots.push(Shot {

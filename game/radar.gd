@@ -50,6 +50,16 @@ func _draw() -> void:
 	for flying in player.get_flying():
 		draw_circle(_spot(flying[2]), 2.0, Color.WHITE)
 
+	for sensor in player.get_sensors():
+		var at := _spot(sensor[1])
+		var color := ScaledLayer.ICON_COLORS.sensor if sensor[3] else ENEMY
+		draw_circle(at, 3.0, color)
+		if sensor[3]:
+			var far := Player.get_sensor_range() / half * 0.5 * size.x
+			var fresh := clampf(1.0 - sensor[4] / 2.5, 0.0, 1.0) if sensor[4] >= 0.0 else 0.0
+			draw_circle(at, far, Color(ENEMY, 0.22 * fresh))
+			draw_arc(at, far, 0, TAU, 40, Color(color.lerp(ENEMY, fresh), 0.25 + 0.6 * fresh), 1.2, true)
+
 	var fighters := player.get_fighters()
 	for i in fighters.size():
 		var fighter: Dictionary = fighters[i]

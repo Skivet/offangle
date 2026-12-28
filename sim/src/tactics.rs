@@ -2,7 +2,7 @@
 //! their own orders.
 
 use crate::arena::Level;
-use crate::depot::{Hold, Lineup, Objective};
+use crate::depot::{Hold, Lineup, Objective, find_lineups};
 use crate::game::Game;
 use crate::grenade::{Kind, PORTAL_THROWS, portal_pair};
 use crate::movement::STAND_EYE;
@@ -21,6 +21,8 @@ pub struct Order {
     pub via: Option<usize>,
     /// Whether the plan needs this bot to open portals.
     pub buys_portals: bool,
+    /// Whether this bot is the one to place a sensor at its site.
+    pub buys_sensor: bool,
 }
 
 /// Orders start from this.
@@ -30,6 +32,7 @@ const NOWHERE: Order = Order {
     task: Task::Wait,
     via: None,
     buys_portals: false,
+    buys_sensor: false,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -138,6 +141,19 @@ fn find_shots(level: &Level, nav: &Nav) -> Vec<ShotPair> {
     links.collect()
 }
 
+/// From where each defender stands to where the attackers come in, by site.
+fn find_sensor_throws(level: &Level) -> Vec<Lineup> {
+    let sites = level.objective.iter().flat_map(|o| &o.sites).enumerate();
+    let wanted = sites.flat_map(|(site, s)| {
+        s.holds.iter().map(move |hold| {
+            let from = [hold.pos.x, hold.pos.z];
+            let to = hold.look.to_array();
+            ("sensor", site, false, Kind::Sensor, from, to)
+        })
+    });
+    find_lineups(&level.world, wanted.collect())
+}
+
 pub struct Tactics {
     rng: Rng,
     round: u32,
@@ -154,6 +170,7 @@ pub struct Tactics {
     passages: Vec<u32>,
     jobs: Vec<Option<Job>>,
     pub shot_pairs: Vec<ShotPair>,
+    pub sensor_throws: Vec<Lineup>,
     posts: Vec<(usize, Hold)>,
     /// The site the defenders are helping, and until when.
     pub alarm: Option<(usize, f64)>,
@@ -179,6 +196,7 @@ impl Tactics {
             passages: vec![0; fighters],
             jobs: vec![None; fighters],
             shot_pairs: find_shots(level, nav),
+            sensor_throws: find_sensor_throws(level),
             posts: Vec::new(),
             alarm: None,
             sightings: vec![None; fighters],
@@ -413,6 +431,13 @@ impl Tactics {
                 own.next().copied().filter(|_| self.rng.chance(0.3))
             };
             let mut job = lineup.map(|lineup| (lineup, None));
+            if fighter.grenades[Kind::Sensor as usize] > 0 && self.places_sensor(i, game) {
+                let (place, post) = self.posts[i];
+                let near = |l: &&Lineup| l.from.distance(post.pos);
+                let throws = self.sensor_throws.iter().filter(|l| l.site == place);
+                let first = throws.min_by(|a, b| near(a).total_cmp(&near(b)));
+                job = first.map(|first| (*first, lineup));
+            }
             let portals = fighter.grenades[Kind::Portal as usize] == PORTAL_THROWS;
             let attacks = game.is_attacker(i);
             if portals && self.makers[!attacks as usize] == Some(i) {
@@ -495,7 +520,16 @@ impl Tactics {
                 .smokes
                 .iter()
                 .filter(|s| s.age(game.time) < 6.0 && s.pos.distance(site.center()) < 600.0);
-            if seen.count() >= 2 || smokes.count() >= 2 {
+            // Most of them running at one place is more than a trick.
+            let living = game.fighters.iter().enumerate();
+            let living = living.filter(|(i, f)| game.is_attacker(*i) && f.is_alive());
+            let living = living.count();
+            let mut sensors = game.sensors.iter();
+            let heard = sensors.any(|s| {
+                let near = s.pos.distance(site.center()) < 1100.0;
+                near && s.count(game.time, 1.0) * 2 > living
+            });
+            if seen.count() >= 2 || smokes.count() >= 2 || heard {
                 self.alarm = Some((index, game.time + 8.0));
             }
         }
@@ -504,6 +538,7 @@ impl Tactics {
     pub fn order(&self, who: usize, level: &Level, game: &Game) -> Order {
         let mut order = self.plain_order(who, level, game);
         order.buys_portals = self.makers.contains(&Some(who));
+        order.buys_sensor = self.places_sensor(who, game);
         let going = self.go_at.is_some_and(|t| game.time >= t) && self.style == Style::Portals;
         // Half of them come from behind, the others from in front.
         let mates = (0..who).filter(|&i| !game.are_enemies(who, i)).count();
@@ -631,6 +666,14 @@ impl Tactics {
             task: Task::Wait,
             ..NOWHERE
         }
+    }
+
+    /// One defender at each site.
+    fn places_sensor(&self, who: usize, game: &Game) -> bool {
+        let place = self.posts[who].0;
+        let same =
+            |i: &usize| !self.people[*i] && !game.is_attacker(*i) && self.posts[*i].0 == place;
+        place != MID && (0..game.fighters.len()).find(same) == Some(who)
     }
 
     /// The first living defender of the other site keeps watching it.

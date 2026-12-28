@@ -694,7 +694,7 @@ mod tests {
     #[test]
     fn scrolling_goes_through_everything_you_have() {
         let mut client = Client::deathmatch(1, 1e9, 1);
-        client.game.fighters[YOU].grenades = [1, 0, 0, 1];
+        client.game.fighters[YOU].grenades = [1, 0, 0, 1, 0];
         let mut seen = Vec::new();
         for _ in 0..5 {
             client.cycle(true);
