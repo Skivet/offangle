@@ -573,6 +573,31 @@ func _deathmatch() -> void:
 			_key(KEY_TAB, false)
 	print("deathmatch fps: %d" % ((Engine.get_process_frames() - frames) / 6))
 	_check("bots fight (%d shots)" % bot_shots, bot_shots > 10)
+	await _bodies()
+
+
+## The dead lie on the ground, and the head of the living is where it is hit.
+func _bodies() -> void:
+	var fighters: Node = root.get_node("Main/Fighters")
+	var lying := {}
+	var highest := 0.0
+	var off := 0.0
+	var until := Time.get_ticks_msec() + 12000
+	while lying.size() < 3 and Time.get_ticks_msec() < until:
+		await process_frame
+		var all := player.get_fighters()
+		for i in range(1, all.size()):
+			var body: Dictionary = fighters.bodies[i]
+			if not body.root.visible:
+				continue
+			var head: Vector3 = body.head.global_position - body.root.global_position
+			if body.fall and body.fall.time > 1.0:
+				lying[i] = true
+				highest = maxf(highest, head.y)
+			elif body.fall == null and all[i].alive:
+				off = maxf(off, head.distance_to(Player.get_head_center() - Vector3(0, all[i].drop, 0)))
+	_check("the dead lie on the ground (%d, heads up to %.2f m)" % [lying.size(), highest], lying.size() > 0 and highest < 0.6)
+	_check("heads are where they are hit (%.4f m off)" % off, off < 0.001)
 
 
 func _portals() -> void:

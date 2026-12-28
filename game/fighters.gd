@@ -38,7 +38,7 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 	if now.hidden or inside:
 		root.hide()
 		body.reload = -1.0
-		body.fallen = 0.0 if now.alive else 1.0
+		_get_up(body)
 		return
 	var appeared := not root.visible
 	root.show()
@@ -64,17 +64,63 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 			part.layers = 1 << 10 if hidden else 1
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if hidden else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
+	# The dead may look around, but they don't turn any more.
+	if body.fall == null or now.alive:
+		root.rotation = Vector3(0, now.yaw, 0)
+	if now.alive:
+		_get_up(body)
+		_stand(body, now, step, moved, delta)
+	if now.sliding and index != 0:
+		Sound.place(body.slide_sound, now.position + Vector3.UP * 0.5)
+		if not body.was_sliding:
+			body.slide_sound.play()
+	elif body.was_sliding:
+		body.slide_sound.stop()
+	body.was_sliding = now.sliding
+
+	body.glow *= exp(-14.0 * delta)
+	for material: ShaderMaterial in body.toon:
+		material.set_shader_parameter("hit", body.glow)
+		material.set_shader_parameter("fade", 0.55 if now.protected else 0.0)
+
+	if not now.alive and body.fall == null:
+		_show_held(body, now)
+		body.fall = Fall.new(player, body, _pushed(body, now, index), body.in_head > 0.0)
+		if appeared:
+			body.fall.finish()
+	elif now.alive:
+		_move_left_hand(body, _show_held(body, now), now.reload, delta)
+	if body.fall:
+		body.fall.advance(delta)
+	body.in_head -= delta
+	if now.loudness > 0.0 and index != 0:
+		body.since_step += moved
+		body.step_sound.max_distance = Player.get_step_range() * now.loudness
+		body.step_sound.unit_size = 5.0 * now.loudness
+		if body.since_step > STEP_DISTANCE and not now.sliding:
+			body.since_step = 0.0
+			body.step_sound.pitch_scale = randf_range(0.93, 1.07)
+			Sound.place(body.step_sound, now.position + Vector3.UP * 0.5)
+			body.step_sound.play()
+	else:
+		body.since_step = STEP_DISTANCE * 0.6
+
+	if index == 0:
+		return
+	var part := Sound.reload_part(body.reload, now.reload)
+	body.reload = now.reload
+	if part:
+		var pitch: float = Sound.HANDLING_PITCH[maxi(body.model, 0) % 4]
+		Sound.play_at(part, now.position + Vector3.UP * 1.3, 0.0, 3.0, pitch, Player.get_reload_range())
+
+
+## Moves someone who is alive: `step` is where they went, `moved` how far.
+func _stand(body: Dictionary, now: Dictionary, step: Vector3, moved: float, delta: float) -> void:
 	# Recoil and pain wear off. Neither moves the head, which is where it is hit.
 	body.kick *= exp(-16.0 * delta)
 	body.flinch *= exp(-9.0 * delta)
-	var reload: float = now.reload if now.alive else -1.0
-	var busy := smoothstep(0.0, 0.10, reload) * (1.0 - smoothstep(0.88, 1.0, reload))
+	var busy := smoothstep(0.0, 0.10, now.reload) * (1.0 - smoothstep(0.88, 1.0, now.reload))
 	body.busy = lerpf(body.busy, busy, 1.0 - exp(-18.0 * delta))
-
-	# Topple over when killed, get up at the next spawn.
-	body.fallen = minf(body.fallen + delta / 0.25, 1.0) if not now.alive else 0.0
-	var fall: float = body.fallen * body.fallen
-	root.rotation = Vector3(fall * PI / 2, now.yaw, 0)
 
 	var upper: Node3D = body.upper
 	body.knife_swing = maxf(body.knife_swing - delta / 0.25, 0.0)
@@ -87,7 +133,7 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 
 	# Sliding: leaning back with the hips ahead. The head stays where bullets hit
 	# it.
-	body.slide = move_toward(body.slide, 1.0 if now.sliding and now.alive else 0.0, delta / 0.12)
+	body.slide = move_toward(body.slide, 1.0 if now.sliding else 0.0, delta / 0.12)
 	var lean: float = 0.42 * body.slide
 	var neck := Player.get_head_center().y
 	upper.rotation = Vector3(lean, 0.20 * body.flinch, 0)
@@ -114,7 +160,7 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 	var height: float = clampf(1.0 - now.drop / body.hip, 0.2, 1.0)
 	var thigh := acos(height) * 0.72
 	var calf := acos(clampf(2.0 * height - cos(thigh), -1.0, 1.0))
-	body.in_air = move_toward(body.in_air, 0.0 if now.on_ground or not now.alive else 1.0, delta / 0.12)
+	body.in_air = move_toward(body.in_air, 0.0 if now.on_ground else 1.0, delta / 0.12)
 	for side in 2:
 		var leg: Node3D = body.legs[side]
 		var phase: float = body.stride / STEP_DISTANCE * PI + side * PI
@@ -126,20 +172,12 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 		leg.position = upper.transform * (Vector3(0, body.hip, 0) + Vector3(out, 0, 0).rotated(Vector3.UP, body.turn * 0.5))
 		leg.rotation = Vector3(lerpf(hip_turn, [1.38, 1.75][side], body.slide), body.turn, -swing * sin(aside) * (1.0 - body.slide))
 		leg.get_node("Shin").rotation.x = lerpf(knee_turn, [-0.10, -1.45][side], body.slide)
-	if now.sliding and index != 0:
-		Sound.place(body.slide_sound, now.position + Vector3.UP * 0.5)
-		if not body.was_sliding:
-			body.slide_sound.play()
-	elif body.was_sliding:
-		body.slide_sound.stop()
-	body.was_sliding = now.sliding
+	body.knife.rotation.x = -0.70 * slash
 
-	body.glow *= exp(-14.0 * delta)
-	for material: ShaderMaterial in body.toon:
-		material.set_shader_parameter("hit", body.glow)
-		material.set_shader_parameter("fade", 0.55 if now.protected else 0.0)
 
-	# What someone holds tells you what they are up to.
+## What someone holds tells you what they are up to. Returns which gun it is, if
+## any.
+func _show_held(body: Dictionary, now: Dictionary) -> int:
 	body.knife.visible = now.holding == 6
 	var throwing: int = now.holding - 2 if now.holding >= 2 and now.holding <= 5 else -1
 	for kind in 4:
@@ -155,27 +193,24 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 			body.guns[number].visible = number == model
 		if model >= 0:
 			body.flash.reparent(body.guns[model].get_node("Muzzle"), false)
-	body.knife.rotation.x = -0.70 * slash
-	_move_left_hand(body, model, reload, delta)
-	if now.loudness > 0.0 and index != 0:
-		body.since_step += moved
-		body.step_sound.max_distance = Player.get_step_range() * now.loudness
-		body.step_sound.unit_size = 5.0 * now.loudness
-		if body.since_step > STEP_DISTANCE and not now.sliding:
-			body.since_step = 0.0
-			body.step_sound.pitch_scale = randf_range(0.93, 1.07)
-			Sound.place(body.step_sound, now.position + Vector3.UP * 0.5)
-			body.step_sound.play()
-	else:
-		body.since_step = STEP_DISTANCE * 0.6
+	return model
 
-	if index == 0:
-		return
-	var part := Sound.reload_part(body.reload, now.reload)
-	body.reload = now.reload
-	if part:
-		var pitch: float = Sound.HANDLING_PITCH[maxi(model, 0) % 4]
-		Sound.play_at(part, now.position + Vector3.UP * 1.3, 0.0, 3.0, pitch, Player.get_reload_range())
+
+func _get_up(body: Dictionary) -> void:
+	if body.fall:
+		body.fall.undo()
+		body.fall = null
+
+
+## Which way the shot went that killed someone. Of enemies the game doesn't say
+## where it came from, but whoever fired it is likely on your side.
+func _pushed(body: Dictionary, now: Dictionary, index: int) -> Vector3:
+	var from: Vector3 = now.hurt_from
+	if from == Vector3.ZERO and now.killer >= 0 and now.killer != index:
+		var killer: Dictionary = player.get_fighters()[now.killer]
+		if not killer.hidden:
+			from = killer.position
+	return body.root.global_position - from if from != Vector3.ZERO else Vector3.ZERO
 
 
 ## Holds whatever is in the other hand, and does the work when reloading. The
@@ -215,6 +250,8 @@ func _on_hit(info: Dictionary) -> void:
 		return
 	var body := bodies[info.fighter]
 	body.glow = 1.0
+	# The body goes down a moment later.
+	body.in_head = 0.2 if info.killed and info.part == "head" else 0.0
 	# Turned away by the bullet: the shoulder it came at goes back.
 	var from: Vector3 = body.root.global_transform.affine_inverse() * bodies[info.shooter].root.global_position
 	var side := 1.0 if from.x > 0.0 else -1.0
@@ -326,7 +363,7 @@ func _build(index: int) -> Dictionary:
 		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun, "gun_rest": gun.position, "guns": models, "arm": gun.get_node("LeftArm"), "holds": holds, "model": 0, "skin": -1,
 		"knife": knife, "knife_swing": 0.0, "kick": 0.0, "flinch": 0.0, "busy": 0.0,
 		"grenades": grenades, "flash": flash, "toon": toon, "shot_sound": shot_sound,
-		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "way": 0.0, "turn": 0.0, "backwards": false, "hip_width": boxes[2][1].x / 4.0, "in_air": 0.0, "slide": 0.0, "was_sliding": false, "slide_sound": slide_sound, "since_step": 0.0, "reload": -1.0, "glow": 0.0,
+		"step_sound": step_sound, "passages": 0, "hidden": false, "fall": null, "in_head": 0.0, "stride": 0.0, "way": 0.0, "turn": 0.0, "backwards": false, "hip_width": boxes[2][1].x / 4.0, "in_air": 0.0, "slide": 0.0, "was_sliding": false, "slide_sound": slide_sound, "since_step": 0.0, "reload": -1.0, "glow": 0.0,
 	}
 
 

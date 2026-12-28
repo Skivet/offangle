@@ -774,6 +774,11 @@ impl Player {
                     "hidden" => f.hidden,
                     "friend" => friend,
                     "killer" => f.last_hurt.map_or(-1, |h| h.by as i64),
+                    // Not known of enemies.
+                    "hurt_from" => match f.last_hurt.map(|h| h.from) {
+                        Some(from) if from != sim::Vec3::ZERO => to_meters(from),
+                        _ => Vector3::ZERO,
+                    },
                     "seen_ago" => sighting.map_or(-1.0, |(_, at)| time - at),
                     "seen_at" => sighting.map_or(Vector3::ZERO, |(pos, _)| to_meters(pos)),
                     "health" => f.health,
