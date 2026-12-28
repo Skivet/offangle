@@ -3,6 +3,7 @@ extends ScaledLayer
 
 const ScoreBar := preload("res://score_bar.gd")
 const Scoreboard := preload("res://scoreboard.gd")
+const Chat := preload("res://chat.gd")
 ## In the order of the number keys.
 const STRIP := [0, 7, 6, 1, 2, 3, 4, 5]
 const STRIP_NAMES := ["", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol"]
@@ -25,6 +26,10 @@ var banner := VBoxContainer.new()
 var prompt := VBoxContainer.new()
 var feed := VBoxContainer.new()
 var board := Scoreboard.new()
+var chat := Chat.new()
+var mark_sound := AudioStreamPlayer.new()
+## When each fighter last marked something.
+var marked := {}
 var hurt_view := Control.new()
 var strip := VBoxContainer.new()
 var strip_rows := {}
@@ -105,6 +110,11 @@ func _ready() -> void:
 
 	root.add_child(board)
 	board.setup(player)
+	_place(chat, Control.PRESET_BOTTOM_LEFT, Vector2(34, -560), Vector2(600, 380))
+	chat.setup(player)
+	mark_sound.stream = preload("res://sounds/mark.wav")
+	mark_sound.volume_db = -6.0
+	add_child(mark_sound)
 
 	shop.set_script(preload("res://shop.gd"))
 	root.add_child(shop)
@@ -333,6 +343,48 @@ func _draw_names() -> void:
 	var now := player.get_round()
 	if not now.is_empty() and (now.bomb == "planted" or now.attacking and now.bomb == "dropped"):
 		mark.call(now.bomb_at + Vector3.UP * 0.5, "BOMB", GOLD)
+	for spot in player.get_marks():
+		if spot.at > marked.get(spot.by, -1.0) + 0.3 or spot.at < marked.get(spot.by, -1.0) - 1.0:
+			mark_sound.play()
+			marked[spot.by] = spot.at
+		_draw_mark(spot, fighters[spot.by].name, scale_to_layer)
+
+
+## What a teammate pointed out. At the edge of the screen if it is elsewhere.
+func _draw_mark(spot: Dictionary, by: String, scale_to_layer: Vector2) -> void:
+	var color := RED if spot.enemy else ACCENT
+	color.a = clampf(spot.left * 5.0, 0.0, 1.0)
+	var shadow := Color(INK, 0.6 * color.a)
+	var foot: Vector3 = spot.position
+	var top := foot + Vector3.UP * (1.9 if spot.enemy else 1.0)
+	var away := camera.global_position.distance_to(top)
+	var at := camera.unproject_position(top) * scale_to_layer
+	var middle := names.size / 2.0
+	var behind := camera.is_position_behind(top)
+	if behind:
+		# Mirrored through the middle, so it points the shorter way.
+		at = middle + (middle - at).normalized() * names.size.length()
+	var area := Rect2(Vector2.ZERO, names.size).grow(-70.0)
+	var outside := behind or not area.has_point(at)
+	if outside:
+		var way := at - middle
+		var limit := area.size / 2.0
+		at = middle + way * minf(limit.x / maxf(absf(way.x), 0.01), limit.y / maxf(absf(way.y), 0.01))
+	elif not spot.enemy:
+		var floor_at := camera.unproject_position(foot) * scale_to_layer
+		names.draw_line(floor_at, at, shadow, 4.0, true)
+		names.draw_line(floor_at, at, color, 2.0, true)
+	var diamond := func(size: float) -> PackedVector2Array:
+		return PackedVector2Array([at + Vector2(0, -size), at + Vector2(size, 0), at + Vector2(0, size), at + Vector2(-size, 0)])
+	# It pops up a little larger.
+	var fresh := clampf((spot.left - 0.95) / 0.05, 0.0, 1.0)
+	names.draw_colored_polygon(diamond.call(13.0 + 9.0 * fresh), shadow)
+	names.draw_colored_polygon(diamond.call(9.0 + 9.0 * fresh), color)
+	var text := "%s   %d m" % [by, roundi(away)]
+	var width := STRONG.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	var line := at + Vector2(-width / 2.0, -20.0)
+	names.draw_string_outline(STRONG, line, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 5, shadow)
+	names.draw_string(STRONG, line, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color.lerp(Color.WHITE, 0.45))
 
 
 ## One line of the weapons at the right: name, picture, count and key.

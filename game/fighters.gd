@@ -6,6 +6,7 @@ const SHOTS := [preload("res://sounds/shot.wav"), preload("res://sounds/shot_smg
 	preload("res://sounds/shot_marksman.wav"), preload("res://sounds/shot_pistol.wav")]
 
 @onready var player: Player = $"../Player"
+@onready var eye: Camera3D = $"../Player/Camera"
 
 var bodies: Array[Dictionary] = []
 
@@ -33,18 +34,27 @@ func _process(delta: float) -> void:
 
 func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> void:
 	var root: Node3D = body.root
-	if now.hidden:
+	# People can walk through teammates. Don't show one from the inside.
+	var inside: bool = now.friend and index != player.get_watched() and eye.global_position.distance_to(now.position + Player.get_head_center() - Vector3(0, now.drop, 0)) < 0.45
+	if now.hidden or inside:
 		root.hide()
 		body.fallen = 0.0 if now.alive else 1.0
 		return
 	var appeared := not root.visible
 	root.show()
-	var moved: float = Vector2(root.position.x - now.position.x, root.position.z - now.position.z).length()
+	var step := Vector3(now.position.x - root.position.x, 0, now.position.z - root.position.z)
+	var moved := step.length()
 	root.position = now.position
 	# Coming out of a portal is a jump, not a long step.
 	if now.passages != body.passages or appeared:
 		body.passages = now.passages
 		moved = 0.0
+
+	if now.skin != body.skin:
+		body.skin = now.skin
+		for model: Node3D in body.guns + [body.knife]:
+			Style.dress_gun(model, Style.SKINS[now.skin % Style.SKINS.size()])
+		body.hidden = null
 
 	# The one whose eyes you look through is only visible in portals.
 	var hidden := index == player.get_watched()
@@ -60,26 +70,37 @@ func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> voi
 	root.rotation = Vector3(fall * PI / 2, now.yaw, 0)
 
 	var upper: Node3D = body.upper
-	upper.position.y = -now.drop
 	body.gun.rotation.x = now.pitch
 	var head: Node3D = body.head
 	head.rotation.x = now.pitch * 0.6
 
-	# Legs swing with the distance walked, and fold when ducking.
-	body.stride += moved if now.on_ground else 0.0
-	var swing: float = sin(body.stride / STEP_DISTANCE * PI) * clampf(now.speed / 215.0, 0.0, 1.0) * 0.45
+	# Sliding: leaning back with the hips ahead. The head stays where bullets hit
+	# it.
+	body.slide = move_toward(body.slide, 1.0 if now.sliding and now.alive else 0.0, delta / 0.12)
+	var lean: float = 0.42 * body.slide
+	var neck := Player.get_head_center().y
+	upper.rotation.x = lean
+	upper.position = Vector3(0, neck * (1.0 - cos(lean)) - now.drop, -neck * sin(lean))
+
+	# Legs swing with the distance walked, backwards when backing off. Ducking
+	# folds the knees, with the feet a little behind.
+	var ahead := Vector3(-sin(now.yaw), 0, -cos(now.yaw))
+	body.stride += (moved if step.dot(ahead) > -0.3 * moved else -moved) if now.on_ground else 0.0
+	var pace: float = clampf(now.speed / 215.0, 0.0, 1.3)
+	var height: float = clampf(1.0 - now.drop / body.hip, 0.2, 1.0)
+	var thigh := acos(height) * 0.72
+	var calf := acos(clampf(2.0 * height - cos(thigh), -1.0, 1.0))
+	body.in_air = move_toward(body.in_air, 0.0 if now.on_ground or not now.alive else 1.0, delta / 0.12)
 	for side in 2:
 		var leg: Node3D = body.legs[side]
-		leg.position.y = body.hip - now.drop
-		leg.scale.y = maxf(1.0 - now.drop / body.hip, 0.3)
-		leg.rotation.x = swing if side == 0 else -swing
-
-	# Sliding: leaning back, feet first.
-	body.slide = move_toward(body.slide, 1.0 if now.sliding and now.alive else 0.0, delta / 0.12)
-	upper.rotation.x = 0.38 * body.slide
-	upper.position.z = 0.22 * body.slide
-	for side in 2:
-		body.legs[side].rotation.x = lerpf(body.legs[side].rotation.x, [1.25, 0.95][side], body.slide)
+		var phase: float = body.stride / STEP_DISTANCE * PI + side * PI
+		var swing: float = sin(phase) * pace * 0.46 * (1.0 - body.in_air)
+		var lift: float = maxf(cos(phase), 0.0) * pace * 0.75 * (1.0 - body.in_air) + 0.06
+		var hip_turn: float = swing + thigh + lift * 0.35 + body.in_air * [0.55, 0.15][side]
+		var knee_turn: float = -thigh - calf - lift - body.in_air * [1.0, 0.55][side]
+		leg.position = upper.transform * Vector3(leg.position.x, body.hip, 0)
+		leg.rotation.x = lerpf(hip_turn, [1.38, 1.75][side], body.slide)
+		leg.get_node("Shin").rotation.x = lerpf(knee_turn, [-0.10, -1.45][side], body.slide)
 	if now.sliding and not body.was_sliding:
 		body.slide_sound.play()
 	elif not now.sliding and body.was_sliding:
@@ -179,17 +200,15 @@ func _build(index: int) -> Dictionary:
 	var models: Array[Node3D] = []
 	for number in 5:
 		var model := GunModels.build(number)
-		Style.dress_gun(model, Style.SKINS[index % Style.SKINS.size()])
 		model.position.z = -0.12
 		model.visible = number == 0
 		gun.add_child(model)
 		models.append(model)
 	var team: Color = Style.TEAMS[1 if info.friend or index == 0 else 0]
-	var toon := Style.person(upper, head, legs, gun, hip, Style.OUTFITS[index % Style.OUTFITS.size()], team)
+	var toon := People.build(upper, head, legs, gun, hip, People.LOOKS[index % People.LOOKS.size()], team)
 
 	# In the right hand.
 	var knife := GunModels.knife()
-	Style.dress_gun(knife, Style.SKINS[0])
 	knife.position = Vector3(0.125, 1.275, -0.24)
 	upper.add_child(knife)
 	var grenades: Array[Node3D] = []
@@ -217,10 +236,10 @@ func _build(index: int) -> Dictionary:
 	slide_sound.max_distance = Player.get_step_range() * 1.6
 	add_child(root)
 	return {
-		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun, "guns": models, "model": 0,
+		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun, "guns": models, "model": 0, "skin": -1,
 		"knife": knife, "knife_swing": 0.0, "knife_sound": knife_sound,
 		"grenades": grenades, "flash": flash, "toon": toon, "shot_sound": shot_sound,
-		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "slide": 0.0, "was_sliding": false, "slide_sound": slide_sound, "since_step": 0.0, "glow": 0.0,
+		"step_sound": step_sound, "passages": 0, "hidden": false, "fallen": 0.0, "stride": 0.0, "in_air": 0.0, "slide": 0.0, "was_sliding": false, "slide_sound": slide_sound, "since_step": 0.0, "glow": 0.0,
 	}
 
 

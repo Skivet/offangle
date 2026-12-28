@@ -6,7 +6,7 @@ use crate::game::{Act, Fighter, Game, Input, Press, Slot, Trigger};
 use crate::grenade::Kind;
 use crate::gun::Gun;
 use crate::movement::{self, STAND_EYE};
-use crate::nav::{Nav, can_walk};
+use crate::nav::{Door, Nav, Stop, can_walk};
 use crate::random::Rng;
 use crate::rifle::{ACCURATE_SPEED, Aim, Weapon};
 use crate::rounds::Phase as RoundPhase;
@@ -30,6 +30,8 @@ const SPRINT_LOUDNESS: f32 = 1.6;
 const SIGHTS_DISTANCE: f32 = 700.0;
 /// They sprint if there is at least this much way left.
 const SPRINT_DISTANCE: f32 = 500.0;
+/// A slide needs this much free floor ahead.
+const SLIDE_ROOM: f32 = 280.0;
 /// How long to hunt someone who went out of sight.
 const MEMORY_SECONDS: f32 = 4.0;
 /// Aim trails a target that changes direction by this long.
@@ -62,6 +64,12 @@ enum Phase {
     },
 }
 
+/// How a bot can get around.
+pub struct Ways<'a> {
+    pub nav: &'a Nav,
+    pub doors: Vec<&'a Door>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Bot {
     rng: Rng,
@@ -74,15 +82,20 @@ pub struct Bot {
     mistake: Vec2,
     next_mistake: Vec2,
     new_mistake_at: f64,
-    route: Vec<Vec3>,
+    route: Vec<Stop>,
     next_point: usize,
+    /// The portals known when the route was made, and how many were passed.
+    doors: Vec<Vec3>,
+    passages: u32,
+    slide_until: f64,
+    slide_again_at: f64,
     glance: Option<(Vec3, f64)>,
     listen_again_at: f64,
     check_progress_at: f64,
     progress_from: Vec3,
     ticks: u32,
-    /// Where the current orders lead.
-    ordered: Option<Vec3>,
+    /// Where the current orders lead, and through which pair of portals.
+    ordered: Option<(Vec3, Option<usize>)>,
     /// The arrival they last shopped for.
     shopped: u32,
 }
@@ -105,6 +118,10 @@ impl Bot {
             new_mistake_at: 0.0,
             route: Vec::new(),
             next_point: 0,
+            doors: Vec::new(),
+            passages: 0,
+            slide_until: 0.0,
+            slide_again_at: 0.0,
             glance: None,
             listen_again_at: 0.0,
             check_progress_at: 0.0,
@@ -122,7 +139,7 @@ impl Bot {
         &mut self,
         me: usize,
         level: &Level,
-        nav: &Nav,
+        ways: &Ways,
         tuning: &Tuning,
         skill: &BotSkill,
         game: &Game,
@@ -148,8 +165,9 @@ impl Bot {
         // Portals may have turned us around.
         self.aim = my.aim;
 
+        self.mind_portals(my, ways);
         self.look_for_enemies(me, level, skill, game);
-        self.listen(me, nav, game, order.is_some());
+        self.listen(me, ways, game, order.is_some());
 
         let noticed = |c: &Contact| c.seen_for >= c.reaction && c.unseen_for < 0.25;
         let mut input = Input::default();
@@ -176,10 +194,10 @@ impl Bot {
                 matches!(self.phase, Phase::Burst { .. }) && self.contact.as_ref().is_some_and(far);
             moves
         } else if let Some(order) = order {
-            let wish = self.obey(my, order, level, nav, skill, game.time, &mut input);
+            let wish = self.obey(my, order, level, ways, skill, game.time, &mut input);
             (wish, input.using, false)
         } else {
-            let wish = self.travel(my, level, nav, skill, game.time, &mut input);
+            let wish = self.travel(my, level, ways, skill, game.time, &mut input);
             (wish, false, false)
         };
 
@@ -189,7 +207,7 @@ impl Bot {
             side: wish.dot(Vec3::new(cos, 0.0, -sin)),
             yaw: self.aim.yaw,
             pitch: self.aim.pitch,
-            duck,
+            duck: duck || input.movement.duck,
             ..input.movement
         };
         input.aims = vec![(0.0, self.aim)];
@@ -202,14 +220,15 @@ impl Bot {
                 click_aim: Some(self.aim),
             });
         }
-        for item in self.shop(me, game) {
+        let pair = order.is_some_and(|o| o.buys_portals);
+        for item in self.shop(me, game, pair) {
             input.presses.push(press(Act::Shop(item)));
         }
         input
     }
 
     /// Decides once per round or life what to buy or pick.
-    fn shop(&mut self, me: usize, game: &Game) -> Vec<Item> {
+    fn shop(&mut self, me: usize, game: &Game, portals: bool) -> Vec<Item> {
         let my = &game.fighters[me];
         if self.shopped == my.arrivals || !game.can_shop(me) {
             return Vec::new();
@@ -248,6 +267,9 @@ impl Bot {
             buy(Item::Gun(Gun::Smg), 0);
         }
         let keep = if armed { 0 } else { 1000 };
+        if portals && armed && my.grenades[Kind::Portal as usize] == 0 {
+            buy(Item::Grenade(Kind::Portal), 0);
+        }
         for kind in [Kind::Smoke, Kind::Flash, Kind::Blast] {
             if my.grenades[kind as usize] == 0 {
                 buy(Item::Grenade(kind), keep);
@@ -350,7 +372,7 @@ impl Bot {
     }
 
     /// Turns towards noises, and goes to have a look.
-    fn listen(&mut self, me: usize, nav: &Nav, game: &Game, has_orders: bool) {
+    fn listen(&mut self, me: usize, ways: &Ways, game: &Game, has_orders: bool) {
         if self.contact.is_some() || game.time < self.listen_again_at {
             return;
         }
@@ -374,7 +396,7 @@ impl Bot {
             self.glance = Some((pos + Vec3::Y * STAND_EYE, game.time + 0.8));
         }
         if !has_orders && self.rng.chance(0.6) {
-            self.go_to(my_pos, pos, nav);
+            self.go_to(my_pos, pos, ways);
         }
     }
 
@@ -470,7 +492,7 @@ impl Bot {
         my: &Fighter,
         order: &Order,
         level: &Level,
-        nav: &Nav,
+        ways: &Ways,
         skill: &BotSkill,
         time: f64,
         input: &mut Input,
@@ -478,18 +500,18 @@ impl Bot {
         let pos = my.body.pos;
         if self
             .ordered
-            .is_none_or(|goal| goal.distance(order.goal) > 8.0)
+            .is_none_or(|(goal, via)| goal.distance(order.goal) > 8.0 || via != order.via)
         {
-            self.ordered = Some(order.goal);
-            self.go_to(pos, order.goal, nav);
+            self.ordered = Some((order.goal, order.via));
+            self.go_to(pos, order.goal, ways);
         }
         let left = (order.goal - pos).with_y(0.0);
         let close = left.length() < 60.0 && (order.goal.y - pos.y).abs() < 40.0;
         if !close {
             if self.next_point >= self.route.len() {
-                self.go_to(pos, order.goal, nav);
+                self.go_to(pos, order.goal, ways);
             }
-            return self.travel(my, level, nav, skill, time, input);
+            return self.travel(my, level, ways, skill, time, input);
         }
 
         self.progress_from = Vec3::INFINITY;
@@ -531,7 +553,7 @@ impl Bot {
                 let look = self.glance.filter(|(_, until)| time < *until);
                 let look = look.map_or(order.look, |(at, _)| at);
                 // Eyes wander a little around the angle being held.
-                let sway = (time * 0.7 + self.ordered.unwrap_or_default().x as f64).sin() as f32;
+                let sway = (time * 0.7 + order.goal.x as f64).sin() as f32;
                 Aim::towards(look - eye).offset(vec2(sway * 5.0, 0.0))
             }
         };
@@ -546,7 +568,7 @@ impl Bot {
         &mut self,
         my: &Fighter,
         level: &Level,
-        nav: &Nav,
+        ways: &Ways,
         skill: &BotSkill,
         time: f64,
         input: &mut Input,
@@ -559,35 +581,48 @@ impl Bot {
         if self.next_point >= self.route.len() && self.ordered.is_none() {
             let goal = match &self.contact {
                 Some(contact) if contact.place.distance(pos) > 60.0 => contact.place,
-                _ => nav.nodes[self.rng.index(nav.nodes.len())],
+                _ => ways.nav.nodes[self.rng.index(ways.nav.nodes.len())],
             };
-            self.go_to(pos, goal, nav);
+            self.go_to(pos, goal, ways);
         }
 
         if time >= self.check_progress_at {
             let stuck = pos.distance(self.progress_from) < 24.0 && self.check_progress_at > 0.0;
             if stuck {
                 input.movement.jump_pressed = true;
-                let anywhere = nav.nodes[self.rng.index(nav.nodes.len())];
-                self.go_to(pos, self.ordered.unwrap_or(anywhere), nav);
+                let anywhere = ways.nav.nodes[self.rng.index(ways.nav.nodes.len())];
+                self.go_to(pos, self.ordered.map_or(anywhere, |o| o.0), ways);
             }
             self.progress_from = pos;
             self.check_progress_at = time + 0.7;
         }
 
-        // Cut corners the grid would force us around.
+        // Cut corners the grid would force us around, but don't miss a portal.
+        let mut door = self.route.iter().skip(self.next_point);
+        let door = door.position(|stop| stop.door.is_some());
+        let door = door.map(|ahead| self.next_point + ahead);
         if self.ticks.is_multiple_of(8) {
-            let last = (self.next_point + 4).min(self.route.len());
+            let last = (self.next_point + 4).min(door.unwrap_or(self.route.len()));
             let shortcut = (self.next_point + 1..last)
                 .rev()
-                .find(|&i| can_walk(&level.world, pos, self.route[i]));
+                .find(|&i| can_walk(&level.world, pos, self.route[i].pos));
             self.next_point = shortcut.unwrap_or(self.next_point);
         }
-        let Some(&point) = self.route.get(self.next_point) else {
+        let Some(&Stop { pos: point, .. }) = self.route.get(self.next_point) else {
             return Vec3::ZERO;
         };
         let to_point = (point - pos).with_y(0.0);
-        if to_point.length() < 20.0 {
+        let reached = match door {
+            // Lined up with the opening, which is not much wider than a person.
+            Some(next) if next == self.next_point + 1 => {
+                let into = self.route[next].door.expect("is a door");
+                to_point.reject_from(into).length() < 8.0 && to_point.length() < 60.0
+            }
+            // The other side is a new route.
+            Some(next) if next == self.next_point => false,
+            _ => to_point.length() < 20.0,
+        };
+        if reached {
             self.next_point += 1;
         }
 
@@ -597,9 +632,10 @@ impl Bot {
         } else if let Some(contact) = self.contact.as_ref().filter(|c| c.unseen_for < 2.0) {
             contact.pos + Vec3::Y * STAND_EYE
         } else {
-            let ahead = self.route[self.next_point.min(self.route.len() - 1)..].iter();
-            let far = ahead.copied().find(|p| p.distance(pos) > 150.0);
-            far.or(self.route.last().copied()).unwrap_or(point) + Vec3::Y * STAND_EYE
+            let end = door.map_or(self.route.len(), |i| i + 1);
+            let ahead = &self.route[self.next_point.min(end - 1)..end];
+            let far = ahead.iter().find(|p| p.pos.distance(pos) > 150.0);
+            far.or(ahead.last()).map_or(point, |p| p.pos) + Vec3::Y * STAND_EYE
         };
         if look_at.distance(my.body.eye()) > 40.0 {
             let calm = if self.glance.is_some() || self.contact.is_some() {
@@ -611,14 +647,71 @@ impl Bot {
             self.turn_towards(wanted, skill.bot_turn_speed * calm);
         }
         let calm = self.contact.is_none() && self.glance.is_none();
-        let goal = self.route.last().copied().unwrap_or(pos);
-        input.movement.sprint = calm && goal.distance(pos) > SPRINT_DISTANCE;
-        to_point.normalize_or_zero()
+        let goal = self.route.last().map_or(pos, |stop| stop.pos);
+        // Slowly around the corner of a portal.
+        let at_door = door.is_some_and(|i| i <= self.next_point + 1) && to_point.length() < 120.0;
+        let sprint = calm && goal.distance(pos) > SPRINT_DISTANCE && !at_door;
+        input.movement.sprint = sprint;
+        let wish = to_point.normalize_or_zero();
+        if sprint {
+            self.maybe_slide(my, level, wish, time, input);
+        }
+        wish
     }
 
-    fn go_to(&mut self, from: Vec3, to: Vec3, nav: &Nav) {
+    /// Slides where there is enough room straight ahead, and sometimes jumps
+    /// out of it.
+    fn maybe_slide(
+        &mut self,
+        my: &Fighter,
+        level: &Level,
+        wish: Vec3,
+        time: f64,
+        input: &mut Input,
+    ) {
+        let body = &my.body;
+        let ready = body.on_ground && !body.sliding && body.slide_wait == 0.0;
+        if ready && time >= self.slide_again_at {
+            // Look again soon, but don't take every chance.
+            self.slide_again_at = time + 0.25;
+            let ahead = body.vel.with_y(0.0).normalize_or_zero();
+            let straight = ahead.dot(wish) > 0.97;
+            let end = body.pos + ahead * SLIDE_ROOM;
+            if straight && self.rng.chance(0.3) && can_walk(&level.world, body.pos, end) {
+                self.slide_until = time + self.rng.range(0.5, 0.9) as f64;
+                self.slide_again_at = time + self.rng.range(2.5, 7.0) as f64;
+            }
+        }
+        input.movement.duck = time < self.slide_until;
+        if body.sliding && !input.movement.duck {
+            input.movement.jump_pressed |= self.rng.chance(0.5);
+        }
+    }
+
+    /// Portals that open, close or were just passed call for a new route.
+    fn mind_portals(&mut self, my: &Fighter, ways: &Ways) {
+        let passed = std::mem::replace(&mut self.passages, my.body.passages) != my.body.passages;
+        let same = self.doors.iter().eq(ways.doors.iter().map(|d| &d.front));
+        if same && !passed {
+            return;
+        }
+        self.doors = ways.doors.iter().map(|d| d.front).collect();
+        if let Some(goal) = self.route.last().map(|stop| stop.pos) {
+            self.progress_from = Vec3::INFINITY;
+            if passed && let Some((_, via)) = &mut self.ordered {
+                *via = None;
+            }
+            self.go_to(my.body.pos, goal, ways);
+        }
+    }
+
+    fn go_to(&mut self, from: Vec3, to: Vec3, ways: &Ways) {
         let taste = (self.rng.unit() * 1e6) as u64;
-        self.route = nav.route(from, to, taste);
+        let via = self.ordered.and_then(|(_, via)| via);
+        let own = ways.doors.iter().copied().filter(|d| Some(d.pair) == via);
+        let distance = |d: &Door| d.front.distance_squared(from);
+        let via = own.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        self.route = ways.nav.route_through(from, to, taste, &ways.doors, via);
         // The first point is where we already are.
         self.next_point = 1.min(self.route.len().saturating_sub(1));
     }

@@ -1096,3 +1096,97 @@ fn defenders_must_find_the_bomb() {
         assert!(matches!(shown(&net, who), Bomb::Planted { .. }));
     }
 }
+
+#[test]
+fn everyone_sees_the_skins_of_the_others() {
+    for weather in [LAN, AWFUL] {
+        let people = (0..2).map(|i| person(i, weather, 144.0)).collect();
+        let mut net = Net::new(rounds(3, 7), people);
+        net.wait(3.0);
+        net.people[1].client.wear(2);
+        net.wait(1.5);
+        let skin = |net: &Net| net.people[0].link.players()[net.seat("P1")].skin;
+        assert_eq!(skin(&net), 2);
+        // It stays on in another team.
+        net.wait_for(Phase::Live);
+        net.people[1].client.change_team(true);
+        net.wait(1.5);
+        assert_eq!(skin(&net), 2);
+    }
+}
+
+#[test]
+fn only_the_team_sees_marks() {
+    let people = (0..3).map(|i| person(i, GOOD, 144.0)).collect();
+    let mut net = Net::new(rounds(3, 7), people);
+    net.wait_for(Phase::Live);
+    let team = net.team_of(0);
+    net.people[0].client.aim.pitch = -0.5;
+    net.wait(0.2);
+    net.people[0].client.mark();
+    net.wait(0.5);
+    for who in 0..3 {
+        let marks = &net.people[who].screen.as_ref().unwrap().marks;
+        let theirs = marks
+            .iter()
+            .any(|m| net.people[who].link.players()[m.by].name == "P0");
+        assert_eq!(theirs, net.team_of(who) == team, "P{who}");
+    }
+}
+
+/// What someone has read so far, as `name: text`.
+fn read(net: &mut Net, who: usize) -> Vec<String> {
+    let lines = net.people[who].link.new_lines();
+    let lines = lines.iter().map(|l| format!("{}: {}", l.name, l.text));
+    lines.collect()
+}
+
+#[test]
+fn chat_arrives_once_and_in_order() {
+    for weather in [LAN, FAR, AWFUL] {
+        let people = (0..3).map(|i| person(i, weather, 144.0)).collect();
+        let mut net = Net::new(rounds(3, 7), people);
+        net.wait_for(Phase::Live);
+        for text in ["one", "two", "three"] {
+            net.people[0].link.say(false, text);
+        }
+        net.wait(4.0);
+        for who in 0..3 {
+            assert_eq!(read(&mut net, who), ["P0: one", "P0: two", "P0: three"]);
+        }
+        net.people[0].link.say(true, "secret");
+        net.wait(2.0);
+        for who in 0..3 {
+            let friend = net.team_of(who) == net.team_of(0);
+            assert_eq!(read(&mut net, who).len(), friend as usize, "P{who}");
+        }
+        // Someone who joins later only sees what is recent.
+        net.wait(11.0);
+        net.people.push(person(3, weather, 144.0));
+        net.people[3].next_frame = net.time;
+        net.wait(3.0);
+        assert!(read(&mut net, 3).is_empty());
+    }
+}
+
+#[test]
+fn chat_is_short_clean_and_not_too_fast() {
+    let people = (0..2).map(|i| person(i, GOOD, 144.0)).collect();
+    let mut net = Net::new(rounds(5, 7), people);
+    net.wait_for(Phase::Live);
+    net.people[0].link.say(false, " a\nb\u{202E}c\u{200B} ");
+    net.people[0].link.say(false, " \u{200B} ");
+    net.wait(1.0);
+    assert_eq!(read(&mut net, 1), ["P0: abc"]);
+    // The longest messages with the largest letters still fit into packets.
+    for _ in 0..20 {
+        net.people[0].link.say(false, &"\u{1F600}".repeat(300));
+        net.people[1].link.say(true, &"\u{1F600}".repeat(300));
+    }
+    net.wait(1.8);
+    let lines = net.people[1].link.new_lines();
+    assert!((2..=4).contains(&lines.iter().filter(|l| !l.yours).count()));
+    assert!(lines.iter().all(|l| l.text.chars().count() == 100));
+    net.wait(4.0);
+    assert_eq!(net.people[0].link.status, Status::Playing);
+}

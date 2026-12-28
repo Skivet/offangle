@@ -155,6 +155,7 @@ render("knife_wall", 0.14, ring([(3150, 1.0), (4700, 0.6), (1900, 0.5)], 40), 0.
 render("planted", 0.7, notes([523, 523, 392], 0.14), 0.4)
 render("defused", 0.8, notes([523, 659, 784], 0.12), 0.4)
 render("round_start", 0.5, notes([392, 523], 0.12), 0.35)
+render("mark", 0.16, ring([(1180, 1.0), (1770, 0.6)], 26), 0.35)
 render("ring", 2.6, lambda t: math.sin(2 * math.pi * 5200 * t) * math.exp(-t * 1.4), 0.4)
 # Magazine out, magazine in, bolt back, bolt forward.
 render("reload", 2.3, clicks([0.35, 1.25, 1.85, 2.02]), 0.5)

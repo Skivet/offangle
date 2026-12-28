@@ -60,6 +60,10 @@ adjustable! {
     gravity = 800.0, 200.0, 1600.0;
     /// Launch speed; sqrt(2 * 800 * 57) clears 57 units.
     jump_speed = 301.99338, 100.0, 600.0;
+    /// Pressing jump this many seconds before landing still counts.
+    jump_early = 0.05, 0.0, 0.3;
+    /// Share of the speed above sprinting that is left after each hop.
+    hop_keep = 0.5, 0.0, 1.0;
     walk_scale = 0.52, 0.1, 1.0;
     sprint_scale = 1.3, 1.0, 2.0;
     duck_scale = 0.34, 0.1, 1.0;
@@ -69,7 +73,7 @@ adjustable! {
     slide_drag = 190.0, 20.0, 1000.0;
     /// How fast keys can bend a slide.
     slide_steer = 260.0, 0.0, 1000.0;
-    /// Seconds before the next slide gets a push again.
+    /// Seconds on foot before the next slide.
     slide_wait = 2.0, 0.0, 10.0;
     /// How fast the eyes move between standing and ducking.
     duck_eye_speed = 180.0, 50.0, 1000.0;

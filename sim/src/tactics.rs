@@ -4,7 +4,7 @@
 use crate::arena::Level;
 use crate::depot::{Hold, Lineup, Objective};
 use crate::game::Game;
-use crate::grenade::Kind;
+use crate::grenade::{Kind, PORTAL_THROWS, portal_pair};
 use crate::random::Rng;
 use crate::rounds::{Bomb, Phase};
 use glam::Vec3;
@@ -14,7 +14,20 @@ pub struct Order {
     pub goal: Vec3,
     pub look: Vec3,
     pub task: Task,
+    /// The pair of portals to go through on the way.
+    pub via: Option<usize>,
+    /// Whether the plan needs this bot to have portal grenades.
+    pub buys_portals: bool,
 }
+
+/// Orders start from this.
+const NOWHERE: Order = Order {
+    goal: Vec3::ZERO,
+    look: Vec3::ZERO,
+    task: Task::Wait,
+    via: None,
+    buys_portals: false,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Task {
@@ -32,6 +45,8 @@ pub enum Style {
     Rush,
     /// Smoke one site, then attack the other.
     Fake,
+    /// Smoke off the site, then come from in front and through portals.
+    Portals,
 }
 
 /// Throws one grenade of the lineup's kind; done once fewer than `had` are
@@ -40,6 +55,8 @@ pub enum Style {
 struct Job {
     lineup: Lineup,
     had: u8,
+    /// What to throw after that.
+    then: Option<Lineup>,
 }
 
 pub struct Tactics {
@@ -52,6 +69,10 @@ pub struct Tactics {
     pub style: Style,
     /// When the attackers go in, once decided.
     go_at: Option<f64>,
+    /// Who makes portals this round, in each team.
+    makers: [Option<usize>; 2],
+    /// How many portals each fighter had passed when the attack began.
+    passages: Vec<u32>,
     jobs: Vec<Option<Job>>,
     posts: Vec<(usize, Hold)>,
     /// The site the defenders are helping, and until when.
@@ -74,6 +95,8 @@ impl Tactics {
             site: 0,
             style: Style::Execute,
             go_at: None,
+            makers: [None; 2],
+            passages: vec![0; fighters],
             jobs: vec![None; fighters],
             posts: Vec::new(),
             alarm: None,
@@ -92,6 +115,9 @@ impl Tactics {
         let site = |i: usize| objective.sites[i].name;
         match (attacking, self.style, self.alarm) {
             (true, Style::Execute, _) => format!("Smoke and take {}", site(self.site)),
+            (true, Style::Portals, _) => {
+                format!("Portals behind {}", site(self.site))
+            }
             (true, Style::Rush, _) => format!("Rush {}", site(self.site)),
             (true, Style::Fake, _) => {
                 format!(
@@ -137,11 +163,24 @@ impl Tactics {
             self.equipped = self.round;
             self.give_jobs(objective, game);
         }
+        for (job, fighter) in self.jobs.iter_mut().zip(&game.fighters) {
+            if let Some(now) = job
+                && let Some(then) = now.then
+                && fighter.grenades[now.lineup.kind as usize] < now.had
+            {
+                *job = Some(Job {
+                    lineup: then,
+                    had: fighter.grenades[then.kind as usize],
+                    then: None,
+                });
+            }
+        }
         self.ticks = self.ticks.wrapping_add(1);
         if !self.ticks.is_multiple_of(16) {
             return;
         }
         self.look_around(level, game);
+        self.believe_marks(game);
         self.raise_alarm(objective, game);
 
         if self.go_at.is_none() && rounds.phase == Phase::Live {
@@ -152,11 +191,16 @@ impl Tactics {
                 }
                 _ => true,
             });
-            let in_place = self.style == Style::Rush || smokes_done;
+            let portals_done = self.style != Style::Portals
+                || self.open_pair(0, game).is_some()
+                || self.makers[0].is_none_or(|who| !game.fighters[who].is_alive());
+            let in_place = self.style == Style::Rush || smokes_done && portals_done;
             if in_place || left < 45.0 {
                 // Smokes take a few seconds to land and spread.
                 let wait = if self.style == Style::Rush { 0.0 } else { 4.0 };
                 self.go_at = Some(game.time + wait);
+                let passages = game.fighters.iter().map(|f| f.body.passages);
+                self.passages = passages.collect();
             }
         }
     }
@@ -164,9 +208,10 @@ impl Tactics {
     fn plan(&mut self, objective: &Objective, game: &Game) {
         self.site = self.rng.index(objective.sites.len());
         self.style = match self.rng.unit() {
-            r if r < 0.6 => Style::Execute,
-            r if r < 0.82 => Style::Rush,
-            _ => Style::Fake,
+            r if r < 0.45 => Style::Execute,
+            r if r < 0.65 => Style::Rush,
+            r if r < 0.8 => Style::Fake,
+            _ => Style::Portals,
         };
         self.go_at = None;
         self.alarm = None;
@@ -192,7 +237,34 @@ impl Tactics {
                 (place, holds[(i + shuffle) % holds.len()])
             })
             .collect();
+        self.choose_makers(game);
         self.give_jobs(objective, game);
+    }
+
+    /// Someone other than the one with the bomb, and for the defenders the one
+    /// who watches mid.
+    fn choose_makers(&mut self, game: &Game) {
+        let carrier = match game.rounds.as_ref().map(|r| r.bomb) {
+            Some(Bomb::Carried(who)) => who,
+            _ => usize::MAX,
+        };
+        let bots = |attacks: bool| {
+            let all = 0..game.fighters.len();
+            all.filter(move |&i| game.is_attacker(i) == attacks && i != carrier)
+        };
+        let attacker = bots(true).rfind(|&i| !self.people[i]);
+        let defender = bots(false).find(|&i| !self.people[i] && self.posts[i].0 == MID);
+        self.makers = [
+            attacker.filter(|_| self.style == Style::Portals),
+            defender.filter(|_| self.rng.chance(0.35)),
+        ];
+    }
+
+    /// The pair that the maker of a team has opened.
+    fn open_pair(&self, team: usize, game: &Game) -> Option<usize> {
+        let pair = portal_pair(&game.portals, self.makers[team]?);
+        let open = game.portals[pair].iter().all(Option::is_some);
+        open.then_some(pair)
     }
 
     fn give_jobs(&mut self, objective: &Objective, game: &Game) {
@@ -231,10 +303,27 @@ impl Tactics {
                     .filter(|l| !l.attack && l.site == place && carries(l));
                 own.next().copied().filter(|_| self.rng.chance(0.3))
             };
-            self.jobs[i] = lineup.map(|lineup| Job {
+            let mut job = lineup.map(|lineup| (lineup, None));
+            let portals = fighter.grenades[Kind::Portal as usize] == PORTAL_THROWS;
+            let attacks = game.is_attacker(i);
+            if portals && self.makers[!attacks as usize] == Some(i) {
+                let mut links = objective.links.iter();
+                let link =
+                    links.find(|l| l[0].attack == attacks && (!attacks || l[0].site == target));
+                job = link.map(|[first, second]| (*first, Some(*second))).or(job);
+            }
+            self.jobs[i] = job.map(|(lineup, then)| Job {
                 lineup,
                 had: fighter.grenades[lineup.kind as usize],
+                then,
             });
+        }
+        // Without portals it is an ordinary attack.
+        let made = self.makers[0].and_then(|who| self.jobs[who]);
+        let made = made.is_some_and(|job| job.lineup.kind == Kind::Portal);
+        if self.style == Style::Portals && !made && self.equipped == self.round {
+            self.style = Style::Execute;
+            self.makers[0] = None;
         }
     }
 
@@ -261,6 +350,19 @@ impl Tactics {
         }
     }
 
+    /// An enemy someone pointed out counts as seen, there and then.
+    fn believe_marks(&mut self, game: &Game) {
+        for mark in &game.marks {
+            let Some(enemy) = mark.enemy.filter(|i| game.fighters[*i].is_alive()) else {
+                continue;
+            };
+            let seen = &mut self.sightings[enemy];
+            if seen.is_none_or(|(_, at)| at < mark.at) {
+                *seen = Some((mark.pos, mark.at));
+            }
+        }
+    }
+
     fn raise_alarm(&mut self, objective: &Objective, game: &Game) {
         self.alarm = self.alarm.filter(|(_, until)| game.time < *until);
         for (index, site) in objective.sites.iter().enumerate() {
@@ -281,6 +383,20 @@ impl Tactics {
     }
 
     pub fn order(&self, who: usize, level: &Level, game: &Game) -> Order {
+        let mut order = self.plain_order(who, level, game);
+        order.buys_portals = self.makers.contains(&Some(who));
+        let going = self.go_at.is_some_and(|t| game.time >= t) && self.style == Style::Portals;
+        // Half of them come from behind, the others from in front.
+        let mates = (0..who).filter(|&i| !game.are_enemies(who, i)).count();
+        let behind = mates % 2 == 0 && game.fighters[who].body.passages == self.passages[who];
+        let planted = game.rounds.as_ref().is_some_and(|r| r.is_planted());
+        if going && behind && !planted && game.is_attacker(who) {
+            order.via = self.open_pair(0, game);
+        }
+        order
+    }
+
+    fn plain_order(&self, who: usize, level: &Level, game: &Game) -> Order {
         let objective = level.objective.as_ref().expect("bomb map");
         let rounds = game.rounds.as_ref().expect("bomb rounds");
         if let Some(job) = &self.jobs[who]
@@ -294,6 +410,7 @@ impl Tactics {
                 goal: job.lineup.from,
                 look: job.lineup.lands,
                 task: Task::Throw(job.lineup),
+                ..NOWHERE
             };
         }
         if game.is_attacker(who) {
@@ -308,6 +425,7 @@ impl Tactics {
             goal: hold.pos,
             look: hold.look,
             task: Task::Wait,
+            ..NOWHERE
         };
         let site = &objective.sites[self.site];
         match bomb {
@@ -320,6 +438,7 @@ impl Tactics {
                     goal: pos,
                     look: site.center(),
                     task: Task::Wait,
+                    ..NOWHERE
                 };
             }
             _ => {}
@@ -329,6 +448,7 @@ impl Tactics {
                 goal: site.gather[who % site.gather.len()],
                 look: site.center(),
                 task: Task::Wait,
+                ..NOWHERE
             };
         }
         if bomb == Bomb::Carried(who) {
@@ -336,6 +456,7 @@ impl Tactics {
                 goal: site.plant,
                 look: site.guards[0].look,
                 task: Task::Plant,
+                ..NOWHERE
             };
         }
         hold(site.guards[who % site.guards.len()])
@@ -348,6 +469,7 @@ impl Tactics {
                     goal: pos,
                     look: objective.sites[site].gather[0],
                     task: Task::Defuse,
+                    ..NOWHERE
                 };
             }
             let holds = &objective.sites[site].holds;
@@ -355,6 +477,7 @@ impl Tactics {
                 goal: holds[who % holds.len()].pos,
                 look: pos + Vec3::Y * 40.0,
                 task: Task::Wait,
+                ..NOWHERE
             };
         }
         let (place, post) = self.posts[who];
@@ -370,6 +493,7 @@ impl Tactics {
             goal: post.pos,
             look: post.look,
             task: Task::Wait,
+            ..NOWHERE
         }
     }
 

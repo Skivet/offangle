@@ -21,6 +21,13 @@ const KEPT: usize = 128;
 const MAX_WAITING: usize = 64;
 /// Tickets are valid for one to two of these.
 const TICKET_TICKS: u32 = 10 * TICK_RATE;
+/// Chat messages stay readable for this long, and so many at once.
+const CHAT_TICKS: u32 = 10 * TICK_RATE;
+const MAX_LINES: usize = 6;
+/// Ticks between two messages of the same person. Faster ones wait.
+const CHAT_PAUSE: u32 = TICK_RATE / 2;
+/// How many skins there are for the guns of bots.
+const BOT_SKINS: usize = 3;
 /// A real player sends one packet per tick; allow for bunching up.
 const MAX_PACKETS_WAITING: u32 = 64;
 
@@ -93,6 +100,21 @@ struct Peer {
     known_until: Vec<u32>,
     /// The same for a bomb that someone dropped.
     bomb_until: u32,
+    skin: u8,
+    /// The number of their last chat message, and when it came.
+    said: u32,
+    said_at: u32,
+}
+
+struct Said {
+    id: u32,
+    at: u32,
+    session: u64,
+    name: String,
+    /// The team they were in, and whether only that one may read it.
+    side: Option<usize>,
+    team: bool,
+    text: String,
 }
 
 pub struct Server {
@@ -110,6 +132,8 @@ pub struct Server {
     peers: Vec<Peer>,
     /// Shots of the last moments, with their tick.
     shots: VecDeque<(u32, Shot)>,
+    chat: VecDeque<Said>,
+    lines: u32,
     secret: RandomState,
     sessions: u64,
     hellos: u32,
@@ -157,6 +181,8 @@ impl Server {
             seed,
             peers: Vec::new(),
             shots: VecDeque::new(),
+            chat: VecDeque::new(),
+            lines: 0,
             secret: RandomState::new(),
             sessions: 0,
             hellos: 0,
@@ -210,6 +236,17 @@ impl Server {
                     None => self.send(address, &FromServer::Refused(Refusal::Closed)),
                 }
             }
+            FromPlayer::Say {
+                session,
+                number,
+                team,
+                text,
+            } => {
+                let known = |p: &Peer| p.address == address && p.session == session;
+                if let Some(index) = self.peers.iter().position(known) {
+                    self.hear(index, number, team, &text);
+                }
+            }
             FromPlayer::Bye { session } => {
                 let known = |p: &Peer| p.address == address && p.session == session;
                 if let Some(index) = self.peers.iter().position(known) {
@@ -217,6 +254,51 @@ impl Server {
                 }
             }
         }
+    }
+
+    /// Takes a chat message, unless it is a repeated one or comes too soon.
+    fn hear(&mut self, index: usize, number: u32, team: bool, text: &str) {
+        let peer = &mut self.peers[index];
+        let soon = peer.said > 0 && self.tick - peer.said_at < CHAT_PAUSE;
+        if number != peer.said + 1 || soon {
+            return;
+        }
+        (peer.said, peer.said_at) = (number, self.tick);
+        let text = clean_text(text, MAX_TEXT);
+        if text.is_empty() {
+            return;
+        }
+        let side = self.game.fighters[peer.seat].team;
+        self.lines += 1;
+        self.chat.push_back(Said {
+            id: self.lines,
+            at: self.tick,
+            session: peer.session,
+            name: peer.name.clone(),
+            side,
+            team: team && side.is_some(),
+            text,
+        });
+    }
+
+    /// What a player may read of the chat.
+    fn chat_for(&self, peer: &Peer) -> Vec<Line> {
+        let side = self.game.fighters[peer.seat].team;
+        let lines = self.chat.iter().rev().filter_map(|said| {
+            let yours = said.session == peer.session;
+            let friend = yours || side.is_some() && said.side == side;
+            (friend || !said.team).then(|| Line {
+                id: said.id,
+                name: said.name.clone(),
+                yours,
+                friend,
+                team: said.team,
+                text: said.text.clone(),
+            })
+        });
+        let mut lines: Vec<Line> = lines.take(MAX_LINES).collect();
+        lines.reverse();
+        lines
     }
 
     fn ticket(&self, address: SocketAddr, period: u32) -> u64 {
@@ -280,6 +362,9 @@ impl Server {
             packets: 0,
             known_until: vec![0; self.game.fighters.len()],
             bomb_until: 0,
+            skin: 0,
+            said: 0,
+            said_at: 0,
         });
         self.send(address, &FromServer::Welcome { session });
     }
@@ -410,6 +495,7 @@ impl Server {
                         peer.moving = change;
                         peer.settled |= !change;
                     }
+                    Act::Skin(skin) => peer.skin = skin,
                     _ => {}
                 }
             }
@@ -428,6 +514,8 @@ impl Server {
         self.change_teams();
         let oldest = self.tick.saturating_sub(KEPT as u32);
         self.shots.retain(|(tick, _)| *tick >= oldest);
+        let now = self.tick;
+        self.chat.retain(|said| now - said.at < CHAT_TICKS);
 
         for index in 0..self.peers.len() {
             if (self.tick + index as u32).is_multiple_of(LOOK_EVERY) {
@@ -497,6 +585,8 @@ impl Server {
                 game.fighters[other].conceal(hidden);
             }
         }
+        game.marks
+            .retain(|m| !self.game.are_enemies(peer.seat, m.by));
         let attacks = self.game.is_attacker(peer.seat);
         if let Some(rounds) = game.rounds.as_mut().filter(|_| !attacks) {
             let hidden = match rounds.bomb {
@@ -527,6 +617,8 @@ impl Server {
             intel: self.crew.intel(seat, &self.level, &self.game).seen_by(seat),
             game: self.view_of(peer),
             shots: missed.map(|(tick, s)| (*tick, s.seen_by(seat))).collect(),
+            said: peer.said,
+            chat: self.chat_for(peer),
         };
         let bytes = pack(&snapshot);
 
@@ -569,11 +661,13 @@ impl Server {
                     name: peer.name.clone(),
                     bot: false,
                     ping: peer.ping as u16,
+                    skin: peer.skin,
                 },
                 None => PlayerInfo {
                     name: BOT_NAMES[i % BOT_NAMES.len()].into(),
                     bot: true,
                     ping: 0,
+                    skin: (i % BOT_SKINS) as u8,
                 },
             })
             .collect();

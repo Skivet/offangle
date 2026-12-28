@@ -160,6 +160,16 @@ impl Client {
         self.act(Act::Shop(item));
     }
 
+    /// Points out what you look at to your team.
+    pub fn mark(&mut self) {
+        self.act(Act::Mark);
+    }
+
+    /// Tells the server which skin the others should see on your guns.
+    pub fn wear(&mut self, skin: u8) {
+        self.act(Act::Skin(skin));
+    }
+
     pub fn drop_bomb(&mut self) {
         self.act(Act::DropBomb);
     }

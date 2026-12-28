@@ -19,6 +19,10 @@ pub struct Objective {
     pub bases: [Vec<Spawn>; 2],
     pub mid_holds: Vec<Hold>,
     pub lineups: Vec<Lineup>,
+    /// The two throws that make a pair of portals. For attackers it leads
+    /// behind the defenders of a site; for defenders from one site to the
+    /// other.
+    pub links: Vec<[Lineup; 2]>,
 }
 
 #[derive(Clone, Debug)]
@@ -75,7 +79,9 @@ pub fn depot() -> Level {
     let world = world();
     // Finding the throws takes a moment, and they never change.
     static LINEUPS: OnceLock<Vec<Lineup>> = OnceLock::new();
-    let lineups = LINEUPS.get_or_init(|| find_lineups(&world)).clone();
+    let mut lineups = LINEUPS.get_or_init(|| find_lineups(&world)).clone();
+    let halves = lineups.split_off(lineups.len() - 6);
+    let links = halves.chunks(2).map(|two| [two[0], two[1]]).collect();
     Level {
         world,
         spawns,
@@ -89,6 +95,7 @@ pub fn depot() -> Level {
                 ([280.0, 1.0, -560.0], [-160.0, 60.0, 216.0]),
             ]),
             lineups,
+            links,
         }),
     }
 }
@@ -249,10 +256,10 @@ fn world() -> World {
 }
 
 fn find_lineups(world: &World) -> Vec<Lineup> {
-    use Kind::{Flash, Smoke};
+    use Kind::{Flash, Portal, Smoke};
     // Name, site, for attackers, kind, from (x, z), to.
     type Wanted = (&'static str, usize, bool, Kind, [f32; 2], [f32; 3]);
-    let wanted: [Wanted; 9] = [
+    let wanted: [Wanted; 15] = [
         (
             "A: defenders' door",
             0,
@@ -324,6 +331,55 @@ fn find_lineups(world: &World) -> Vec<Lineup> {
             Smoke,
             [-910.0, -1100.0],
             [-1320.0, 0.0, -170.0],
+        ),
+        // The two halves of each pair of portals come last.
+        (
+            "A: far end",
+            0,
+            true,
+            Portal,
+            [1300.0, 60.0],
+            [1140.0, 60.0, -968.0],
+        ),
+        (
+            "A: way in",
+            0,
+            true,
+            Portal,
+            [1440.0, -60.0],
+            [1000.0, 60.0, -60.0],
+        ),
+        (
+            "B: far end",
+            1,
+            true,
+            Portal,
+            [-1320.0, 60.0],
+            [-1270.0, 60.0, -968.0],
+        ),
+        (
+            "B: way in",
+            1,
+            true,
+            Portal,
+            [-1460.0, 60.0],
+            [-1100.0, 60.0, 60.0],
+        ),
+        (
+            "Between the sites: A",
+            0,
+            false,
+            Portal,
+            [1000.0, -880.0],
+            [600.0, 60.0, -860.0],
+        ),
+        (
+            "Between the sites: B",
+            1,
+            false,
+            Portal,
+            [-1080.0, -880.0],
+            [-700.0, 60.0, -860.0],
         ),
     ];
     std::thread::scope(|scope| {

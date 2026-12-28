@@ -16,6 +16,7 @@ pub const MAX_PACKET: usize = 1200;
 /// abused to flood someone else.
 pub const HELLO_SIZE: usize = 256;
 pub const MAX_NAME: usize = 16;
+pub const MAX_TEXT: usize = 100;
 /// Inputs are repeated until confirmed, but no more than this many at once.
 pub const MAX_REPEATS: usize = 8;
 
@@ -40,6 +41,14 @@ pub enum FromPlayer {
     },
     Bye {
         session: u64,
+    },
+    /// Repeated until a snapshot confirms the number.
+    Say {
+        session: u64,
+        /// Counts up from 1.
+        number: u32,
+        team: bool,
+        text: String,
     },
 }
 
@@ -93,6 +102,10 @@ pub struct Snapshot {
     pub game: Game,
     /// Shots since the last snapshot the player confirmed, with their tick.
     pub shots: Vec<(u32, Shot)>,
+    /// The number of the last chat message received from this player.
+    pub said: u32,
+    /// What was said in the last seconds.
+    pub chat: Vec<Line>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -101,6 +114,22 @@ pub struct PlayerInfo {
     pub bot: bool,
     /// Round trip in milliseconds.
     pub ping: u16,
+    /// Of the guns; bots have one, too.
+    pub skin: u8,
+}
+
+/// A chat message, as someone in the game may read it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    /// Counts up over the whole time of the server.
+    pub id: u32,
+    pub name: String,
+    pub yours: bool,
+    /// From your own team, or from yourself.
+    pub friend: bool,
+    /// The other team can't read it.
+    pub team: bool,
+    pub text: String,
 }
 
 /// Depends on the ticket, so an overheard proof is useless to others.
@@ -122,10 +151,21 @@ pub fn unpack<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     postcard::from_bytes(bytes).ok()
 }
 
-/// Keeps names short and printable.
+/// Invisible characters, which can garble or reorder the text around them.
+fn is_odd(c: char) -> bool {
+    let invisible = matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}');
+    c.is_control() || invisible
+}
+
+/// Keeps text short and printable.
+pub fn clean_text(text: &str, length: usize) -> String {
+    let text: String = text.chars().filter(|c| !is_odd(*c)).collect();
+    let text: String = text.trim().chars().take(length).collect();
+    text.trim_end().into()
+}
+
 pub fn clean_name(name: &str) -> String {
-    let name: String = name.chars().filter(|c| !c.is_control()).collect();
-    let name: String = name.trim().chars().take(MAX_NAME).collect();
+    let name = clean_text(name, MAX_NAME);
     if name.is_empty() {
         "Player".into()
     } else {

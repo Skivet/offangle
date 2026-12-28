@@ -61,6 +61,12 @@ func _draw() -> void:
 			var fade: float = 1.0 - fighter.seen_ago / 4.0
 			draw_circle(_spot(fighter.seen_at), 5.0, Color(ENEMY, 0.25 + 0.75 * fade))
 
+	for spot in player.get_marks():
+		var at := _spot(spot.position)
+		var color := ENEMY if spot.enemy else ScaledLayer.ACCENT
+		draw_colored_polygon(PackedVector2Array([at + Vector2(0, -6), at + Vector2(6, 0), at + Vector2(0, 6), at + Vector2(-6, 0)]), color)
+		draw_arc(at, 6.0 + 60.0 * (1.0 - spot.left), 0, TAU, 32, Color(color, clampf(spot.left * 6.0 - 5.0, 0.0, 1.0)), 1.5, true)
+
 	var now := player.get_round()
 	var known: bool = now.attacking or now.bomb != "carried" and now.bomb != "dropped"
 	if known and now.bomb in ["carried", "dropped", "planted"]:

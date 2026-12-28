@@ -5,6 +5,7 @@ use crate::arena::{Level, Spawn};
 use crate::body::{self, HEALTH, Part, Pose};
 use crate::grenade::{self, Gap, Grenade, Kind, Smoke};
 use crate::gun::Gun;
+use crate::mark::{MARK_SECONDS, Mark};
 use crate::movement::{self, STAND_EYE, State};
 use crate::past::{MAX_REWIND, Past};
 use crate::portal::{self, Leg, Pair, Space};
@@ -20,6 +21,8 @@ use serde::{Deserialize, Serialize};
 /// The most a single tick of input may contain.
 pub const MAX_PRESSES: usize = 16;
 pub const MAX_AIMS: usize = 48;
+/// More than there are, so new ones don't change the rules.
+const MAX_SKINS: u8 = 64;
 /// One pair: every portal is a decision.
 const PORTALS_PER_ROUND: u8 = 2;
 /// Points for a kill with a blast.
@@ -28,7 +31,7 @@ const BLAST_REWARD: u32 = 300;
 const PORTAL_BLAST_RADIUS: f32 = 170.0;
 /// Where fighters are who are hidden.
 const NOWHERE: Vec3 = Vec3::new(0.0, -20_000.0, 0.0);
-const MAX_RANGE: f32 = 8192.0;
+pub(crate) const MAX_RANGE: f32 = 8192.0;
 pub const RESPAWN_SECONDS: f64 = 2.0;
 /// New arrivals can't be hurt for this long, or until they fire.
 const PROTECTED_SECONDS: f64 = 1.5;
@@ -109,6 +112,10 @@ pub enum Act {
     Call(usize),
     /// Asks a server for a place in the other team, or to stay in this one.
     ChangeTeam(bool),
+    /// Points out a spot or an enemy to the team.
+    Mark,
+    /// Tells a server which skin the others should see on this person's guns.
+    Skin(u8),
     /// Buys something, or gives it back. Where nothing costs points, picks the
     /// main gun.
     Shop(Item),
@@ -158,10 +165,12 @@ impl Input {
             let act = match p.act {
                 Act::Portal(end) | Act::Call(end) => end < 2,
                 Act::Throw(strength) => (0.0..=1.0).contains(&strength),
+                Act::Skin(skin) => skin < MAX_SKINS,
                 Act::Switch(_)
                 | Act::DropBomb
                 | Act::Swing(_)
                 | Act::ChangeTeam(_)
+                | Act::Mark
                 | Act::Shop(_) => true,
             };
             time(p.at) && aim(&p.aim) && act
@@ -486,6 +495,8 @@ pub struct Game {
     /// Only in bomb rounds.
     pub rounds: Option<Rounds>,
     next_id: u32,
+    /// The latest of each person; only their team knows about them.
+    pub marks: Vec<Mark>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -542,6 +553,7 @@ impl Game {
             endless: false,
             rounds: None,
             next_id: 0,
+            marks: Vec::new(),
         };
         // Place them one at a time, so each keeps away from the ones before.
         for fighter in &mut game.fighters {
@@ -612,6 +624,10 @@ impl Game {
             *pair = *pair / count * count + swapped(*pair % count, who);
         }
         game.flying.iter_mut().for_each(|g| swap(&mut g.owner));
+        for mark in &mut game.marks {
+            swap(&mut mark.by);
+            mark.enemy.iter_mut().for_each(swap);
+        }
         for fighter in &mut game.fighters {
             if let Some(hurt) = &mut fighter.last_hurt {
                 swap(&mut hurt.by);
@@ -668,6 +684,7 @@ impl Game {
         self.smokes.retain(|s| !s.is_over(time));
         self.gaps.retain(|g| time < g.until);
         self.bangs.retain(|b| time < b.at + 1.0);
+        self.marks.retain(|m| time < m.at + MARK_SECONDS);
 
         if self.rounds.is_some() {
             self.update_rounds(level);
@@ -892,7 +909,7 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
             input.presses.retain(|p| {
                 matches!(
                     p.act,
-                    Act::Switch(_) | Act::Call(_) | Act::ChangeTeam(_) | Act::Shop(_)
+                    Act::Switch(_) | Act::Call(_) | Act::ChangeTeam(_) | Act::Mark | Act::Shop(_)
                 )
             });
         }
@@ -1065,7 +1082,8 @@ fn act(
     let aim = press.aim.turned(body.turn);
     match press.act {
         // Handled by whoever runs the bots, and by servers.
-        Act::Call(_) | Act::ChangeTeam(_) => {}
+        Act::Call(_) | Act::ChangeTeam(_) | Act::Skin(_) => {}
+        Act::Mark => next.mark(world, who, body.eye(), aim, time),
         Act::Shop(item) => next.shop(who, item),
         Act::DropBomb => {
             if let Some(rounds) = &mut next.rounds

@@ -67,6 +67,9 @@ const ACTIONS := [
 	["drop_bomb", "Drop bomb", [KEY_G]],
 	["call_a", "Tell team: go to A", [KEY_Z]],
 	["call_b", "Tell team: go to B", [KEY_X]],
+	["mark", "Mark for your team", [-MOUSE_BUTTON_MIDDLE]],
+	["chat", "Chat with everyone", [KEY_Y]],
+	["chat_team", "Chat with your team", [KEY_U, KEY_ENTER]],
 	["next_weapon", "Next weapon", [-MOUSE_BUTTON_WHEEL_DOWN]],
 	["previous_weapon", "Previous weapon", [-MOUSE_BUTTON_WHEEL_UP]],
 	["last_weapon", "Last weapon", [KEY_Q]],
@@ -95,7 +98,20 @@ func _ready() -> void:
 		_apply_bind(action[0])
 	if loaded and not file.has_section_key("binds", "buy"):
 		_make_room(file)
+	elif loaded:
+		_yield_new_binds(file)
 	apply()
+
+
+## Actions that are newer than the settings file don't take keys away that are
+## already in use.
+func _yield_new_binds(file: ConfigFile) -> void:
+	for action: String in binds:
+		if file.has_section_key("binds", action):
+			continue
+		binds[action] = binds[action].filter(func(code: int) -> bool:
+			return not binds.keys().any(func(other: String) -> bool: return other != action and code in binds[other]))
+		_apply_bind(action)
 
 
 ## Settings from before there was sprinting and scrolling through weapons: Shift

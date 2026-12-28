@@ -1,6 +1,6 @@
 use crate::arena_mesh::ArenaMesh;
 use crate::online::{Host, Online};
-use crate::{METERS_PER_UNIT, to_godot, to_meters};
+use crate::{METERS_PER_UNIT, from_meters, to_godot, to_meters};
 use godot::classes::image::Format;
 use godot::classes::input::MouseMode;
 use godot::classes::notify::Node3DNotification;
@@ -12,6 +12,7 @@ use sim::awareness::HEAR_STEPS;
 use sim::game::{Cut, Hit, Slot, Victim, YOU};
 use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
 use sim::gun::Gun;
+use sim::mark::MARK_SECONDS;
 use sim::portal::Portal;
 use sim::rounds::{BOMB_SECONDS, Bomb, Phase, Reason};
 use sim::shop::Item;
@@ -62,6 +63,7 @@ struct Player {
     now: Game,
     /// Whose last knife hit was already reported.
     knife_hits: u32,
+    skin: u8,
 
     /// Which network an own server listens on: all, unless a test says otherwise.
     #[var]
@@ -146,6 +148,8 @@ impl INode3D for Player {
             self.client.switch_to(SLOTS[i]);
         } else if event.is_action_pressed("drop_bomb") {
             self.client.drop_bomb();
+        } else if event.is_action_pressed("mark") {
+            self.client.mark();
         } else if event.is_action_pressed("call_a") {
             self.client.call_site(0);
         } else if event.is_action_pressed("call_b") {
@@ -410,6 +414,7 @@ impl Player {
                 self.online = Some(online);
                 let frame = frame?;
                 if frame.new_match {
+                    self.client.wear(self.skin);
                     self.now = frame.now.clone();
                     self.show_game();
                 }
@@ -529,6 +534,77 @@ impl Player {
         self.client.change_team(change);
     }
 
+    /// Whether walls leave the view from `eye` to at least one of the spots
+    /// free.
+    #[func]
+    fn is_any_in_sight(&self, eye: Vector3, spots: PackedVector3Array) -> bool {
+        let world = &self.client.level.world;
+        let eye = from_meters(eye);
+        let mut spots = spots.as_slice().iter();
+        spots.any(|spot| world.is_clear(eye, from_meters(*spot)))
+    }
+
+    /// Points out what you look at to your team.
+    #[func]
+    fn mark(&mut self) {
+        self.client.mark();
+    }
+
+    /// What teammates pointed out, as `position`, `by`, whether it is an
+    /// `enemy`, and the share of time `left`.
+    #[func]
+    fn get_marks(&self) -> Array<VarDictionary> {
+        let marks = self.now.marks.iter();
+        let marks = marks.filter(|m| !self.now.are_enemies(YOU, m.by));
+        marks
+            .map(|m| {
+                let age = (self.now.time - m.at) / MARK_SECONDS;
+                vdict! {
+                    "position" => to_meters(m.pos),
+                    "by" => m.by as i64,
+                    "enemy" => m.enemy.is_some(),
+                    "at" => m.at,
+                    "left" => (1.0 - age).clamp(0.0, 1.0),
+                }
+            })
+            .collect()
+    }
+
+    /// The skin of your guns, as the others see it.
+    #[func]
+    fn wear(&mut self, skin: u8) {
+        let changed = std::mem::replace(&mut self.skin, skin) != skin;
+        if changed && self.online.is_some() {
+            self.client.wear(skin);
+        }
+    }
+
+    /// Sends a chat message, to everyone or only to your team.
+    #[func]
+    fn say(&mut self, team: bool, text: GString) {
+        if let Some(online) = &mut self.online {
+            online.link.say(team, &text.to_string());
+        }
+    }
+
+    /// Chat messages that weren't returned before.
+    #[func]
+    fn get_new_lines(&mut self) -> Array<VarDictionary> {
+        let lines = self.online.as_mut().map(|o| o.link.new_lines());
+        let lines = lines.unwrap_or_default().into_iter();
+        lines
+            .map(|l| {
+                vdict! {
+                    "name" => &GString::from(&l.name),
+                    "yours" => l.yours,
+                    "friend" => l.friend,
+                    "team" => l.team,
+                    "text" => &GString::from(&l.text),
+                }
+            })
+            .collect()
+    }
+
     /// Buys or returns something, by its place in `get_shop`.
     #[func]
     fn shop(&mut self, index: i64) {
@@ -597,6 +673,11 @@ impl Player {
                     "name" => name,
                     "bot" => player.map_or(i != YOU, |p| p.bot),
                     "ping" => player.map_or(0, |p| p.ping as i64),
+                    "skin" => match player {
+                        _ if i == YOU => self.skin as i64,
+                        Some(player) => player.skin as i64,
+                        None => i as i64,
+                    },
                     "alive" => f.is_alive(),
                     "hidden" => f.hidden,
                     "friend" => friend,

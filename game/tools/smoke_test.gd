@@ -35,7 +35,7 @@ func _run() -> void:
 
 	# Parts named on the command line, or all of them.
 	var parts := {"weapons": _weapons, "guns": _guns, "shop": _shop, "menus": _menus, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
-		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
+		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
 		await parts[part].call()
@@ -570,6 +570,117 @@ func _rounds() -> void:
 			await _save("round_after")
 			break
 	print("average fps in rounds: %d" % ((Engine.get_process_frames() - frames) / ((Time.get_ticks_msec() - started) / 1000.0)))
+
+
+func _marks() -> void:
+	menu.play(player.start_rounds.bind(5, 4, false, false))
+	await _seconds(0.5)
+	player.teleport(Vector3(0, 1, 1300), 0.0, -12.0)
+	await _seconds(0.3)
+	_mouse(true, MOUSE_BUTTON_MIDDLE)
+	_mouse(false, MOUSE_BUTTON_MIDDLE)
+	await _seconds(0.3)
+	var marks := player.get_marks()
+	_check("the middle mouse button marks a spot", marks.size() == 1 and marks[0].by == 0 and not marks[0].enemy)
+	if marks:
+		var away: Vector3 = marks[0].position - camera.global_position
+		_check("where you look (%.1f m away)" % away.length(), away.z < -2.0 and absf(away.x) < 0.3 and marks[0].position.y < 0.2)
+	await _save("mark_spot")
+	player.teleport(Vector3(0, 1, 1300), 150.0, -5.0)
+	await _save("mark_behind")
+	await _seconds(6.0)
+	_check("and it goes away again", player.get_marks().is_empty())
+	# Bots shoot back, and walls get in the way: try all sides of everyone, over
+	# several rounds.
+	var found := false
+	var tries := 0
+	var dead := 0
+	var until := Time.get_ticks_msec() + 45000
+	while not found and Time.get_ticks_msec() < until:
+		await _seconds(0.05)
+		var fighters := player.get_fighters()
+		if not fighters[0].alive or player.get_round().phase != "live":
+			dead += 0 if fighters[0].alive else 1
+			continue
+		for index in fighters.size():
+			var fighter: Dictionary = player.get_fighters()[index]
+			if fighter.friend or not fighter.alive or found:
+				continue
+			var turn := tries * PI / 2
+			tries += 1
+			# Follow them, since they keep running.
+			for frame in 4:
+				var there: Vector3 = player.get_fighters()[index].position / 0.0254
+				player.teleport(there + Vector3(0, 1, 160).rotated(Vector3.UP, turn), rad_to_deg(turn), -5.0)
+				await _frames(1)
+			_mouse(true, MOUSE_BUTTON_MIDDLE)
+			_mouse(false, MOUSE_BUTTON_MIDDLE)
+			await _seconds(0.12)
+			found = player.get_marks().any(func(m: Dictionary) -> bool: return m.by == 0 and m.enemy)
+			if found:
+				await _save("mark_enemy")
+			else:
+				await _seconds(0.35)
+	print("marks: %d tries, dead for %d checks" % [tries, dead])
+	_check("pointing at an enemy marks the enemy", found)
+
+
+func _type(text: String) -> void:
+	for letter in text:
+		for pressed: bool in [true, false]:
+			var event := InputEventKey.new()
+			event.physical_keycode = KEY_SPACE if letter == " " else OS.find_keycode_from_string(letter.to_upper())
+			event.keycode = event.physical_keycode
+			event.unicode = letter.unicode_at(0)
+			event.pressed = pressed
+			Input.parse_input_event(event)
+		await process_frame
+
+
+func _chat() -> void:
+	player.host_address = "127.0.0.1"
+	var settings := root.get_node("Settings")
+	settings.values.name = "Host"
+	settings.values.host_mode = 0
+	settings.values.gun_skin = 1
+	settings.changed.emit()
+	menu._host()
+	await _online_starts()
+	var chat: Node = get_first_node_in_group("chat")
+	await _seconds(0.5)
+	var before := camera.global_position
+	_tap(KEY_Y)
+	await _frames(2)
+	_check("Y opens the chat", chat.typing and chat.entry.text.is_empty())
+	await _type("two wait at b")
+	await _seconds(0.3)
+	_check("typing goes into the chat (%s)" % chat.entry.text, chat.entry.text == "two wait at b")
+	_check("and nowhere else", camera.global_position.distance_to(before) < 0.05 and not menu.root.visible)
+	await _save("chat_typing")
+	_tap(KEY_ENTER)
+	await _seconds(0.5)
+	_check("the message comes back from the server", chat.lines.get_child_count() == 1 and not chat.typing)
+	_tap(KEY_U)
+	await _frames(2)
+	await _type("rush")
+	await _seconds(0.5)
+	_tap(KEY_ENTER)
+	await _seconds(0.6)
+	_check("so does one for the team", chat.lines.get_child_count() == 2)
+	await _save("chat_lines")
+	_tap(KEY_Y)
+	await _frames(2)
+	await _type("no")
+	_tap(KEY_ESCAPE)
+	await _seconds(0.4)
+	_check("escape closes it without sending", not chat.typing and not menu.root.visible and chat.lines.get_child_count() == 2)
+	_check("the controls work again", not player.paused and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
+	_check("everyone sees your skin", player.get_fighters()[0].skin == 1)
+	var skins := {}
+	for fighter in player.get_fighters():
+		skins[fighter.skin] = true
+	_check("and there are others", skins.size() == 3)
+	menu._leave()
 
 
 func _host() -> void:

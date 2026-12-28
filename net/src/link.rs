@@ -9,6 +9,10 @@ use sim::{Client, Game, Keys, TICK, Vec3};
 use std::collections::{BTreeMap, VecDeque};
 
 const RETRY_SECONDS: f64 = 0.4;
+/// Chat messages are repeated this often until the server has them, and no
+/// more than this many wait.
+const SAY_SECONDS: f64 = 0.15;
+const MAX_SAYING: usize = 5;
 /// Give up when nothing was heard for this long.
 const TIMEOUT: f64 = 8.0;
 /// Snapshots kept to understand differences.
@@ -97,6 +101,13 @@ pub struct Link {
     shots_until: u32,
     hits: Vec<(usize, Hit)>,
 
+    /// Chat messages the server doesn't have yet: whether only for the team,
+    /// and the text. The first has the number after `said`.
+    saying: VecDeque<(bool, String)>,
+    said: u32,
+    say_at: f64,
+    read: u32,
+
     /// Where the view still is, compared to where you really are.
     pub correction: Vec3,
     pub stats: Stats,
@@ -130,6 +141,10 @@ impl Link {
             upcoming: VecDeque::new(),
             shots_until: 0,
             hits: Vec::new(),
+            saying: VecDeque::new(),
+            said: 0,
+            say_at: 0.0,
+            read: 0,
             correction: Vec3::ZERO,
             stats: Stats::default(),
             outgoing: Vec::new(),
@@ -143,6 +158,43 @@ impl Link {
     /// Whether you will change teams as soon as possible.
     pub fn is_moving(&self) -> bool {
         self.latest.as_ref().is_some_and(|s| s.moving)
+    }
+
+    /// Sends a chat message, to everyone or only to the team.
+    pub fn say(&mut self, team: bool, text: &str) {
+        let text = clean_text(text, MAX_TEXT);
+        if !text.is_empty() && self.saying.len() < MAX_SAYING {
+            self.saying.push_back((team, text));
+        }
+    }
+
+    /// Chat messages that weren't returned before.
+    pub fn new_lines(&mut self) -> Vec<Line> {
+        let chat = self.latest.as_ref().map_or(&[][..], |s| &s.chat);
+        let new: Vec<Line> = chat.iter().filter(|l| l.id > self.read).cloned().collect();
+        self.read = new.last().map_or(self.read, |l| l.id);
+        new
+    }
+
+    fn send_chat(&mut self) {
+        if let Some(latest) = &self.latest {
+            while self.said < latest.said && !self.saying.is_empty() {
+                self.said += 1;
+                self.saying.pop_front();
+            }
+        }
+        if self.now < self.say_at {
+            return;
+        }
+        if let Some((team, text)) = self.saying.front().cloned() {
+            self.say_at = self.now + SAY_SECONDS;
+            self.send(&FromPlayer::Say {
+                session: self.session,
+                number: self.said + 1,
+                team,
+                text,
+            });
+        }
     }
 
     fn send(&mut self, message: &FromPlayer) {
@@ -321,6 +373,7 @@ impl Link {
         let speed = self.input_pace.rate as f32;
         let (mut now, mut shots) = client.advance(delta * speed, keys);
         self.send_inputs(client);
+        self.send_chat();
         self.show_others(client, &mut now, view);
         self.correction *= (-FADE * delta).exp();
 

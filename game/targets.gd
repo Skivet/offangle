@@ -63,7 +63,7 @@ func _build_dummy() -> void:
 		leg.position = Vector3(side * box.x / 4.0, box.y, 0)
 		body.add_child(leg)
 		legs.append(leg)
-	var material := Style.person(body, head, legs, null, box.y, Style.DUMMY, Style.TEAMS[0])
+	var material := Style.dummy(body, head, legs, box.y, Style.TEAMS[0])
 	add_child(body)
 
 	bodies.append(body)

@@ -5,6 +5,7 @@ use sim::nav::Nav;
 use sim::rifle::Aim;
 use sim::rounds::{Bomb, Phase, Reason};
 use sim::shop::Item;
+use sim::tactics::Style;
 use sim::{Client, Game, Keys, State, TICK, Tuning, Vec3, depot::depot};
 
 #[test]
@@ -73,6 +74,20 @@ fn every_useful_place_on_the_map_can_be_reached() {
 #[test]
 fn lineups_land_where_they_should() {
     let level = depot();
+    let objective = level.objective.as_ref().unwrap();
+    let walls = [
+        [1140.0, -968.0],
+        [1000.0, -60.0],
+        [-1270.0, -968.0],
+        [-1100.0, 60.0],
+        [600.0, -860.0],
+        [-700.0, -860.0],
+    ];
+    for (half, wall) in objective.links.iter().flatten().zip(walls) {
+        let miss = (half.lands.x - wall[0]).hypot(half.lands.z - wall[1]);
+        println!("{}: {miss:.0} units off, lands {}", half.name, half.lands);
+        assert!(miss < 40.0, "{}", half.name);
+    }
     let targets = [
         [930.0, -1010.0],
         [625.0, -350.0],
@@ -215,10 +230,18 @@ fn bots_play_whole_matches_with_tactics() {
                 let mut client = Client::bomb_rounds(5, 6, seed % 2 == 0, seed, true);
                 let mut log = Vec::new();
                 let (mut decided, mut planted, mut smokes, mut most) = (0, false, 0, 0);
+                let (mut slides, mut passages, mut portals) = (0, 0, false);
+                let mut before = client.game.clone();
                 for _ in 0..(1500.0 / TICK) as usize {
                     client.advance(TICK, Keys::default());
                     let game = &client.game;
                     let rounds = game.rounds.as_ref().unwrap();
+                    for (was, is) in before.fighters.iter().zip(&game.fighters) {
+                        slides += (is.body.sliding && !was.body.sliding) as u32;
+                        passages += (is.body.passages > was.body.passages) as u32;
+                    }
+                    portals |= game.portals.iter().any(|p| p.iter().all(Option::is_some));
+                    before = game.clone();
                     planted |= rounds.phase == Phase::Live && rounds.is_planted();
                     most = most.max(game.smokes.len());
                     for f in &game.fighters {
@@ -234,10 +257,11 @@ fn bots_play_whole_matches_with_tactics() {
                         let style = client.style().unwrap();
                         let alive = game.fighters.iter().filter(|f| f.is_alive()).count();
                         let guns = game.fighters.iter().filter(|f| f.main.is_some()).count();
-                        println!("match {seed} round {decided}: {guns} guns, {style:?}, attackers {}, {reason:?}, planted {planted}, {alive} alive, at {left:.0}",
+                        println!("match {seed} round {decided}: {guns} guns, {style:?}, attackers {}, {reason:?}, planted {planted}, {alive} alive, at {left:.0}, {slides} slides, portals {portals}, passed {passages}",
                             if attack { "win" } else { "lose" });
-                        log.push((attack, reason, planted, seed % 2 == 0));
+                        log.push((attack, reason, planted, seed % 2 == 0, style, slides, passages));
                         (planted, most) = (false, 0);
+                        (slides, passages, portals) = (0, 0, false);
                     }
                     if game.is_over() {
                         break;
@@ -262,6 +286,16 @@ fn bots_play_whole_matches_with_tactics() {
         planted * 100.0,
         timeouts * 100.0
     );
+    let each = |total: u32| total as f32 / log.len() as f32;
+    let slides = each(log.iter().map(|r| r.5).sum());
+    let passages = each(log.iter().map(|r| r.6).sum());
+    println!("rounds: {slides:.1} slides and {passages:.1} trips through portals each");
+    for style in [Style::Execute, Style::Rush, Style::Fake, Style::Portals] {
+        let these: Vec<_> = log.iter().filter(|r| r.4 == style).collect();
+        let won = these.iter().filter(|r| r.0).count();
+        println!("rounds: {style:?} wins {won} of {}", these.len());
+    }
+    assert!(slides > 3.0 && passages > 0.3);
     for competitive in [false, true] {
         let these: Vec<_> = log.iter().filter(|r| r.3 == competitive).collect();
         let won = these.iter().filter(|r| r.0).count() as f32 / these.len() as f32;
@@ -441,5 +475,83 @@ fn one_portal_grenade_makes_a_pair() {
         }
         let open = duel.game.portals[2 + YOU].iter().flatten().count();
         assert_eq!(open, n, "after throw {n}");
+    }
+}
+
+#[test]
+fn marks_point_out_spots_and_enemies() {
+    let mut duel = Duel::new();
+    let enemy = 1;
+    let you = duel.game.fighters[YOU].body.pos;
+    // The floor in front of you.
+    let mark = |duel: &mut Duel, aim: Aim| {
+        let mut inputs = vec![Input::default(); 2];
+        inputs[YOU].presses.push(Press {
+            at: 0.0,
+            aim,
+            act: Act::Mark,
+        });
+        duel.game = step(&duel.level, &Tuning::default(), &duel.game, &inputs, TICK).0;
+    };
+    let down = Aim {
+        pitch: -0.6,
+        ..duel.game.fighters[YOU].aim
+    };
+    mark(&mut duel, down);
+    let [spot] = duel.game.marks[..] else {
+        panic!("there should be one mark");
+    };
+    assert_eq!((spot.by, spot.enemy), (YOU, None));
+    assert!((spot.pos.y - you.y).abs() < 8.0 && spot.pos.distance(you) > 30.0);
+
+    // Too soon for another, then it replaces the first.
+    mark(
+        &mut duel,
+        Aim {
+            pitch: -0.9,
+            ..down
+        },
+    );
+    assert_eq!(duel.game.marks[0].pos, spot.pos);
+    for _ in 0..80 {
+        duel.act(YOU, Act::Call(0));
+    }
+    let there = you + down.dir().with_y(0.0).normalize() * 90.0;
+    duel.game.fighters[enemy].body = State::at(there);
+    let eye = duel.game.fighters[YOU].body.eye();
+    let chest = there + Vec3::Y * 50.0;
+    mark(&mut duel, Aim::towards(chest - eye));
+    assert_eq!(duel.game.marks.len(), 1);
+    assert_eq!(duel.game.marks[0].enemy, Some(enemy));
+
+    // They disappear by themselves, and the dead can't make any.
+    for _ in 0..(7.0 / TICK) as usize {
+        duel.act(YOU, Act::Call(0));
+    }
+    assert!(duel.game.marks.is_empty());
+    duel.game.fighters[YOU].health = 0.0;
+    mark(&mut duel, down);
+    assert!(duel.game.marks.is_empty());
+}
+
+#[test]
+fn a_mark_shows_up_on_your_own_screen() {
+    let mut client = Client::bomb_rounds(5, 4, false, 3, false);
+    for _ in 0..64 {
+        client.advance(TICK, Keys::default());
+    }
+    client.game.fighters[YOU].body = State::at(Vec3::new(0.0, 1.0, 1300.0));
+    client.aim = Aim {
+        yaw: 0.0,
+        pitch: -0.21,
+    };
+    client.mark();
+    // Less than a tick, as on a fast screen, and then a while.
+    for frames in [1, 60] {
+        let mut shown = Vec::new();
+        for _ in 0..frames {
+            shown = client.advance(0.003, Keys::default()).0.marks;
+        }
+        assert_eq!(shown.len(), 1, "after {frames} frames");
     }
 }

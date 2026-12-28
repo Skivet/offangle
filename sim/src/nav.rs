@@ -2,6 +2,7 @@
 //! collision, so new levels need no extra work.
 
 use crate::arena::Level;
+use crate::portal::{HALF_HEIGHT, Pair, Portal};
 use crate::{Hull, World};
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::cmp::Reverse;
@@ -10,11 +11,34 @@ use std::collections::BinaryHeap;
 const SPACING: f32 = 48.0;
 const STEP_UP: f32 = 18.0;
 const WALKABLE_Y: f32 = 0.7;
+/// Bots take a portal if it saves more than this.
+const DOOR_COST: f32 = 150.0;
 /// Slightly wider than a person, so routes keep off corners.
 const HULL: Hull = Hull {
     mins: vec3(-19.0, 0.0, -19.0),
     maxs: vec3(19.0, 72.0, 19.0),
 };
+
+/// A way through a pair of portals, in one direction.
+#[derive(Clone, Debug)]
+pub struct Door {
+    /// Which pair, as in `Game::portals`.
+    pub pair: usize,
+    /// On the floor in front of the way in.
+    pub front: Vec3,
+    /// Into the wall.
+    pub ahead: Vec3,
+    entry: usize,
+    exit: usize,
+}
+
+/// One point of a route.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stop {
+    pub pos: Vec3,
+    /// Behind the wall with a portal in it; the direction leads in.
+    pub door: Option<Vec3>,
+}
 
 pub struct Nav {
     pub nodes: Vec<Vec3>,
@@ -117,10 +141,76 @@ impl Nav {
             .expect("level has walkable ground")
     }
 
+    /// The portals someone can walk into, in both directions.
+    pub fn doors(&self, world: &World, portals: &[Pair]) -> Vec<Door> {
+        let mut doors = Vec::new();
+        for (pair, ends) in portals.iter().enumerate() {
+            let [Some(a), Some(b)] = ends else { continue };
+            for (entry, exit) in [(a, b), (b, a)] {
+                doors.extend(self.door(world, pair, entry, exit));
+            }
+        }
+        doors
+    }
+
+    fn door(&self, world: &World, pair: usize, entry: &Portal, exit: &Portal) -> Option<Door> {
+        let floor = |portal: &Portal, deep: f32| {
+            let from = portal.center + portal.normal * 40.0;
+            let point = Hull {
+                mins: Vec3::ZERO,
+                maxs: Vec3::ZERO,
+            };
+            let down = world.trace(from, from - Vec3::Y * deep, point);
+            let node = self.nearest(down.end);
+            let near = self.nodes[node].distance(down.end) < 60.0;
+            (down.hit() && near).then_some((down.end, node))
+        };
+        // The way in must be in a wall and no higher than a step.
+        let (front, entry_node) = floor(entry, HALF_HEIGHT + STEP_UP - 2.0)?;
+        let (_, exit_node) = floor(exit, 400.0)?;
+        (entry.normal.y == 0.0).then_some(Door {
+            pair,
+            front,
+            ahead: -entry.normal,
+            entry: entry_node,
+            exit: exit_node,
+        })
+    }
+
+    /// Like `route`, but may lead through the given doors. With `via` it goes
+    /// through that one in any case.
+    pub fn route_through(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        taste: u64,
+        doors: &[&Door],
+        via: Option<&Door>,
+    ) -> Vec<Stop> {
+        let walk = |a: usize, b: usize| self.search(a, b, taste, doors);
+        let (start, goal) = (self.nearest(from), self.nearest(to));
+        let Some(door) = via else {
+            return walk(start, goal);
+        };
+        let mut route = self.search(start, door.entry, taste, &[]);
+        if route.is_empty() {
+            return walk(start, goal);
+        }
+        route.extend(door.stops());
+        route.extend(walk(door.exit, goal));
+        route
+    }
+
     /// A route between two places. `taste` varies which of several similar
     /// routes is chosen, so bots don't all walk in a line.
     pub fn route(&self, from: Vec3, to: Vec3, taste: u64) -> Vec<Vec3> {
-        let (start, goal) = (self.nearest(from), self.nearest(to));
+        let stops = self.search(self.nearest(from), self.nearest(to), taste, &[]);
+        stops.into_iter().map(|stop| stop.pos).collect()
+    }
+
+    fn search(&self, start: usize, goal: usize, taste: u64, doors: &[&Door]) -> Vec<Stop> {
+        // Which door led to a place, if any.
+        let mut through: Vec<Option<&Door>> = vec![None; self.nodes.len()];
         let mut cost = vec![f32::INFINITY; self.nodes.len()];
         let mut came_from = vec![usize::MAX; self.nodes.len()];
         let mut open = BinaryHeap::new();
@@ -131,7 +221,12 @@ impl Nav {
             if node == goal {
                 break;
             }
-            for &(next, length) in &self.links[node] {
+            let ways = self.links[node]
+                .iter()
+                .map(|&(next, length)| (next, length, None));
+            let shortcuts = doors.iter().filter(|door| door.entry == node);
+            let shortcuts = shortcuts.map(|door| (door.exit, DOOR_COST, Some(*door)));
+            for (next, length, door) in ways.chain(shortcuts) {
                 // The same dislike for a whole patch of ground, not per node.
                 let at = self.nodes[next];
                 let patch = ((at.x / 256.0).floor() as i64 as u64) << 32
@@ -141,7 +236,10 @@ impl Nav {
                 if new_cost < cost[next] {
                     cost[next] = new_cost;
                     came_from[next] = node;
-                    let guess = new_cost + at.distance(self.nodes[goal]);
+                    through[next] = door;
+                    // Through a portal, the goal can be closer than it looks.
+                    let left = at.distance(self.nodes[goal]);
+                    let guess = new_cost + if doors.is_empty() { left } else { 0.0 };
                     open.push((Reverse((guess * 8.0) as u32), next));
                 }
             }
@@ -150,14 +248,32 @@ impl Nav {
         if start != goal && came_from[goal] == usize::MAX {
             return Vec::new();
         }
-        let mut route = vec![self.nodes[goal]];
+        let stop = |node: usize| Stop {
+            pos: self.nodes[node],
+            door: None,
+        };
+        let mut route = vec![stop(goal)];
         let mut node = goal;
         while node != start {
+            if let Some(door) = through[node] {
+                route.extend(door.stops().into_iter().rev());
+            }
             node = came_from[node];
-            route.push(self.nodes[node]);
+            route.push(stop(node));
         }
         route.reverse();
         route
+    }
+}
+
+impl Door {
+    /// Up to the wall, then into it.
+    fn stops(&self) -> [Stop; 2] {
+        let stop = |pos, door| Stop { pos, door };
+        [
+            stop(self.front, None),
+            stop(self.front + self.ahead * 90.0, Some(self.ahead)),
+        ]
     }
 }
 

@@ -44,6 +44,8 @@ func _ready() -> void:
 		var viewport := SubViewport.new()
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		viewport.audio_listener_enable_3d = false
+		# Keeps the brightness of neon, so that it glows in the main picture.
+		viewport.use_hdr_2d = true
 		var eye := Camera3D.new()
 		eye.cull_mask = (1 << 10) - 1
 		eye.set_cull_mask_value(SELF_LAYER, true)
@@ -53,6 +55,7 @@ func _ready() -> void:
 		add_child(viewport)
 		eye.current = true
 		cameras.append({"viewport": viewport, "eye": eye, "steps": Vector2i.ZERO})
+	_share_air.call_deferred()
 	camera.cull_mask = (1 << 10) - 1
 	camera.set_cull_mask_value(LIVE_LAYER, true)
 	shoot_sound = _sound("portal", -9.0)
@@ -61,6 +64,14 @@ func _ready() -> void:
 	player.game_started.connect(func() -> void:
 		last_shot = 0
 		last_passages = 0)
+
+
+## The main picture adds the glow, once for everything.
+func _share_air() -> void:
+	var air: Environment = $"../Environment".environment.duplicate()
+	air.glow_enabled = false
+	for each in cameras:
+		each.eye.environment = air
 
 
 func _process(delta: float) -> void:
@@ -123,7 +134,7 @@ func _cut_holes(portals: Array) -> void:
 func _aim_cameras(portals: Array) -> void:
 	var eye := camera.global_position
 	var visible_portals := portals.filter(func(portal: Dictionary) -> bool:
-		return portal.open and _is_in_view(portal.place))
+		return portal.open and _is_in_view(portal.place) and _is_uncovered(portal.place))
 	visible_portals.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a.place.origin.distance_squared_to(eye) < b.place.origin.distance_squared_to(eye))
 
@@ -212,6 +223,16 @@ func _is_in_view(place: Transform3D) -> bool:
 			if camera.is_position_in_frustum(place * Vector3(x * HALF.x, y * HALF.y, 0)):
 				return true
 	return false
+
+
+## Whether any of it shows past the walls. Looks a little beyond the edge, so the
+## picture is ready when it comes into sight.
+func _is_uncovered(place: Transform3D) -> bool:
+	var spots := PackedVector3Array()
+	for x in range(-2, 3):
+		for y in range(-2, 3):
+			spots.append(place * Vector3(x * HALF.x * 0.6, y * HALF.y * 0.6, 0.05))
+	return player.is_any_in_sight(camera.global_position, spots)
 
 
 func _play_sounds() -> void:

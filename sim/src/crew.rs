@@ -1,9 +1,10 @@
 //! The bots of a game, whether it runs on a player's machine or a server.
 
 use crate::arena::Level;
-use crate::bot::Bot;
+use crate::bot::{Bot, Ways};
 use crate::game::{Game, Input, YOU};
-use crate::nav::Nav;
+use crate::nav::{Door, Nav};
+use crate::portal::Pair;
 use crate::tactics::Tactics;
 use crate::{BotSkill, Tuning};
 use glam::Vec3;
@@ -11,6 +12,9 @@ use serde::{Deserialize, Serialize};
 
 pub struct Crew {
     nav: Nav,
+    /// The open portals, and where they lead on foot.
+    portals: Vec<Pair>,
+    doors: Vec<Door>,
     seed: u64,
     /// `None` where a person plays.
     bots: Vec<Option<Bot>>,
@@ -43,6 +47,8 @@ impl Crew {
         let count = game.fighters.len();
         let mut crew = Self {
             nav: Nav::build(level),
+            portals: Vec::new(),
+            doors: Vec::new(),
             seed: seed.wrapping_mul(1000),
             bots: Vec::new(),
             tactics: game.rounds.as_ref().map(|_| Tactics::new(seed, count)),
@@ -84,11 +90,21 @@ impl Crew {
         if let Some(tactics) = &mut self.tactics {
             tactics.update(level, game);
         }
+        if self.portals != game.portals {
+            self.portals.clone_from(&game.portals);
+            self.doors = self.nav.doors(&level.world, &game.portals);
+        }
         for (who, bot) in self.bots.iter_mut().enumerate() {
             let Some(bot) = bot else { continue };
             let order = self.tactics.as_ref().map(|t| t.order(who, level, game));
-            self.inputs[who] =
-                bot.think(who, level, &self.nav, tuning, skill, game, order.as_ref());
+            // They only know the portals of their own team.
+            let count = game.fighters.len();
+            let known = |door: &&Door| !game.are_enemies(who, door.pair % count);
+            let ways = Ways {
+                nav: &self.nav,
+                doors: self.doors.iter().filter(known).collect(),
+            };
+            self.inputs[who] = bot.think(who, level, &ways, tuning, skill, game, order.as_ref());
         }
     }
 

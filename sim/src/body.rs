@@ -35,12 +35,15 @@ impl Part {
     }
 }
 
-/// Body boxes relative to the feet, facing -Z; drawn exactly as they are hit.
+/// Body boxes relative to the feet, facing -Z; people are drawn to fill them.
 pub const BOXES: [(Part, Vec3, Vec3); 3] = [
     (Part::Chest, vec3(-10.0, 44.0, -6.0), vec3(10.0, 60.0, 6.0)),
     (Part::Stomach, vec3(-8.5, 34.0, -5.5), vec3(8.5, 44.0, 5.5)),
     (Part::Legs, vec3(-8.0, 0.0, -5.0), vec3(8.0, 34.0, 5.0)),
 ];
+
+/// How far the knees of someone ducking stick out, as a share of the drop.
+const KNEES_FORWARD: f32 = 0.45;
 
 /// Where a body is and how it stands.
 #[derive(Clone, Copy, Debug)]
@@ -60,7 +63,7 @@ pub fn hit(pose: Pose, from: Vec3, dir: Vec3) -> Option<(f32, Part)> {
     let head = ray_sphere(from, dir, HEAD_CENTER - lower, HEAD_RADIUS).map(|d| (d, Part::Head));
     let boxes = BOXES.iter().filter_map(|&(part, mins, maxs)| {
         let mins = if part == Part::Legs {
-            mins
+            mins - Vec3::Z * pose.drop * KNEES_FORWARD
         } else {
             mins - lower
         };

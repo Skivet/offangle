@@ -14,7 +14,7 @@ It is an early version, and everything may still change.
 | ![An orange portal that shows the other end of the street](docs/images/portals.jpg) | **Portals.** People, bullets, grenades, smoke and sight all go through, and everyone can use everyone's. Blasts destroy them. |
 | ![A green portal with a view of site B behind the wall](docs/images/portal-pair.jpg) | **Portal pairs.** Two grenades that belong together. Throw one over a wall now and the other when you need it. |
 | ![Smoke with a large hole blown into its front](docs/images/smoke.jpg) | **Smoke** fills the space it lands in, pours through portals, and is torn open by blasts. |
-| ![The gun held at an angle during a slide](docs/images/slide.jpg) | **Movement.** Counter-strafing and air-strafing as in Counter-Strike, plus a slide out of a sprint. |
+| ![The gun held at an angle during a slide](docs/images/slide.jpg) | **Movement.** Counter-strafing and air-strafing as in Counter-Strike, plus a slide out of a sprint. Good hops are rewarded, within limits. |
 | ![The shop with its prices before a round](docs/images/shop.jpg) | **Bomb rounds** with points to spend, and bots on both sides that follow a team plan. |
 
 ## Download
@@ -56,6 +56,8 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | Shift | Sprint: faster and louder, and only forward |
 | Ctrl / C | Duck / walk silently |
 | Ctrl while sprinting | Slide: a fast, loud second. Jump out of it to keep the speed |
+| Middle click | Mark what you look at for your team |
+| Y / U or Enter | Chat with everyone / with your team |
 | Left click / R | Fire / reload |
 | 1–4 | Main gun, pistol, knife, portal gun |
 | 5–8 | Smoke, flash, blast, portal pair |
@@ -97,10 +99,13 @@ Enemies glow orange at the edges and teammates blue, and so do collars, visors
 and light strips. No skin changes that. The portal gun looks the same for
 everyone, too.
 
-![Two people with visors, one in orange and one in blue](docs/images/people.jpg)
+![Warden with a helmet full of sensors, Specter with a half mask and Vesper with a mechanical arm](docs/images/people.jpg)
+
+Three characters fight on both sides: Warden, Specter and Vesper, each in two
+sets of colors. They differ only in looks. Bullets hit the same shape.
 
 Pick a skin for your own guns under Settings, Video: Service, Nightshift or
-Redline. Skins only change colors.
+Redline. Skins only change colors, and everyone sees yours.
 
 ![The guns in their three skins](docs/images/skins.jpg)
 
@@ -127,26 +132,29 @@ Redline. Skins only change colors.
   where a portal fits, also where the gun can't see, and bounce for 0.4 seconds
   before that. Where nothing fits, the half comes back to your hand.
 - The same throw always lands in the same place.
-- A slide starts with a push, at most every two seconds, and slows down from
-  there. It goes further downhill. Holding it to the very end costs time, because
-  you still have to get up.
+- A slide starts with a push and slows down from there. It goes further
+  downhill. Holding it to the very end costs time, because you still have to get
+  up. The next one is ready after two seconds on foot.
+- Hopping pays off if you strafe in the air and time your jumps: a good run is
+  about a sixth faster than sprinting. Hopping straight ahead gains nothing, and
+  each landing takes half of the speed above a sprint. A jump pressed up to
+  0.05 seconds early still counts.
+- A mark stays for six seconds. On an enemy in plain sight, it turns into a
+  warning. Your team sees it through walls and on the map, and bots on your team
+  believe it. Enemies never get it.
 - Smoke fills the space it lands in, up to a fixed volume. It hides you from
   bots exactly where it looks thick. Blasts push it aside for a moment.
-- Bots see and shoot through portals, but don't open them or plan routes through
-  them yet.
+- Bots slide, buy portal pairs and take routes through them. One of their plans
+  is built around it. They don't use the portal gun.
 - There is no friendly fire, but your own blast hurts you and flashes blind
   everyone.
 
 ## Known limits
 
-- Jumping out of every slide is about a quarter faster than sprinting, for as
-  long as you keep it up. That is more than intended.
-- Bots don't slide, and don't use portals of their own.
-- There is no chat and no way to mark a spot for your team.
-- Your skin is only visible to you. Others see your gun in a skin that the game
-  picks.
-- Portals cost frames, since each visible one draws the scene again. *Portal
-  picture quality* under Settings, Video helps on slower machines.
+- Bots don't use the portal gun, and don't chat.
+- Each portal you can see draws the scene again, which costs about 0.5 to 0.9
+  milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
+  quality* under Settings, Video helps on slower machines.
 
 ## Online
 
@@ -208,11 +216,13 @@ docker compose up -d --build
 - `game/`: the Godot project. The sounds are placeholders written by
   `game/tools/make_sounds.py`.
   - `style/`: the look of everything. `scenery` builds the city and the signs,
-    `style` people, skins and grenades. `gun_models.gd` builds the guns. All of
-    it is made in code, so there are no model files.
+    `style` skins and grenades, and `gun_models.gd` the guns, all in code.
+  - `style/people/`: the characters. `tools/make_people.py` sculpts them in
+    Blender 5: `blender -b --factory-startup -P game/tools/make_people.py --
+    game/style/people`. `people.gd` gives them their colors.
   - `scaled_layer.gd`: colors, fonts and building blocks that the menu and the
-    display share. `menu`, `hud`, `score_bar`, `scoreboard`, `shop` and `radar`
-    use them.
+    display share. `menu`, `hud`, `chat`, `score_bar`, `scoreboard`, `shop` and
+    `radar` use them.
   - `icons/`: the weapon pictures, drawn from the real models. After changing a
     gun, run `godot --path game -s tools/make_icons.gd`.
 - `docs/images/`: the pictures on this page.

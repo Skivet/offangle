@@ -22,12 +22,6 @@ const FIXED := {"accent": Color(0.95, 0.45, 0.10), "glass": Color(0.25, 0.35, 0.
 const PORTAL_GUN := {"inlay": Color(0.24, 0.26, 0.33), "trace": Color(0.15, 0.55, 1.0)}
 const DUMMY := {"coat": Color(0.70, 0.72, 0.77), "lining": Color(0.34, 0.36, 0.43), "gear": Color(0.24, 0.25, 0.31), "trim": Color(0.95, 0.60, 0.14),
 	"pants": Color(0.55, 0.57, 0.63), "skin": Color(0.62, 0.65, 0.71), "hair": Color(0.20, 0.21, 0.26)}
-const OUTFITS := [
-	{"coat": Color(0.28, 0.30, 0.42), "lining": Color(0.13, 0.13, 0.18), "gear": Color(0.13, 0.13, 0.18), "trim": Color(0.48, 0.51, 0.60),
-		"pants": Color(0.20, 0.20, 0.28), "skin": Color(0.90, 0.68, 0.57), "hair": Color(0.84, 0.86, 0.95), "visor": true},
-	{"coat": Color(0.68, 0.69, 0.75), "lining": Color(0.17, 0.16, 0.22), "gear": Color(0.19, 0.18, 0.24), "trim": Color(0.36, 0.38, 0.46),
-		"pants": Color(0.24, 0.24, 0.32), "skin": Color(0.72, 0.48, 0.37), "hair": Color(0.46, 0.15, 0.42), "visor": false},
-]
 
 
 ## Puts a skin on a gun or knife. Below 1, `clip_scale` draws it as if closer to
@@ -85,24 +79,14 @@ static func toon(color: Color, team: Color, metal := 0.0, light_out := 0.0) -> S
 	return material
 
 
-## A person within the same boxes that bullets hit: `upper` turns with the
-## body, `head` looks around, and each leg swings from the hip. Without a gun,
-## it is a practice dummy.
-static func person(upper: Node3D, head: Node3D, legs: Array[Node3D], gun: Node3D, hip: float, outfit: Dictionary, team: Color) -> Array[ShaderMaterial]:
+## A practice dummy, within the same boxes that bullets hit.
+static func dummy(upper: Node3D, head: Node3D, legs: Array[Node3D], hip: float, team: Color) -> Array[ShaderMaterial]:
 	var m := {}
-	for part: String in outfit:
-		if part != "visor":
-			m[part] = toon(outfit[part], team, 0.8 if part == "trim" else 0.0)
+	for part: String in DUMMY:
+		m[part] = toon(DUMMY[part], team, 0.8 if part == "trim" else 0.0)
 	m.team = toon(team.lerp(Color(0.35, 0.36, 0.45), 0.25), team)
 	# Strips of light, always in the team's color.
 	m.light = toon(team, team, 0.0, 1.1)
-	m.eyes = toon(Color(0.16, 0.42, 0.55) if outfit.hair.v > 0.5 else Color(0.45, 0.26, 0.12), team, 0.0, 0.5)
-	m.lash = toon(Color(0.10, 0.07, 0.09), team)
-	m.white = toon(Color(0.93, 0.91, 0.90), team)
-	for part: String in ["eyes", "lash", "white"]:
-		m[part].set_shader_parameter("edge_strength", 0.0)
-	m.brow = toon(outfit.hair.darkened(0.5) if outfit.hair.v > 0.5 else outfit.hair, team)
-	m.brow.set_shader_parameter("edge_strength", 0.0)
 	m.skin.set_shader_parameter("shade", Color(0.85, 0.62, 0.70))
 	m.skin.set_shader_parameter("edge_strength", 0.5)
 
@@ -127,8 +111,7 @@ static func person(upper: Node3D, head: Node3D, legs: Array[Node3D], gun: Node3D
 		upper.add_child(plate)
 		_loft(plate, m.gear, [[-0.075, 0.066, 0.088, 0.0], [-0.055, 0.068, 0.090, 0.0]], 8)
 		_loft(plate, m.team, [[-0.055, 0.062, 0.084, 0.0], [0.0, 0.056, 0.076, 0.0], [0.035, 0.030, 0.042, 0.0], [0.045, 0.004, 0.006, 0.0]], 8)
-	if gun == null:
-		_dummy(upper, head, m)
+	_dummy(upper, head, m)
 	# A strap across the chest, a high collar in the team's color, and a power
 	# pack on the back.
 	var strap := Node3D.new()
@@ -146,30 +129,6 @@ static func person(upper: Node3D, head: Node3D, legs: Array[Node3D], gun: Node3D
 	# The head, 5 units in radius like the one that counts for hits.
 	_loft(upper, m.skin, [[1.50, 0.046, 0.05, 0.0], [1.60, 0.046, 0.05, 0.0]])
 	_loft(head, m.skin, [[-0.125, 0.022, 0.030, 0.035], [-0.105, 0.052, 0.062, 0.022], [-0.06, 0.076, 0.088, 0.008], [0.0, 0.088, 0.100, 0.0], [0.05, 0.088, 0.100, 0.0], [0.10, 0.060, 0.070, 0.0], [0.12, 0.004, 0.004, 0.0]], 16)
-	var visor: bool = outfit.get("visor", false)
-	for side: float in [-1.0, 1.0] if gun and not visor else []:
-		var eye := Node3D.new()
-		eye.position = Vector3(side * 0.035, 0.004, -0.0925)
-		eye.rotation = Vector3(0, side * -0.36, side * 0.06)
-		head.add_child(eye)
-		_part(eye, _box(0.031, 0.013, 0.006), m.white, Vector3.ZERO)
-		_part(eye, _box(0.013, 0.0135, 0.008), m.eyes, Vector3(side * -0.001, 0, 0))
-		_part(eye, _box(0.006, 0.007, 0.0095), m.lash, Vector3(side * -0.001, 0, 0))
-		_part(eye, _box(0.036, 0.0045, 0.010), m.lash, Vector3(side * 0.001, 0.0080, 0))
-		_part(eye, _box(0.036, 0.005, 0.008), m.brow, Vector3(side * 0.001, 0.0250, -0.001)).rotation.z = side * 0.12
-	if gun:
-		_part(head, _box(0.011, 0.030, 0.014), m.skin, Vector3(0, -0.020, -0.098)).rotation.x = -0.18
-		_part(head, _box(0.028, 0.0035, 0.006), m.brow, Vector3(0, -0.058, -0.0915))
-		_hair(head, m.hair)
-		if visor:
-			_loft(head, m.gear, [[-0.022, 0.0925, 0.1040, 0.0], [0.030, 0.0935, 0.1050, 0.0]], 16)
-			_loft(head, m.light, [[-0.012, 0.0935, 0.1055, 0.002], [0.018, 0.0940, 0.1060, 0.002]], 16)
-		else:
-			# Seams of light down the cheeks.
-			for side: float in [-1.0, 1.0]:
-				_part(head, _box(0.004, 0.034, 0.006), m.light, Vector3(side * 0.053, -0.036, -0.078)).rotation.y = side * -0.6
-		for side: float in [-1.0, 1.0]:
-			_part(head, _ball(0.020), m.trim, Vector3(side * 0.092, 0.0, 0.004))
 
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
@@ -181,36 +140,9 @@ static func person(upper: Node3D, head: Node3D, legs: Array[Node3D], gun: Node3D
 		_part(legs[i], _box(0.085, 0.11, 0.03), m.gear, Vector3(x, -hip + 0.46, -0.072))
 		_part(legs[i], _box(0.050, 0.010, 0.008), m.light, Vector3(x, -hip + 0.47, -0.088))
 
-	if gun == null:
-		var dummy: Array[ShaderMaterial] = []
-		dummy.assign(m.values())
-		return dummy
-	# Arms from the shoulders to the grip and the handguard, in gun space.
-	for arm: Array in [[Vector3(0.20, 1.41, 0.0), Vector3(0.27, 1.17, -0.04), Vector3(0.125, 1.275, -0.20)], [Vector3(-0.20, 1.41, 0.0), Vector3(-0.17, 1.18, -0.24), Vector3(0.09, 1.335, -0.52)]]:
-		var from: Vector3 = arm[0] - gun.position
-		var elbow: Vector3 = arm[1] - gun.position
-		var hand: Vector3 = arm[2] - gun.position
-		_limb(gun, m.coat, from, elbow, [0.062, 0.058, 0.050])
-		_limb(gun, m.coat, elbow, elbow.lerp(hand, 0.72), [0.050, 0.054, 0.056])
-		_limb(gun, m.trim, elbow.lerp(hand, 0.70), elbow.lerp(hand, 0.75), [0.058, 0.058, 0.058])
-		_limb(gun, m.gear, elbow.lerp(hand, 0.74), hand, [0.040, 0.038, 0.042])
-		_part(gun, _ball(0.043), m.gear, hand)
 	var all: Array[ShaderMaterial] = []
 	all.assign(m.values())
 	return all
-
-
-static func _hair(head: Node3D, hair: Material) -> void:
-	# A cap of hair with swept locks.
-	_loft(head, hair, [[-0.055, 0.070, 0.060, -0.058], [0.0, 0.096, 0.080, -0.036], [0.05, 0.102, 0.102, -0.014], [0.10, 0.082, 0.090, -0.004], [0.135, 0.040, 0.048, 0.0], [0.145, 0.004, 0.004, 0.0]], 16)
-	var locks := [[0.045, 0.095, -0.075, 1.9, -0.5], [-0.015, 0.105, -0.080, 2.0, 0.15], [-0.060, 0.090, -0.062, 1.8, 0.7], [0.085, 0.050, -0.030, 2.6, -0.4], [-0.088, 0.050, -0.030, 2.6, 0.4],
-		[0.0, 0.10, 0.075, -1.9, 0.0], [0.055, 0.06, 0.085, -2.2, -0.3], [-0.055, 0.06, 0.085, -2.2, 0.3], [0.03, 0.0, 0.088, -2.6, -0.1], [-0.03, 0.0, 0.088, -2.6, 0.1], [0.05, 0.12, 0.02, -1.0, -0.5], [-0.04, 0.125, 0.0, -0.9, 0.5]]
-	for lock: Array in locks:
-		var strand := Node3D.new()
-		strand.position = Vector3(lock[0], lock[1], lock[2])
-		strand.rotation = Vector3(-lock[3], 0, lock[4])
-		head.add_child(strand)
-		_loft(strand, hair, [[-0.01, 0.026, 0.016, 0.0], [0.03, 0.024, 0.014, 0.004], [0.075, 0.003, 0.002, 0.016]], 6)
 
 
 ## Bare arms, a ring to aim at and a slit instead of a face.

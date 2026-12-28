@@ -159,8 +159,12 @@ func _leave() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	var chat := get_tree().get_first_node_in_group("chat")
 	if binding:
 		_take_bind(event)
+	elif event.is_action_pressed("ui_cancel") and chat.typing:
+		chat.close()
+		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
 		if root.visible and page.visible:
 			page.hide()
@@ -545,6 +549,7 @@ func _small_button(text: String, action: Callable) -> Button:
 func _apply_settings() -> void:
 	player.sensitivity = Settings.values.sensitivity
 	player.sights_sensitivity = Settings.values.sights_sensitivity
+	player.wear(Settings.values.gun_skin)
 
 
 func _take_bind(event: InputEvent) -> void:

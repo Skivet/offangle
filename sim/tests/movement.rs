@@ -412,6 +412,43 @@ fn slides_only_get_a_push_every_two_seconds() {
     assert!(fastest < t.max_speed * t.slide_scale + 25.0, "{fastest}");
 }
 
+/// Jumps out of every slide, and ducks for the next one as soon as possible.
+#[test]
+fn jumping_from_slide_to_slide_barely_beats_sprinting() {
+    let floor = cuboid([-9000.0, -16.0, -9000.0], [9000.0, 0.0, 9000.0]);
+    let w = World {
+        brushes: vec![floor],
+    };
+    let t = Tuning::default();
+    let sprint = Input {
+        forward: 1.0,
+        sprint: true,
+        ..Input::default()
+    };
+    let average = |slide_ticks: usize, stay_low: bool| {
+        let start = State::at(Vec3::new(0.0, 0.1, 8000.0));
+        let start = run(&w, &t, start, sprint, 128);
+        let (mut s, mut slid) = (start, 0);
+        for _ in 0..128 * 20 {
+            slid = if s.sliding { slid + 1 } else { 0 };
+            let input = Input {
+                duck: s.sliding || s.slide_wait == 0.0 || stay_low && !s.on_ground,
+                jump_pressed: slid > slide_ticks,
+                ..sprint
+            };
+            s = step(&w, &t, &s, &input, TICK);
+        }
+        s.pos.distance(start.pos) / 20.0
+    };
+    let limit = t.max_speed * t.sprint_scale;
+    for ticks in [1, 8, 24, 60] {
+        for stay_low in [false, true] {
+            let share = average(ticks, stay_low) / limit;
+            assert!(share < 1.1, "slides of {ticks} ticks: {share}");
+        }
+    }
+}
+
 #[test]
 fn slides_can_be_left_at_any_time() {
     let w = world(vec![]);
@@ -438,4 +475,81 @@ fn slides_can_be_left_at_any_time() {
     };
     let air = step(&w, &t, &sliding, &jump, TICK);
     assert!(!air.on_ground && air.speed() > sliding.speed() - 5.0);
+}
+
+/// Hops for ten seconds, with two mouse sweeps of `sweep` degrees to each side
+/// per jump and the matching key held. Presses jump `late` ticks after
+/// landing, or before it if negative. Returns the average speed made good.
+fn hop(sweep: f32, late: i32) -> f32 {
+    let w = World {
+        brushes: vec![cuboid([-9000.0, -16.0, -9000.0], [9000.0, 0.0, 9000.0])],
+    };
+    let t = Tuning::default();
+    let sprint = Input {
+        forward: 1.0,
+        sprint: true,
+        ..Input::default()
+    };
+    let start = State::at(Vec3::new(0.0, 0.1, 8000.0));
+    let mut s = run(&w, &t, start, sprint, 128);
+    let (from, seconds) = (s.pos.z, 10);
+    let (mut landed, mut flown, mut yaw) = (0, 0, 0.0);
+    for _ in 0..128 * seconds {
+        landed = if s.on_ground { landed + 1 } else { 0 };
+        let fall = s.vel.y + (s.vel.y * s.vel.y + 2.0 * t.gravity * s.pos.y).sqrt();
+        let left = (fall / t.gravity / TICK) as i32;
+        let input = if s.on_ground {
+            Input {
+                yaw,
+                jump_pressed: landed > late.max(0),
+                ..sprint
+            }
+        } else {
+            const SWEEP_TICKS: i32 = 48;
+            let to_left = flown / SWEEP_TICKS % 2 == 0;
+            let turned = (flown % SWEEP_TICKS) as f32 / SWEEP_TICKS as f32 * 2.0 - 1.0;
+            flown += 1;
+            let side = if to_left { -1.0 } else { 1.0 };
+            yaw = -side * turned * sweep.to_radians();
+            Input {
+                side: if sweep > 0.0 { side } else { 0.0 },
+                yaw,
+                jump_pressed: late < 0 && left == -late,
+                ..Input::default()
+            }
+        };
+        s = step(&w, &t, &s, &input, TICK);
+    }
+    (from - s.pos.z) / seconds as f32
+}
+
+#[test]
+fn hopping_rewards_strafing_and_timing() {
+    let t = Tuning::default();
+    let sprint = t.max_speed * t.sprint_scale;
+    let share = |sweep, late| hop(sweep, late) / sprint;
+    let (plain, decent, great) = (share(0.0, 0), share(8.0, 0), share(25.0, 0));
+    let (early, too_late) = (share(25.0, -5), share(25.0, 5));
+    println!(
+        "plain {plain:.2}, decent {decent:.2}, great {great:.2}, early {early:.2}, late {too_late:.2}"
+    );
+    assert!(plain < 1.01, "nothing to gain without strafing");
+    assert!((1.04..1.12).contains(&decent));
+    assert!((1.12..1.25).contains(&great), "worth it, but not absurd");
+    assert!((early - great).abs() < 0.03, "a little early is as good");
+    assert!(too_late < decent, "but late is not");
+}
+
+#[test]
+fn a_jump_pressed_far_too_early_is_forgotten() {
+    let w = world(vec![]);
+    let t = Tuning::default();
+    let jump = Input {
+        jump_pressed: true,
+        ..Input::default()
+    };
+    let up = step(&w, &t, &standing(&w), &jump, TICK);
+    let again = step(&w, &t, &up, &jump, TICK);
+    let landed = run(&w, &t, again, Input::default(), 110);
+    assert!(landed.on_ground);
 }

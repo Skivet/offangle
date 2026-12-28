@@ -88,8 +88,10 @@ pub struct State {
     pub ducked: bool,
     pub eye_height: f32,
     pub sliding: bool,
-    /// Seconds until a slide gets a push again.
+    /// Seconds on foot until the next slide.
     pub slide_wait: f32,
+    /// Seconds for which a jump pressed in the air still counts on landing.
+    pub jump_wait: f32,
     /// How far the sights are up, from 0 to 1.
     pub sights: f32,
     /// How portals turned the view since the start of the tick, to be added
@@ -110,6 +112,7 @@ impl State {
             eye_height: STAND_EYE,
             sliding: false,
             slide_wait: 0.0,
+            jump_wait: 0.0,
             sights: 0.0,
             turn: Aim::default(),
             passages: 0,
@@ -180,7 +183,10 @@ impl Mover<'_> {
         let raise = if input.aim { raise } else { -raise };
         self.s.sights = (self.s.sights + raise).clamp(0.0, 1.0);
 
-        self.s.slide_wait = (self.s.slide_wait - self.dt).max(0.0);
+        // Only running counts, so jumping from slide to slide doesn't pay off.
+        if self.s.on_ground && !self.s.sliding {
+            self.s.slide_wait = (self.s.slide_wait - self.dt).max(0.0);
+        }
 
         // Half of gravity before the move and half after makes jump height
         // independent of the tick rate.
@@ -188,11 +194,17 @@ impl Mover<'_> {
         self.s.vel.y -= half_gravity;
 
         let wants_jump = input.jump_pressed || (self.tuning.auto_bhop && input.jump_held);
-        if self.s.on_ground && wants_jump {
+        if self.s.on_ground && (wants_jump || self.s.jump_wait > 0.0) {
             // Leaving before friction runs is what lets a well-timed hop keep
             // its speed.
+            self.limit_hop(input);
             self.s.on_ground = false;
+            self.s.jump_wait = 0.0;
             self.s.vel.y = self.tuning.jump_speed - half_gravity;
+        } else if wants_jump {
+            self.s.jump_wait = self.tuning.jump_early;
+        } else {
+            self.s.jump_wait = (self.s.jump_wait - self.dt).max(0.0);
         }
 
         let input = &Input {
@@ -223,8 +235,20 @@ impl Mover<'_> {
         }
     }
 
-    /// Ducking out of a sprint starts a slide, and so does landing ducked with
-    /// that much speed.
+    /// Every hop loses a share of what is above sprinting speed, so chaining
+    /// them only pays off with good strafing. Jumping out of a slide is free.
+    fn limit_hop(&mut self, input: &Input) {
+        let sprint = self.tuning.max_speed * input.pace * self.tuning.sprint_scale;
+        let speed = self.s.speed();
+        if speed > sprint && !self.s.sliding {
+            let kept = (sprint + (speed - sprint) * self.tuning.hop_keep) / speed;
+            self.s.vel.x *= kept;
+            self.s.vel.z *= kept;
+        }
+    }
+
+    /// Ducking out of a sprint starts a slide with a push, and so does landing
+    /// ducked with that much speed, but only some time after the last one.
     fn update_slide(&mut self, input: &Input) {
         let running = self.tuning.max_speed * input.pace;
         let speed = self.s.vel.length();
@@ -233,15 +257,13 @@ impl Mover<'_> {
             return;
         }
         let sprinting = input.sprint && input.forward > 0.5 && !input.aim;
-        if !(self.s.ducked && input.duck && sprinting && speed > running * SLIDE_FROM) {
+        let fast = sprinting && speed > running * SLIDE_FROM;
+        if !(self.s.ducked && input.duck && fast && self.s.slide_wait == 0.0) {
             return;
         }
         self.s.sliding = true;
-        if self.s.slide_wait == 0.0 {
-            self.s.slide_wait = self.tuning.slide_wait;
-            let push = (running * self.tuning.slide_scale / speed).max(1.0);
-            self.s.vel *= push;
-        }
+        self.s.slide_wait = self.tuning.slide_wait;
+        self.s.vel *= (running * self.tuning.slide_scale / speed).max(1.0);
     }
 
     fn slide(&mut self, dir: Vec3) {
