@@ -17,6 +17,7 @@ var online := false
 ## The action waiting for a new key, if any.
 var binding := ""
 var binding_button: Button
+var updates: HTTPRequest = preload("res://updates.gd").new()
 
 
 func _ready() -> void:
@@ -33,6 +34,8 @@ func _ready() -> void:
 	page.add_theme_stylebox_override("panel", box(Color(0.08, 0.09, 0.12, 0.92), 32, 12))
 	root.add_child(page)
 
+	add_child(updates)
+	updates.found.connect(_fill_side)
 	Settings.changed.connect(_apply_settings)
 	_apply_settings()
 	player.start_practice()
@@ -99,6 +102,9 @@ func _watch_connection() -> void:
 		in_game = false
 		open()
 		_show_online(line.trouble)
+		# The server may run a version that came out after this game started.
+		if OS.has_feature("template"):
+			updates.check()
 	elif line.state == "playing" and connecting:
 		connecting = false
 		online = true
@@ -168,6 +174,8 @@ func _fill_side() -> void:
 	var version := label(16, Color(1, 1, 1, 0.45))
 	version.text = "Version %s" % ProjectSettings.get_setting("application/config/version")
 	side.add_child(version)
+	if updates.newer:
+		side.add_child(_button("Get version %s" % updates.newer, updates.open_page, true))
 
 
 func _show_rounds() -> void:

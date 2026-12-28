@@ -116,6 +116,14 @@ func _menus() -> void:
 	for tab: String in ["Controls", "Crosshair", "Video"]:
 		menu._show_settings(tab)
 		await _save("settings_" + tab.to_lower())
+	var updates: Node = menu.updates
+	for bad: Variant in [null, {"message": "Not Found"}, [1, {}, {"tag_name": "v0.0.9"}, {"tag_name": "v99.x.1"}]]:
+		updates.compare(bad)
+	_check("no notice without a newer version", updates.newer == "")
+	updates.compare([{"tag_name": "v98.1.9"}, {"tag_name": "v98.1.10"}, {"tag_name": "v0.0.1"}])
+	_check("notices the newest version", updates.newer == "98.1.10")
+	menu.open()
+	await _save("menu_update")
 
 
 func _deathmatch() -> void:
