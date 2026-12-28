@@ -312,7 +312,7 @@ Add part names such as `portals` or `rounds` after `--no-save` to run only
 those. `join` needs a running server: `join address=127.0.0.1`.
 
 Godot 4.8 occasionally hangs while exiting on Wayland, even with an empty
-project. If a finished run doesn't close, kill the process.
+project. The game then ends itself after four seconds, with exit code 142.
 
 ## Release
 
@@ -320,7 +320,7 @@ Set `config/version` in `game/project.godot` and `version` in `Cargo.toml`, say
 what is new in `release/NOTES.md`, commit, then tag it:
 
 ```sh
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.4.0 && git push origin v0.4.0
 ```
 
 `.github/workflows/build.yml` tests and packs the game, and starts each package

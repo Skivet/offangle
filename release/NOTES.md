@@ -1,15 +1,26 @@
-Early test version. Everyone, including the server, needs this same version: 0.1.0 can't join 0.2.0 servers.
+Early test version. Everyone, including the server, needs this same version: 0.2.0 can't join 0.3.0 servers.
 
 ## What's new
 
-- **Sound**: every gun has its own shot, and you hear steps, reloads, near misses and your own movement. Walls muffle sounds, and portals let them through.
-- **A new look**: a neon city at night, three new characters, new guns with skins, and graphics settings from Low to Ultra.
-- **More guns**: an SMG, a marksman rifle with a scope, a pistol and a knife join the rifle. In competitive rounds you buy them with points you earn.
-- **Movement**: sprint, slide, and hop well to gain speed. Hold right click to aim down the sights.
-- **Portal pairs**: two grenades that belong together, thrown whenever you like.
-- **Team play**: pick your team, mark spots and enemies with the middle mouse button, and chat with Y and U.
-- **Easier to join**: paste an invite, and the game finds the server.
-- A new menu and display, a crosshair editor, and a notice when there is a newer version.
+- **Characters**: Warden, Specter and Vesper have new faces, hair and techwear outfits.
+- **Hands and guns**: you see your own hands reload, throw and slash. Bolts move, shells fly, and every gun has its own kick.
+- **Reading others**: you can see other players reload, recoil, flinch and sidestep. People crumple away from the shot that killed them.
+- **Portals through portals**: aim the portal gun at an open portal, and the new end opens where the shot lands on the other side.
+- **Sounds** of guns, steps and hits now start from real recordings. New sounds and a banner tell you who won a round.
+- **Impacts**: metal and concrete leave different marks, and slides and landings raise a little dust.
+- **Movement**: slides carry more speed.
+- **Shop**: it is easier to see what you can afford.
+- **Controllers** work, in the menu as well. There is no aim assist yet.
+- **Smarter bots**: they use the portal gun and hear through portals.
+- **Viaduct**, a draft of a second map, for matches against bots.
+
+## Fixed
+
+- Maps load several times faster. The game no longer freezes for a moment when one starts.
+- Some portals low on a wall couldn't be walked through.
+- People inside smoke could be seen from some places.
+- A fallen teammate no longer covers your view when you go down on the same spot.
+- On Linux, the game could stay open after closing it.
 
 ## Install
 
