@@ -10,17 +10,19 @@ const MODELS := {
 	"Vesper": preload("res://style/people/vesper.glb"),
 }
 
+const HAIR := preload("res://style/hair.gdshader")
+
 const LOOKS := [
-	{"name": "Warden", "cloth": Color(0.23, 0.26, 0.30), "plate": Color(0.60, 0.64, 0.71), "dark": Color(0.10, 0.11, 0.14), "gear": Color(0.27, 0.29, 0.33)},
+	{"name": "Warden", "cloth": Color(0.23, 0.26, 0.30), "plate": Color(0.60, 0.64, 0.71), "dark": Color(0.10, 0.11, 0.14), "gear": Color(0.27, 0.29, 0.33), "mark": Color(0.76, 0.66, 0.36)},
 	{"name": "Specter", "cloth": Color(0.36, 0.37, 0.44), "plate": Color(0.12, 0.12, 0.17), "dark": Color(0.08, 0.08, 0.11), "gear": Color(0.18, 0.18, 0.24),
-		"skin": Color(0.80, 0.58, 0.46), "hair": Color(0.66, 0.86, 0.86), "eyes": Color(0.95, 0.62, 0.16)},
+		"skin": Color(0.76, 0.56, 0.45), "hair": Color(0.50, 0.52, 0.54), "eyes": Color(0.62, 0.45, 0.22)},
 	{"name": "Vesper", "cloth": Color(0.80, 0.79, 0.83), "plate": Color(0.17, 0.19, 0.29), "dark": Color(0.09, 0.09, 0.13), "gear": Color(0.15, 0.15, 0.21),
-		"skin": Color(0.95, 0.76, 0.68), "hair": Color(0.72, 0.20, 0.16), "eyes": Color(0.25, 0.72, 0.62)},
-	{"name": "Warden", "cloth": Color(0.33, 0.29, 0.26), "plate": Color(0.24, 0.25, 0.30), "dark": Color(0.09, 0.09, 0.11), "gear": Color(0.40, 0.37, 0.34)},
+		"skin": Color(0.88, 0.70, 0.61), "hair": Color(0.44, 0.19, 0.11), "eyes": Color(0.36, 0.53, 0.45)},
+	{"name": "Warden", "cloth": Color(0.33, 0.29, 0.26), "plate": Color(0.24, 0.25, 0.30), "dark": Color(0.09, 0.09, 0.11), "gear": Color(0.40, 0.37, 0.34), "mark": Color(0.76, 0.74, 0.68)},
 	{"name": "Specter", "cloth": Color(0.17, 0.18, 0.25), "plate": Color(0.55, 0.57, 0.66), "dark": Color(0.09, 0.09, 0.13), "gear": Color(0.24, 0.24, 0.31),
-		"skin": Color(0.52, 0.34, 0.27), "hair": Color(0.88, 0.86, 0.90), "eyes": Color(0.40, 0.75, 0.95)},
+		"skin": Color(0.48, 0.32, 0.25), "hair": Color(0.70, 0.68, 0.66), "eyes": Color(0.44, 0.56, 0.64)},
 	{"name": "Vesper", "cloth": Color(0.27, 0.23, 0.35), "plate": Color(0.62, 0.62, 0.70), "dark": Color(0.10, 0.09, 0.13), "gear": Color(0.20, 0.18, 0.25),
-		"skin": Color(0.90, 0.69, 0.58), "hair": Color(0.17, 0.17, 0.27), "eyes": Color(0.70, 0.45, 0.90)},
+		"skin": Color(0.80, 0.60, 0.49), "hair": Color(0.13, 0.12, 0.14), "eyes": Color(0.40, 0.32, 0.26)},
 ]
 ## How far the knee is below the hip, as a share of the leg.
 const KNEE := 0.49
@@ -75,25 +77,45 @@ static func _materials(look: Dictionary, team: Color) -> Dictionary:
 	m.metal = Style.toon(Color(0.44, 0.47, 0.55), team, 0.9)
 	m.team = Style.toon(team.lerp(Color(0.30, 0.30, 0.40), 0.22), team, 0.3)
 	m.light = Style.toon(team, team, 0.0, 1.2)
+	if look.has("mark"):
+		m.mark = Style.toon(look.mark, team)
 	if look.has("skin"):
 		m.skin = Style.toon(look.skin, team)
 		m.skin.set_shader_parameter("shade", Color(0.85, 0.60, 0.68))
 		m.skin.set_shader_parameter("edge_strength", 0.45)
-		m.hair = Style.toon(look.hair, team, 0.25)
-		m.hair.set_shader_parameter("edge_strength", 0.6)
-		m.hair_dark = Style.toon(look.hair.darkened(0.32), team)
-		m.hair_dark.set_shader_parameter("edge_strength", 0.4)
-		m.hair_light = Style.toon(look.hair.lightened(0.16), team, 0.25)
-		m.hair_light.set_shader_parameter("edge_strength", 0.6)
-		m.eyes = Style.toon(look.eyes, team, 0.0, 0.55)
-		m.white = Style.toon(Color(0.95, 0.94, 0.95), team, 0.0, 0.1)
+		m.skin.set_shader_parameter("paint_dark", Color(0.72, 0.64, 0.76))
+		m.skin.set_shader_parameter("paint_over", look.skin.lerp(Color(0.80, 0.34, 0.30), 0.5))
+		m.skin.set_shader_parameter("soft", 0.40)
+		m.scar = Style.toon(look.skin.lerp(Color(0.95, 0.80, 0.76), 0.45), team)
+		m.hair = _hair(look.hair, team)
+		m.hair_dark = _hair(look.hair.darkened(0.38), team)
+		m.hair_dark.set_shader_parameter("edge_strength", 0.0)
+		m.hair_light = _hair(look.hair.lightened(0.10), team)
+		m.eyes = Style.toon(look.eyes, team, 0.0, 0.15)
+		m.eyes.set_shader_parameter("paint_dark", Color(0.10, 0.07, 0.16))
+		m.eyes.set_shader_parameter("paint_over", look.eyes.lightened(0.35))
+		m.white = Style.toon(Color(0.84, 0.82, 0.82), team, 0.0, 0.03)
+		m.white.set_shader_parameter("paint_dark", Color(0.50, 0.46, 0.62))
 		m.lash = Style.toon(Color(0.07, 0.05, 0.08), team)
-		m.brow = Style.toon(look.hair.darkened(0.55), team)
-		m.lips = Style.toon(look.skin.lerp(Color(0.72, 0.26, 0.28), 0.45), team)
-		m.eyes_dark = Style.toon(look.eyes.darkened(0.62), team, 0.0, 0.1)
-		m.shine = Style.toon(Color.WHITE, team, 0.0, 0.8)
+		m.brow = Style.toon(look.hair.darkened(0.45).lerp(look.skin, 0.15), team)
+		m.lips = Style.toon(look.skin.lerp(Color(0.64, 0.24, 0.24), 0.34), team)
+		m.lips.set_shader_parameter("paint_dark", Color(0.58, 0.46, 0.54))
+		m.lips.set_shader_parameter("paint_over", look.skin.lightened(0.25))
+		m.lips.set_shader_parameter("soft", 0.40)
+		m.shine = Style.toon(Color.WHITE, team, 0.0, 0.4)
 		m.crease = Style.toon(look.skin.lerp(Color(0.35, 0.12, 0.16), 0.55), team)
-		m.streak = Style.toon(Color(0.93, 0.92, 0.95), team, 0.25)
-		for part: String in ["eyes", "eyes_dark", "shine", "crease", "white", "lash", "brow", "lips"]:
+		for part: String in ["eyes", "shine", "crease", "white", "lash", "brow", "lips", "scar"]:
 			m[part].set_shader_parameter("edge_strength", 0.0)
 	return m
+
+
+static func _hair(color: Color, team: Color) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = HAIR
+	material.set_shader_parameter("color", color)
+	material.set_shader_parameter("tip", color.lightened(0.14))
+	material.set_shader_parameter("shine", Color.from_hsv(color.h, color.s * 0.55, minf(color.v * 0.5 + 0.55, 1.0)))
+	material.set_shader_parameter("edge", team)
+	material.set_shader_parameter("edge_strength", 0.5)
+	material.set_shader_parameter("soft", 0.20)
+	return material

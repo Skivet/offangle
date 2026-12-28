@@ -1,40 +1,18 @@
 shader_type spatial;
 
-// People: two soft tones, a cool shadow, and an edge light in the color of the
-// team, which no skin can change.
+#include "people.gdshaderinc"
 
-uniform vec3 color : source_color = vec3(0.5);
-uniform vec3 shade : source_color = vec3(0.62, 0.62, 0.86);
-uniform vec3 edge : source_color = vec3(1.0, 0.4, 0.2);
-uniform float edge_strength = 1.0;
-uniform float metal = 0.0;
-uniform float hit = 0.0;
-uniform float light_out = 0.0;
-// Right after a respawn, people can't be hurt and are see-through.
-uniform float fade = 0.0;
+// Painted into the models: red is how much light gets there, and green how
+// little of a second color lies on top. White changes nothing.
+uniform vec3 paint_dark : source_color = vec3(0.6, 0.5, 0.62);
+uniform vec3 paint_over : source_color = vec3(1.0);
 
 void fragment() {
-	if (fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) < fade) {
+	if (faded(FRAGCOORD.xy)) {
 		discard;
 	}
-	ALBEDO = color;
+	ALBEDO = mix(paint_over, color * mix(paint_dark, vec3(1.0), COLOR.r), COLOR.g);
 	ROUGHNESS = mix(0.9, 0.35, metal);
 	SPECULAR = 0.2;
-	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.6);
-	EMISSION = edge * smoothstep(0.38, 0.85, rim) * edge_strength + vec3(1.0, 0.9, 0.8) * hit + color * light_out;
-}
-
-void light() {
-	float facing = dot(NORMAL, LIGHT);
-	float turned = smoothstep(-0.02, 0.18, facing);
-	float lit = turned * smoothstep(0.1, 0.6, ATTENUATION);
-	vec3 tone = mix(shade * 0.35, vec3(1.0), lit);
-	// Where light turns into shadow, the color is richer, as if painted.
-	tone *= mix(vec3(1.0), 0.72 + 0.56 * ALBEDO / max(max(ALBEDO.r, max(ALBEDO.g, ALBEDO.b)), 0.02), 4.0 * turned * (1.0 - turned));
-	if (!LIGHT_IS_DIRECTIONAL) {
-		tone = vec3(lit);
-	}
-	DIFFUSE_LIGHT += tone * LIGHT_COLOR / PI;
-	float gleam = pow(clamp(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0, 1.0), 40.0);
-	SPECULAR_LIGHT += smoothstep(0.35, 0.5, gleam) * lit * metal * 0.6 * LIGHT_COLOR / PI;
+	EMISSION = glow(NORMAL, VIEW, ALBEDO);
 }

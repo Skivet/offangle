@@ -6,6 +6,11 @@ Everything is in meters: x to the right, y up, and people look along -z. Each
 file holds the parts that `fighters.gd` moves: Body, Head, Arms, HipL, HipR,
 ShinL and ShinR, each around its own joint. Materials only have names here;
 `people.gd` gives them their colors.
+
+Points may carry paint, which the shaders read as a vertex color. On skin and
+eyes, red is how much light gets there and green is how little of a second color
+(a blush, a glow) lies on top, so white leaves everything as it is. On hair, red
+runs from root to tip, green across a lock, and blue differs for every lock.
 """
 
 import math
@@ -79,8 +84,23 @@ class Person:
         self.name = name
         self.parts = {}
 
-    def add(self, part, material, points, faces):
-        self.parts.setdefault(part, []).append((material, points, faces))
+    def add(self, part, material, points, faces, paint=None, facing=None, facets=False):
+        """`facing` turns the faces of an open surface to one side, and `facets`
+        keeps its edges hard."""
+        if facing is not None:
+            turned = []
+            for face in faces:
+                a, b, c = (points[face[i]] for i in (0, 1, 2))
+                n = np.cross(b - a, c - a)
+                if len(face) > 3:
+                    n = n + np.cross(c - a, points[face[3]] - a)
+                turned.append(face if np.dot(n, facing) > 0 else face[::-1])
+            faces = turned
+        self.parts.setdefault(part, []).append((material, points, faces, paint, facing is not None, facets))
+
+    def narrow(self, part, share):
+        """Makes a part narrower, with everything on it."""
+        self.parts[part] = [(name, [p * vec(share, 1, 1) for p in points], *rest) for name, points, *rest in self.parts[part]]
 
     def write(self, folder):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -94,8 +114,13 @@ class Person:
                     materials[name] = bpy.data.materials.new(name)
                 mesh.materials.append(materials[name])
             whole = bmesh.new()
-            for name, points, faces in chunks:
+            painted = any(chunk[3] for chunk in chunks)
+            layer = whole.verts.layers.float_color.new("paint") if painted else None
+            for name, points, faces, paint, open_side, facets in chunks:
                 corners = [whole.verts.new((p[0], -p[2], p[1])) for p in points]
+                if painted:
+                    for corner, color in zip(corners, paint or [(1.0, 1.0, 1.0)] * len(corners)):
+                        corner[layer] = (*color, 1.0)
                 made = []
                 for face in faces:
                     kept = [corners[i] for i in dict.fromkeys(face)]
@@ -106,17 +131,21 @@ class Person:
                             pass
                 for face in made:
                     face.material_index = names.index(name)
-                    face.smooth = True
-                bmesh.ops.recalc_face_normals(whole, faces=made)
+                    face.smooth = not facets
+                if not open_side:
+                    bmesh.ops.recalc_face_normals(whole, faces=made)
             bmesh.ops.triangulate(whole, faces=whole.faces[:])
             whole.to_mesh(mesh)
             whole.free()
+            if painted:
+                mesh.color_attributes.active_color_index = 0
+                mesh.color_attributes.render_color_index = 0
             mesh.set_sharp_from_angle(angle=math.radians(50))
             total += len(mesh.polygons)
             bpy.context.scene.collection.objects.link(bpy.data.objects.new(part, mesh))
         bpy.ops.export_scene.gltf(
             filepath=f"{folder}/{self.name}.glb", export_format="GLB", export_yup=True,
-            export_texcoords=False, export_animations=False, export_apply=False)
+            export_texcoords=False, export_vertex_color="ACTIVE", export_animations=False, export_apply=False)
         print(f"PERSON {self.name}: {total} triangles")
 
 
@@ -184,7 +213,11 @@ class Skin:
         return self.at(v, a, l)
 
 
-def body(person, part, material, skin, rows=20, sides=28, dome=0.012):
+def body(person, part, material, skin, rows=20, sides=28, dome=0.012, paint=None, levels=None, angles=None):
+    """`levels` and `angles` place the rows and columns by hand, closer together
+    where it matters."""
+    angles = angles if angles is not None else [2 * PI * i / sides for i in range(sides)]
+    sides = len(angles)
     lines = []
     ends = []
     for end, sign in ((skin.low, -1), (skin.high, 1)):
@@ -194,18 +227,17 @@ def body(person, part, material, skin, rows=20, sides=28, dome=0.012):
         rings = []
         for k in range(1, 3):
             turn = k / 2 * PI / 2
-            rings.append([middle + (skin.at(end, 2 * PI * i / sides) - middle) * max(math.cos(turn), 0.02) + along * dome * math.sin(turn)
+            rings.append([middle + (skin.at(end, angles[i]) - middle) * max(math.cos(turn), 0.02) + along * dome * math.sin(turn)
                           for i in range(sides)])
         ends.append(rings)
     lines += ends[0][::-1]
-    for r in range(rows + 1):
-        t = skin.low + (skin.high - skin.low) * r / rows
-        lines.append([skin.at(t, 2 * PI * i / sides) for i in range(sides)])
+    for t in levels if levels is not None else [skin.low + (skin.high - skin.low) * r / rows for r in range(rows + 1)]:
+        lines.append([skin.at(t, a) for a in angles])
     lines += ends[1]
     points, faces = grid(lines, True)
     faces.append(tuple(range(sides)))
     faces.append(tuple(range(len(points) - sides, len(points))))
-    person.add(part, material, points, faces)
+    person.add(part, material, points, faces, [paint(p) for p in points] if paint else None)
 
 
 def sheet(person, part, material, skin, low, high, start=-PI, end=PI, lift=0.004, thick=0.006, rows=8, sides=40, tilt=None, soft=0.0015):
@@ -487,87 +519,316 @@ def boot(person, part, foot, top, material="dark", sole="gear", accent="team", s
 
 # Heads.
 
-def face(person, mask=False, tilt=0.0):
-    """A stylized face: large eyes in their sockets, a small nose, a narrow chin."""
+def bell(x, middle, wide):
+    return math.exp(-(((x - middle) / wide) ** 2))
+
+
+def smooth(low, high, x):
+    t = min(max((x - low) / (high - low), 0.0), 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def skull():
+    """An adult head with modeled features, a little simpler than a real one."""
 
     def warp(spot, t, a):
         if math.cos(a) <= 0:
             return spot
         x, y = abs(spot[0]), t
-        bump = lambda cx, cy, wx, wy: math.exp(-(((x - cx) / wx) ** 2) - ((y - cy) / wy) ** 2)
-        ahead = -0.0075 * bump(0.041, -0.020, 0.020, 0.019)
-        ahead += 0.0030 * bump(0.030, 0.012, 0.026, 0.010)
-        ahead += 0.0035 * bump(0.052, -0.052, 0.018, 0.013)
-        # The nose comes to a small point.
-        ridge = min(max((0.004 - y) / 0.062, 0.0), 1.0) ** 1.6 * (1.0 if y > -0.058 else math.exp(-(((y + 0.058) / 0.0045) ** 2)))
-        ahead += 0.0135 * ridge * math.exp(-((x / (0.0045 + 0.0035 * ridge)) ** 2))
-        ahead += 0.0024 * bump(0.0, -0.0795, 0.012, 0.0030) + 0.0030 * bump(0.0, -0.0880, 0.010, 0.0036)
-        ahead += 0.0030 * bump(0.0, -0.1080, 0.014, 0.0080)
+        bump = lambda cx, cy, wx, wy: bell(x, cx, wx) * bell(y, cy, wy)
+        # Sockets, brows, cheekbones and the hollows below them.
+        ahead = -0.0105 * bump(0.0370, -0.0135, 0.0190, 0.0125)
+        ahead += 0.0046 * bump(0.0320, 0.0130, 0.0260, 0.0095) - 0.0020 * bump(0.0, 0.0100, 0.0090, 0.0100)
+        ahead += 0.0052 * bump(0.0540, -0.0430, 0.0170, 0.0130) - 0.0034 * bump(0.0520, -0.0800, 0.0150, 0.0150)
+        # The nose: a bridge that widens, a tip, and wings.
+        down = min(max((0.004 - y) / 0.058, 0.0), 1.0) ** 1.25 * (1.0 if y > -0.0545 else bell(y, -0.0545, 0.0062))
+        ahead += 0.0190 * down * bell(x, 0, 0.0058 + 0.0030 * down)
+        ahead += 0.0030 * bump(0.0, -0.0500, 0.0060, 0.0060) + 0.0062 * bump(0.0098, -0.0545, 0.0044, 0.0052)
+        # Lips and chin.
+        ahead += 0.0050 * bump(0.0, -0.0830, 0.0210, 0.0120)
+        ahead += 0.0024 * bump(0.0, -0.0790, 0.0130, 0.0030) + 0.0036 * bump(0.0, -0.0873, 0.0110, 0.0038)
+        ahead += -0.0024 * bump(0.0, -0.0830, 0.0170, 0.0014) - 0.0028 * bump(0.0, -0.0955, 0.0140, 0.0036)
+        ahead += 0.0042 * bump(0.0, -0.1075, 0.0150, 0.0085)
         return spot + vec(0, 0, -ahead)
 
-    skull = Skin([(-0.1185, 0.012, 0.078, -0.030), (-0.1130, 0.028, 0.086, 0.010), (-0.1000, 0.045, 0.091, 0.034), (-0.0800, 0.064, 0.0945, 0.058), (-0.0550, 0.0815, 0.0965, 0.076),
-                  (-0.0250, 0.0940, 0.0975, 0.093), (0.0050, 0.0985, 0.0990, 0.102), (0.0400, 0.0975, 0.0985, 0.103), (0.0750, 0.0830, 0.0830, 0.090), (0.1020, 0.0530, 0.0520, 0.060), (0.1150, 0.0160, 0.0160, 0.020)], warp=warp)
-    body(person, "Head", "skin", skull, 48, 60, 0.002)
-    for side in SIDES:
-        draw = dict(mirror=side, at=(0.0415, -0.0205))
-        place = skull.front
-        lid = [(-0.0215, -0.0035), (-0.0150, 0.0085), (-0.0020, 0.0150), (0.0115, 0.0140), (0.0220, 0.0050 + tilt)]
-        low = [(0.0215, 0.0000), (0.0120, -0.0125), (-0.0020, -0.0155), (-0.0140, -0.0120)]
-        plate(person, "Head", "white", place, lid + low, 0.0006, 0.0002, 0.2, **draw)
-        oval = lambda w, h, x=0.0, y=0.0, n=18: [(x + math.sin(2 * PI * i / n) * w, y + math.cos(2 * PI * i / n) * h) for i in range(n)]
-        plate(person, "Head", "eyes_dark", place, oval(0.0122, 0.0150, -0.0008, -0.0004), 0.0013, 0.0003, 0, **draw)
-        plate(person, "Head", "eyes", place, oval(0.0102, 0.0112, -0.0008, -0.0034), 0.0017, 0.0003, 0, **draw)
-        plate(person, "Head", "lash", place, oval(0.0044, 0.0068, -0.0008, -0.0008), 0.0021, 0.0003, 0, **draw)
-        # Light falls onto both eyes from the same side.
-        shine = dict(mirror=1.0, at=(side * 0.0407, -0.0205))
-        plate(person, "Head", "shine", place, oval(0.0036, 0.0044, -0.0048, 0.0060), 0.0026, 0.0003, 0, **shine)
-        plate(person, "Head", "shine", place, oval(0.0018, 0.0021, 0.0050, -0.0080), 0.0026, 0.0003, 0, **shine)
-        stripe(person, "Head", "lash", place, [(-0.0235, -0.0060), (-0.0165, 0.0085), (-0.0020, 0.0160), (0.0120, 0.0150), (0.0225, 0.0065 + tilt), (0.0300, 0.0085 + tilt * 1.5)],
-               [0.0010, 0.0024, 0.0032, 0.0036, 0.0036, 0.0006], 0.0034, steps=22, **draw)
-        stripe(person, "Head", "lash", place, [(0.0205, 0.0010), (0.0240, -0.0035), (0.0285, -0.0050)], [0.0022, 0.0018, 0.0004], 0.0026, steps=6, **draw)
-        stripe(person, "Head", "lash", place, [(0.0210, -0.0030), (0.0120, -0.0140), (-0.0020, -0.0170)], [0.0012, 0.0010, 0.0003], 0.0016, steps=10, **draw)
-        stripe(person, "Head", "crease", place, [(-0.0130, 0.0165), (-0.0010, 0.0222), (0.0130, 0.0210), (0.0230, 0.0140)], [0.0003, 0.0008, 0.0009, 0.0003], 0.0008, steps=10, **draw)
-        stripe(person, "Head", "brow", place, [(-0.0230, 0.0300), (-0.0030, 0.0370), (0.0150, 0.0380 + tilt), (0.0300, 0.0310 + tilt)], [0.0020, 0.0026, 0.0022, 0.0004], 0.0022, steps=14, **draw)
-    if not mask:
-        stripe(person, "Head", "crease", skull.front, [(-0.0042, -0.0605), (0.0, -0.0622), (0.0050, -0.0600)], [0.0003, 0.0009, 0.0003], 0.0007, steps=8)
-        stripe(person, "Head", "crease", skull.front, [(-0.0140, -0.0825), (-0.0060, -0.0842), (0.0, -0.0836), (0.0060, -0.0842), (0.0150, -0.0815)], [0.0003, 0.0011, 0.0010, 0.0011, 0.0003], 0.0008, steps=14)
-        stripe(person, "Head", "lips", skull.front, [(-0.0070, -0.0905), (0.0, -0.0915), (0.0070, -0.0905)], [0.0003, 0.0011, 0.0003], 0.0008, steps=8)
-    return skull
+    return Skin([(-0.1200, 0.013, 0.080, -0.030), (-0.1140, 0.031, 0.087, 0.010), (-0.1005, 0.0480, 0.091, 0.034), (-0.0800, 0.0655, 0.0940, 0.058), (-0.0550, 0.0800, 0.0960, 0.076),
+                 (-0.0250, 0.0900, 0.0975, 0.093), (0.0050, 0.0940, 0.0990, 0.102), (0.0400, 0.0945, 0.0985, 0.103), (0.0750, 0.0820, 0.0830, 0.090), (0.1020, 0.0530, 0.0520, 0.060), (0.1150, 0.0160, 0.0160, 0.020)], warp=warp)
 
 
-def scalp(grow=0.0):
-    """The surface that hair lies on."""
-    return Skin([(-0.090, 0.070 + grow, 0.070 + grow, 0.076 + grow), (-0.040, 0.099 + grow, 0.099 + grow, 0.103 + grow), (0.010, 0.1065 + grow, 0.107 + grow, 0.112 + grow),
-                 (0.050, 0.1030 + grow, 0.103 + grow, 0.110 + grow), (0.085, 0.082 + grow, 0.082 + grow, 0.090 + grow), (0.112, 0.048 + grow, 0.048 + grow, 0.054 + grow), (0.126 + grow, 0.008, 0.008, 0.010)])
+def bare_skull():
+    """A head whose whole face shows: cheekbones, a jaw with an angle, and a
+    profile. `Person.narrow` brings it to its final width."""
+
+    def warp(spot, t, a):
+        x, y = abs(spot[0]), t
+        # Below the line of the jaw, from the ear to the chin, the head recedes.
+        jaw = -0.0640 - 0.0480 * min(max(-spot[2] / 0.088, 0.0), 1.0)
+        spot = spot * vec(1 - 0.15 * smooth(0.0040, -0.0220, y - jaw), 1, 1)
+        if math.cos(a) <= 0:
+            return spot
+        bump = lambda cx, cy, wx, wy: bell(x, cx, wx) * bell(y, cy, wy)
+        # Sockets, brows, the bridge of the nose, cheekbones and hollows.
+        ahead = -0.0115 * bump(0.0370, -0.0135, 0.0190, 0.0125)
+        ahead += 0.0050 * bump(0.0300, 0.0130, 0.0280, 0.0090) - 0.0062 * bump(0.0, -0.0030, 0.0110, 0.0100)
+        ahead += 0.0050 * bump(0.0560, -0.0390, 0.0190, 0.0130) - 0.0018 * bump(0.0530, -0.0740, 0.0180, 0.0170)
+        # The nose: a ridge, a round tip and wings, a quarter of the face wide.
+        down = min(max((0.002 - y) / 0.052, 0.0), 1.0) ** 1.15 * (1.0 if y > -0.0525 else bell(y, -0.0525, 0.0062))
+        ahead += 0.0150 * down * bell(x, 0, 0.0066 + 0.0056 * down)
+        ahead += 0.0046 * bump(0.0, -0.0490, 0.0092, 0.0084) + 0.0090 * bump(0.0158, -0.0528, 0.0052, 0.0066)
+        # The mouth: two full lips that meet in a fold, on a rounded base.
+        ahead += 0.0052 * bump(0.0, -0.0845, 0.0330, 0.0170) - 0.0010 * bump(0.0, -0.0680, 0.0036, 0.0070)
+        ahead += 0.0036 * bump(0.0, -0.0797, 0.0230, 0.0042) + 0.0050 * bump(0.0, -0.0898, 0.0190, 0.0050)
+        ahead += -0.0034 * bump(0.0, -0.0842, 0.0290, 0.0016) - 0.0030 * bump(0.0305, -0.0822, 0.0045, 0.0045)
+        # Chin.
+        ahead += -0.0040 * bump(0.0, -0.0990, 0.0180, 0.0040) + 0.0052 * bump(0.0, -0.1100, 0.0165, 0.0080)
+        return spot + vec(0, 0, -ahead)
+
+    return Skin([(-0.1200, 0.016, 0.078, -0.030), (-0.1150, 0.032, 0.0855, 0.010), (-0.1040, 0.0510, 0.0890, 0.034), (-0.0880, 0.0660, 0.0915, 0.052), (-0.0700, 0.0765, 0.0935, 0.066), (-0.0500, 0.0820, 0.0955, 0.080),
+                 (-0.0250, 0.0860, 0.0975, 0.093), (0.0050, 0.0890, 0.0985, 0.102), (0.0400, 0.0925, 0.0970, 0.103), (0.0750, 0.0820, 0.0820, 0.090), (0.1020, 0.0530, 0.0520, 0.060), (0.1150, 0.0160, 0.0160, 0.020)], warp=warp)
 
 
-def cap_of_hair(person, skin, hairline, material="hair"):
-    """Hair that lies flat, down to a line that depends on the angle."""
-    rows, sides = 14, 56
-    lines = []
+def patch(person, material, place, across, low, high, rows, lift, paint, **at):
+    """A thin film between two curves, such as the white of an eye."""
+    mirror, (x0, y0) = at["mirror"], at["at"]
+    lines, colors = [], []
     for r in range(rows + 1):
-        s = r / rows
-        line = []
-        for i in range(sides):
-            a = 2 * PI * i / sides
-            low = hairline(a)
-            t = low + (skin.high - low) * s
-            # Shallow grooves run from the crown.
-            groove = 0.0018 * math.cos(a * 14) * math.sin(PI * min(s * 1.2, 1.0))
-            line.append(skin.at(t, a, groove))
-        lines.append(line)
-    inside = [[p * 0.90 for p in lines[0]]]
-    points, faces = grid(inside + lines, True)
-    faces.append(tuple(range(sides)))
-    faces.append(tuple(range(len(points) - sides, len(points))))
-    person.add("Head", material, points, faces)
+        for u in across:
+            v = low(u) + (high(u) - low(u)) * r / rows
+            colors.append(paint(u, v))
+        lines.append([place(mirror * (x0 + u), y0 + low(u) + (high(u) - low(u)) * r / rows, lift) for u in across])
+    points, faces = grid(lines, False)
+    person.add("Head", material, points, faces, colors, vec(0, 0, -1))
 
 
-def lock(person, material, skin, path, widths, flat=0.40, part="Head", steps=16):
-    """A lock of hair. Its path holds the angle, the height and the distance from
-    the scalp, or points in space."""
-    points = [p if isinstance(p, np.ndarray) else skin.at(min(max(p[1], skin.low), skin.high), p[0], p[2]) + vec(0, min(p[1] - skin.low, 0.0), 0) for p in path]
-    strand(person, part, material, points, widths, lambda p: unit(vec(p[0], max(p[1], 0.0) * 0.9 + 0.002, p[2])), flat, steps)
+def face(person, skin, hair=None, mask=False, tilt=0.0, brow=0.0):
+    """Paints and draws a face. `hair` holds where locks are, for the shadow that
+    a fringe throws. `tilt` raises the outer corners of the eyes, and `brow`
+    lowers the inner ends of the brows."""
+    fringe = np.array([(p[0], p[1], w) for p, w in hair or [] if p[2] < -0.070 and p[1] < 0.075 and abs(p[0]) < 0.074]).reshape(-1, 3)
+
+    def paint(p):
+        x, y = abs(p[0]), p[1]
+        if p[2] > 0:
+            return (0.35, 1.0, 1.0)
+        bump = lambda cx, cy, wx, wy: bell(x, cx, wx) * bell(y, cy, wy)
+        light = 1.0
+        if len(fringe):
+            # It falls a little below the tips, and fills the gaps above them.
+            covered = 0.0
+            for step in (-0.0070, -0.0035, 0.0, 0.0035, 0.0070):
+                near = fringe[np.abs(p[0] + step - fringe[:, 0]) < fringe[:, 2] * 1.1 + 0.0030]
+                if len(near):
+                    covered += 0.2 * smooth(-0.0160, -0.0050, y - float(near[:, 1].min()))
+            light = 1 - 0.7 * covered
+        # Under the nose, beside it, around the eyes, under the lip and the jaw.
+        light *= 1 - 0.65 * bump(0.0, -0.0625, 0.0110, 0.0034)
+        light *= 1 - 0.40 * bump(0.0130, -0.0350, 0.0045, 0.0190)
+        light *= 1 - 0.50 * bump(0.0170, -0.0110, 0.0070, 0.0085)
+        light *= 1 - 0.45 * bump(0.0370, -0.0020, 0.0190, 0.0040)
+        light *= 1 - 0.22 * bump(0.0360, -0.0270, 0.0160, 0.0040)
+        if mask:
+            light *= 1 - 0.50 * bump(0.0, -0.0948, 0.0120, 0.0032)
+        light *= 1 - 0.30 * bump(0.0560, -0.0800, 0.0140, 0.0200)
+        light *= 1 - 0.65 * smooth(-0.1060, -0.1190, y)
+        light *= 1 - 0.80 * smooth(0.064, 0.090, x)
+        if not mask:
+            # The planes of a bare face: beside the nose, under the cheekbones
+            # and along the jaw.
+            light *= 1 - 0.34 * bump(0.0135, -0.0300, 0.0050, 0.0200)
+            light *= 1 - 0.55 * bump(0.0, -0.0628, 0.0180, 0.0036)
+            light *= 1 - 0.34 * bump(0.0232, -0.0540, 0.0036, 0.0080)
+            light *= 1 - 0.55 * bump(0.0, -0.0990, 0.0190, 0.0036)
+            light *= 1 - 0.30 * bump(0.0325, -0.0830, 0.0045, 0.0055)
+            light *= 1 - 0.24 * bell(y + 0.0640 + 0.45 * (x - 0.0560), 0.0, 0.0150) * smooth(0.0300, 0.0620, x)
+            light *= 1 - 0.35 * bump(0.0, -0.1175, 0.0400, 0.0060)
+            light *= 1 - 0.60 * smooth(0.0040, -0.0100, y + 0.0640 + 0.0480 * min(max(-p[2] / 0.088, 0.0), 1.0))
+        # A little blood in the nose and the cheeks.
+        warm = 0.14 * bump(0.0500, -0.0480, 0.0200, 0.0130) + 0.16 * bump(0.0, -0.0520, 0.0110, 0.0070)
+        return (light, 1.0 - warm, 1.0)
+
+    levels = np.concatenate([np.linspace(skin.low, -0.1040, 6), np.linspace(-0.1005, -0.0460, 25 if mask else 38), np.linspace(-0.0440, 0.0250, 16), np.linspace(0.0350, skin.high, 7)])
+    ahead = np.concatenate([np.linspace(0.0, 0.34, 10 if mask else 16), np.linspace(0.39, 0.75, 7), np.linspace(0.90, 1.60, 5), np.linspace(2.0, PI, 4)])
+    body(person, "Head", "skin", skin, 0, 0, 0.002, paint, levels, np.concatenate([ahead, 2 * PI - ahead[-2:0:-1]]))
+
+    # The opening of an eye, from the nose outwards.
+    upper = curve([-0.0175, -0.0130, -0.0060, 0.0015, 0.0090, 0.0150, 0.0185], [-0.0032, 0.0026, 0.0064, 0.0076, 0.0068, 0.0034 + tilt, -0.0006 + tilt])
+    lower = curve([-0.0175, -0.0110, -0.0020, 0.0080, 0.0150, 0.0185], [-0.0038, -0.0064, -0.0080, -0.0070, -0.0038 + tilt * 0.6, -0.0010 + tilt])
+    top, bottom = (lambda u: float(upper(u)[0])), (lambda u: float(lower(u)[0]))
+    middle, round_by = (0.0004, 0.0002), 0.0083
+    for side in SIDES:
+        draw = dict(mirror=side, at=(0.0370, -0.0135))
+        place = skin.front
+        patch(person, "white", place, np.linspace(-0.0175, 0.0185, 14), bottom, top, 6, 0.0006,
+              lambda u, v: (smooth(0.0, 0.0085, top(u) - v) * (1 - 0.45 * smooth(0.008, 0.018, abs(u))), 1.0, 1.0), **draw)
+        # The iris: dark above, bright below, with a rim and a pupil. The lids
+        # cut it off.
+        rings, colors, sides = [], [], 20
+        for share in (0.03, 0.36, 0.42, 0.60, 0.78, 0.88, 1.0):
+            ring = []
+            for i in range(sides):
+                u = middle[0] + math.sin(2 * PI * i / sides) * round_by * share
+                v = middle[1] + math.cos(2 * PI * i / sides) * round_by * share
+                deep = (v - middle[1]) / round_by
+                light = 0.06 if share < 0.38 else 0.22 if share > 0.95 else 0.45 + 0.55 * smooth(0.60, -0.50, deep)
+                glow = 0.0 if share < 0.38 or share > 0.80 else 0.30 * smooth(-0.10, -0.60, deep)
+                v = min(max(v, bottom(u) + 0.0003), top(u) - 0.0002)
+                light *= 0.45 + 0.55 * smooth(0.0, 0.0050, top(u) - v)
+                ring.append(place(side * (draw["at"][0] + u), draw["at"][1] + v, 0.0012))
+                colors.append((light, 1.0 - glow, 1.0))
+            rings.append(ring)
+        points, faces = grid(rings, True)
+        faces.append(tuple(range(sides)))
+        person.add("Head", "eyes", points, faces, colors, vec(0, 0, -1))
+        # Light falls onto both eyes from the same side.
+        dot = [(-0.0027 + math.sin(PI * i / 5) * 0.0015, 0.0028 + math.cos(PI * i / 5) * 0.0017) for i in range(10)]
+        plate(person, "Head", "shine", place, dot, 0.0020, 0.0003, 0, mirror=1.0, at=(side * 0.0374, -0.0135))
+        # A thin upper lash line, a fold above it, and hardly any line below.
+        rim = lambda us, up: [(u, top(u) + up) for u in us]
+        stripe(person, "Head", "lash", place, [(-0.0178, -0.0040)] + rim((-0.0130, -0.0060, 0.0015, 0.0090, 0.0150), 0.0003) + [(0.0190, 0.0006 + tilt), (0.0214, 0.0014 + tilt)],
+               [0.0004, 0.0010, 0.0013, 0.0014, 0.0015, 0.0016, 0.0012, 0.0002], 0.0024, steps=22, **draw)
+        stripe(person, "Head", "crease", place, [(0.0186, -0.0008 + tilt)] + [(u, bottom(u) - 0.0003) for u in (0.0140, 0.0060, -0.0040, -0.0120)], [0.0007, 0.0006, 0.0005, 0.0004, 0.0002], 0.0011, steps=12, **draw)
+        stripe(person, "Head", "crease", place, rim((-0.0110, -0.0040, 0.0050, 0.0120), 0.0036) + [(0.0190, 0.0046 + tilt)], [0.0002, 0.0005, 0.0006, 0.0006, 0.0002], 0.0009, steps=12, **draw)
+        stripe(person, "Head", "brow", place, [(-0.0180, 0.0158 - brow), (-0.0080, 0.0194 - brow * 0.5), (0.0050, 0.0214), (0.0160, 0.0200 + tilt), (0.0265, 0.0144 + tilt)], [0.0020, 0.0030, 0.0028, 0.0020, 0.0004], 0.0014, steps=16, **draw)
+    if not mask:
+        for side in SIDES:
+            # Nostrils, and the fold around each wing of the nose.
+            stripe(person, "Head", "crease", skin.front, [(side * 0.0046, -0.0598), (side * 0.0092, -0.0606), (side * 0.0140, -0.0592)], [0.0005, 0.0016, 0.0005], 0.0009, steps=8)
+            stripe(person, "Head", "crease", skin.front, [(side * 0.0222, -0.0530), (side * 0.0220, -0.0562), (side * 0.0200, -0.0588)], [0.0001, 0.0004, 0.0002], 0.0006, steps=8)
+        wide = 0.0300
+        upper = curve([-wide, -0.0190, -0.0070, 0.0, 0.0070, 0.0190, wide], [-0.0822, -0.0786, -0.0759, -0.0771, -0.0759, -0.0786, -0.0820])
+        fold = curve([-wide, -0.0190, -0.0080, 0.0, 0.0080, 0.0190, wide], [-0.0823, -0.0836, -0.0839, -0.0845, -0.0839, -0.0836, -0.0821])
+        lower = curve([-wide, -0.0190, -0.0085, 0.0, 0.0085, 0.0190, wide], [-0.0824, -0.0896, -0.0936, -0.0942, -0.0936, -0.0896, -0.0822])
+        across, at = np.linspace(-wide, wide, 27), dict(mirror=1.0, at=(0.0, 0.0))
+        edge = lambda u: smooth(1.0, 0.75, abs(u) / wide)
+        top_of, fold_of, low_of = (lambda u: float(upper(u)[0])), (lambda u: float(fold(u)[0])), (lambda u: float(lower(u)[0]))
+        # The upper lip lies in shade, the lower one catches the light.
+        patch(person, "lips", skin.front, across, fold_of, top_of, 5, 0.0007, lambda u, v: (0.50 + 0.35 * smooth(0.0, 0.0070, v - fold_of(u)), 1.0, 1.0), **at)
+        patch(person, "lips", skin.front, across, low_of, fold_of, 6, 0.0007, lambda u, v: (0.55 + 0.45 * edge(u) * smooth(0.0, 0.0040, fold_of(u) - v), 1.0 - 0.30 * edge(u) * bell(v, -0.0890, 0.0024) * bell(u, 0.0, 0.0150), 1.0), **at)
+        stripe(person, "Head", "crease", skin.front, [(-0.0312, -0.0817)] + [(u, fold_of(u)) for u in (-0.0240, -0.0130, 0.0, 0.0130, 0.0240)] + [(0.0316, -0.0813)], [0.0003, 0.0007, 0.0009, 0.0010, 0.0009, 0.0007, 0.0003], 0.0012, steps=26)
+
+
+# Hair. It lies on a dome over the skull and hangs straight down from its edge.
+
+DOME = vec(0.0, 0.012, 0.003)
+ROUND = vec(0.1050, 0.1130, 0.1085)
+
+
+def over(a, y, lift=0.0):
+    """The spot over the skull at an angle and a height."""
+    up = min(max((y - DOME[1]) / ROUND[1], 0.0), 0.999)
+    r = math.sqrt(1 - up * up)
+    way = vec(math.sin(a) * r, up, -math.cos(a) * r)
+    spot = DOME + way * ROUND
+    spot[1] = y
+    return spot + way * lift
+
+
+def comb(root, goal, lift, count=3):
+    """Points from one spot to another that stay on the dome."""
+    a, b = (root - DOME) / ROUND, (goal - DOME) / ROUND
+    points = []
+    for k in range(count):
+        t = k / count
+        way = a + (b - a) * t
+        long = np.linalg.norm(a) * (1 - t) + np.linalg.norm(b) * t
+        points.append(DOME + unit(way) * long * ROUND + unit(way) * lift * math.sin(PI * min(t + 0.15, 1.0)))
+    return points
+
+
+class Hair:
+    """Collects locks, so the face knows where they are."""
+
+    def __init__(self, person, seed, front, back):
+        self.person, self.dice = person, np.random.default_rng(seed)
+        self.front, self.back = front, back
+        self.spots = []
+
+    def root(self, a):
+        """The parting runs from the forehead to the crown."""
+        share = min(abs(a) / PI, 1.0) ** 0.8
+        way = unit(self.front + (self.back - self.front) * share + vec(math.sin(a) * 0.03, 0, 0))
+        return DOME + way * ROUND
+
+    def lock(self, material, points, width, flat=0.30, steps=15, blunt=0.0):
+        """One tapered lock. What lies below others is simpler."""
+        sides = 4 if material == "hair_dark" else 6
+        steps = steps // 2 if material == "hair_dark" else steps * 3 // 4
+        line = spline(points)
+        profile = curve([0, 0.12, 0.35, 0.62, 0.85, 1.0], [0.30, 0.70, 1.0, 0.92, 0.50 + blunt * 0.4, 0.02 + blunt * 0.3])
+        shade = float(self.dice.random())
+        loops, colors = [], []
+        for i in range(steps + 1):
+            t = i / steps
+            p = line(t)
+            along = unit(line(min(t + 0.02, 1)) - line(max(t - 0.02, 0)))
+            q = (p - DOME) / ROUND
+            away = unit(vec(q[0], max(q[1], 0.0), q[2]))
+            side = unit(np.cross(along, away))
+            away = np.cross(side, along)
+            w = float(profile(t)[0]) * width
+            self.spots.append((p, w))
+            loop = []
+            for k in range(sides):
+                a = 2 * PI * k / sides
+                c = math.cos(a)
+                # Round outside, nearly flat below.
+                loop.append(p + side * math.sin(a) * w + away * w * flat * (c * 1.25 if c > 0 else c * 0.45))
+                colors.append((t, 0.5 + 0.5 * math.sin(a), shade))
+            loops.append(loop)
+        points, faces = grid(loops, True)
+        faces += [tuple(range(sides)), tuple(range(len(points) - sides, len(points)))]
+        self.person.add("Head", material, points, faces, colors)
+
+    def drop(self, material, a, start, path, width, lift=0.006, **more):
+        """A lock from the parting over the dome to `start`, then along `path`:
+        angles, heights and distances, or points in space."""
+        first = over(a, start, lift)
+        points = comb(self.root(a), first, lift) + [first]
+        points += [p if isinstance(p, np.ndarray) else over(*p) for p in path]
+        self.lock(material, points, width, **more)
+
+    def cap(self, hairline, material="hair_dark", tight=0.0):
+        """Hair that lies flat, down to a line that depends on the angle."""
+        rows, sides = 9, 48
+        lines, colors = [], []
+        for r in range(rows + 1):
+            s = r / rows
+            line = []
+            for i in range(sides):
+                a = 2 * PI * i / sides
+                low = hairline(abs(math.atan2(math.sin(a), math.cos(a))))
+                line.append(over(a, low + (DOME[1] + ROUND[1] * 0.998 - low) * math.sin(s * PI / 2), -0.0015 - tight * (1 - smooth(0.0, 0.45, s)) + 0.0010 * math.cos(a * 12) * math.sin(PI * s)))
+                colors.append((0.55 * (1 - s), 0.5 + 0.5 * math.cos(a * 12), 0.3))
+            lines.append(line)
+        inside = [[p * 0.92 for p in lines[0]]]
+        points, faces = grid(inside + lines, True)
+        faces.append(tuple(range(sides)))
+        faces.append(tuple(range(len(points) - sides, len(points))))
+        self.person.add("Head", material, points, faces, [(0.5, 0.0, 0.0)] * sides + colors)
+
+
+def facets(person, part, material, rows):
+    """An angular plate in front of a head, and a way to draw on it."""
+    rows = sorted(rows, reverse=True)
+    lines = []
+    for y, c, near, w, far in [(rows[0][0] + 0.002, *rows[0][1:])] + rows + [(rows[-1][0] - 0.002, *rows[-1][1:])]:
+        lines.append([vec(-w - 0.003, y, far + 0.026), vec(-w, y, far), vec(-c, y, near), vec(c, y, near), vec(w, y, far), vec(w + 0.003, y, far + 0.026)])
+    for line in (lines[0], lines[-1]):
+        for p in line:
+            p[2] += 0.022
+    points, faces = grid(lines, False)
+    person.add(part, material, points, faces, facing=vec(0, 0, -1), facets=True)
+
+    def place(u, v, l=0.0):
+        v = min(max(v, rows[-1][0]), rows[0][0])
+        above = next(i for i in range(len(rows) - 1) if v >= rows[i + 1][0])
+        a, b = vec(*rows[above]), vec(*rows[above + 1])
+        _, c, near, w, far = a + (b - a) * (a[0] - v) / (a[0] - b[0])
+        x = abs(u)
+        z = near if x < c else near + (far - near) * (x - c) / (w - c)
+        return vec(u, v, z - l)
+
+    return place
 
 
 # The characters.
@@ -607,37 +868,78 @@ def warden():
     for side in SIDES:
         plate(p, "Body", "light", back, [(0.022, -0.070), (0.032, -0.070), (0.036, 0.050), (0.026, 0.050)], 0.013, 0.001, 0.2, side)
     strand(p, "Body", "metal", [vec(0.092, 1.33, 0.176), vec(0.094, 1.40, 0.180), vec(0.096, 1.46, 0.184)], [0.010, 0.009, 0.007], vec(0, 0, 1), 1.0, 6, 10, 0)
-    strand(p, "Body", "dark", [vec(0.096, 1.44, 0.183), vec(0.100, 1.60, 0.192), vec(0.108, 1.75, 0.206)], [0.0034, 0.0030, 0.0022], vec(0, 0, 1), 1.0, 8, 6, 0)
+    # Its antenna is short, or it would show over cover.
+    strand(p, "Body", "dark", [vec(0.096, 1.44, 0.183), vec(0.097, 1.50, 0.186)], [0.0050, 0.0040], vec(0, 0, 1), 1.0, 3, 6, 0)
     # A gorget around the neck.
     neck = Skin([(1.445, 0.112, 0.098, 0.104), (1.500, 0.098, 0.096, 0.098), (1.548, 0.092, 0.096, 0.094)])
     sheet(p, "Body", "dark", neck, 1.445, 1.548, lift=0.0, thick=0.012, rows=5, sides=40)
     sheet(p, "Body", "team", neck, 1.528, 1.545, 0.5, 2 * PI - 0.5, 0.003, 0.006, 1, 36)
 
-    # The helmet is one smooth dark shell with armor laid onto it.
-    dome = Skin([(-0.112, 0.050, 0.084, 0.030, 0.9), (-0.090, 0.070, 0.102, 0.064, 0.9), (-0.050, 0.090, 0.110, 0.092, 0.9), (0.000, 0.101, 0.112, 0.108, 0.95), (0.050, 0.102, 0.110, 0.112), (0.090, 0.082, 0.086, 0.094), (0.118, 0.046, 0.046, 0.056), (0.127, 0.012, 0.012, 0.016)])
-    body(p, "Head", "dark", dome, 30, 48, 0.002)
+    # A helmet without a face: one angular plate over dark machinery, with a
+    # few lenses off to one side.
+    dome = Skin([(-0.114, 0.060, 0.088, 0.030, 0.85), (-0.092, 0.080, 0.103, 0.064, 0.85), (-0.050, 0.094, 0.108, 0.092, 0.88), (0.000, 0.101, 0.110, 0.108, 0.92), (0.050, 0.101, 0.108, 0.112), (0.090, 0.082, 0.086, 0.094), (0.118, 0.046, 0.046, 0.056), (0.127, 0.012, 0.012, 0.016)])
+    body(p, "Head", "dark", dome, 26, 44, 0.002)
     front = dome.front
+    # Height, then half width and depth of the flat middle and of the edge.
+    mask = facets(p, "Head", "plate", [(0.078, 0.026, -0.108, 0.054, -0.086), (0.046, 0.034, -0.127, 0.068, -0.100), (0.004, 0.036, -0.138, 0.077, -0.102), (-0.014, 0.034, -0.136, 0.075, -0.100), (-0.050, 0.025, -0.128, 0.060, -0.094)])
+    stripe(p, "Head", "dark", mask, [(-0.072, -0.014), (-0.034, -0.0145), (0.034, -0.0145), (0.072, -0.014)], [0.0011] * 4, 0.0004, -0.004, 24)
+    stripe(p, "Head", "dark", mask, [(0.0405, 0.074), (0.0410, 0.046)], [0.0009] * 2, 0.0004, -0.004, 6)
     for side in SIDES:
-        # Jaw, cheek and brow plates leave a gap for the visor.
-        plate(p, "Head", "plate", front, [(0.004, -0.104), (0.026, -0.103), (0.052, -0.080), (0.060, -0.046), (0.038, -0.030), (0.004, -0.044)], 0.012, 0.004, 0.14, side)
-        plate(p, "Head", "gear", dome.around(-0.045, side * 1.12), [(-0.030, -0.030), (0.030, -0.018), (0.034, 0.022), (-0.036, 0.018)], 0.009, 0.004, 0.16, side)
-        plate(p, "Head", "light", front, [(0.006, -0.026), (0.040, -0.018), (0.080, 0.006), (0.078, 0.018), (0.038, -0.001), (0.006, -0.010)], 0.0035, 0.001, 0.12, side)
-        plate(p, "Head", "dark", front, [(0.018, -0.090), (0.024, -0.090), (0.034, -0.062), (0.028, -0.062)], 0.0135, 0.001, 0.1, side)
-        plate(p, "Head", "team", dome.around(0.050, side * 1.05), [(-0.020, -0.026), (0.016, -0.026), (0.026, 0.020), (-0.008, 0.024)], 0.0165, 0.002, 0.14, side)
-        # Ear covers with a sensor.
-        ear = dome.around(-0.004, side * (PI / 2 + 0.10))
-        plate(p, "Head", "gear", ear, [(0.027 * math.sin(k * PI / 4), 0.031 * math.cos(k * PI / 4)) for k in range(8)], 0.017, 0.005, 0.2)
-        plate(p, "Head", "metal", ear, [(0.014 * math.sin(k * PI / 4), 0.016 * math.cos(k * PI / 4)) for k in range(8)], 0.021, 0.003, 0.2)
-    sheet(p, "Head", "plate", dome, 0.018, 0.122, -PI, PI, lambda t, a: 0.013, 0.012, 12, 56, lambda a: 0.0 if abs(a) > 1.3 else 0.010 * (1 - abs(a) / 1.3))
-    for x in (-0.036, 0.0, 0.036):
-        strand(p, "Head", "dark" if x else "gear", [vec(x, 0.062, -0.116), vec(x, 0.106, -0.082), vec(x * 0.95, 0.135, -0.010), vec(x, 0.112, 0.074), vec(x, 0.050, 0.122)],
-               [0.0085 if x else 0.012] * 3, lambda q: unit(vec(0, q[1], q[2])), 0.55, 18, 8, 0)
-    # A cluster of lenses over one eye.
-    block(p, "Head", "gear", (0.060, 0.030, 0.030), (0.034, 0.062, -0.122), (0.10, -0.28, 0), 0.007, 3)
-    for dx, r in ((-0.015, 0.0100), (0.012, 0.0070)):
-        c = vec(0.034 + dx, 0.062, -0.137 + dx * -0.28)
-        strand(p, "Head", "dark", [c, c + vec(-0.003, 0, -0.008), c + vec(-0.006, 0, -0.016)], [r * 1.25] * 3, vec(0, 1, 0), 1.0, 4, 14, 0)
-        strand(p, "Head", "light", [c + vec(-0.005, 0, -0.012), c + vec(-0.006, 0, -0.0168)], [r * 0.85] * 2, vec(0, 1, 0), 1.0, 2, 14, 0)
+        for u, v in ((0.060, 0.034), (0.066, -0.004), (0.050, -0.042)):
+            plate(p, "Head", "metal", mask, [(0.0030 * math.sin(k * PI / 4), 0.0030 * math.cos(k * PI / 4)) for k in range(8)], 0.0014, 0.0008, 0, side, at=(u, v))
+    # Someone painted a slash on it, and it wore off at the edges.
+    for low, high, wide in ((-0.040, 0.062, 0.0090), (-0.030, 0.040, 0.0030), (-0.010, 0.052, 0.0022)):
+        x = {0.0090: 0.0, 0.0030: 0.0175, 0.0022: -0.0160}[wide]
+        steps, dice = 9, np.random.default_rng(int(wide * 1e4))
+        left = [(x - 0.034 + 0.050 * k / steps - wide * dice.uniform(0.75, 1.1), high + (low - high) * k / steps) for k in range(steps + 1)]
+        right = [(x - 0.034 + 0.050 * k / steps + wide * dice.uniform(0.75, 1.1), high + (low - high) * k / steps + 0.004) for k in range(steps, -1, -1)]
+        plate(p, "Head", "mark", mask, left + right, 0.0005, 0.0002, 0)
+    # The lenses: a large one and two small ones in a housing.
+    block(p, "Head", "gear", (0.058, 0.040, 0.026), (0.034, -0.010, -0.143), (0, -0.12, 0), 0.006, 3)
+    block(p, "Head", "dark", (0.050, 0.032, 0.026), (0.034, -0.010, -0.146), (0, -0.12, 0), 0.005, 3)
+    for x, y, size in ((0.0250, -0.0100, 0.0125), (0.0490, -0.0025, 0.0052), (0.0490, -0.0170, 0.0052)):
+        c = vec(x, y, -0.157 + (x - 0.025) * 0.12)
+        for color, wide, back, out in (("metal", 1.0, 0.004, -0.0080), ("dark", 0.80, 0.0, -0.0086), ("light", 0.50 if size > 0.01 else 0.62, -0.004, -0.0092)):
+            strand(p, "Head", color, [c + vec(0, 0, back), c + vec(0, 0, (back + out) / 2), c + vec(0, 0, out)], [size * wide] * 3, vec(0, 1, 0), 1.0, 3, 18, 0)
+    # The jaw, in pieces.
+    plate(p, "Head", "plate", front, [(-0.015, -0.062), (0.015, -0.062), (0.011, -0.108), (-0.011, -0.108)], 0.026, 0.005, 0.08)
+    for y in (-0.076, -0.085, -0.094):
+        stripe(p, "Head", "dark", front, [(-0.008, y), (0.008, y)], [0.0014] * 2, 0.0268, 0.020, 2)
+    for side in SIDES:
+        plate(p, "Head", "gear", front, [(0.018, -0.060), (0.046, -0.058), (0.040, -0.086), (0.024, -0.107), (0.015, -0.107)], 0.018, 0.004, 0.08, side)
+        plate(p, "Head", "plate", front, [(0.050, -0.057), (0.078, -0.050), (0.074, -0.080), (0.052, -0.101), (0.029, -0.107), (0.044, -0.088)], 0.016, 0.005, 0.08, side)
+        stripe(p, "Head", "light", front, [(0.046, -0.0985), (0.058, -0.0895), (0.069, -0.0780)], [0.0018] * 3, 0.0172, 0.010, 8, side)
+        # Machinery behind the plate.
+        temple = dome.around(0.018, side * 1.22)
+        plate(p, "Head", "gear", temple, [(-0.034, -0.034), (0.026, -0.034), (0.032, 0.022), (-0.030, 0.026)], 0.007, 0.003, 0.1, side)
+        for k in range(4):
+            stripe(p, "Head", "dark", temple, [(-0.022 + k * 0.012, -0.026), (-0.020 + k * 0.012, 0.012)], [0.0020] * 2, 0.0085, 0.003, 4, side)
+        for k in range(2):
+            plate(p, "Head", "light", temple, [(-0.004, -0.0028), (0.004, -0.0028), (0.004, 0.0028), (-0.004, 0.0028)], 0.0100, 0.001, 0.2, side, at=(-0.012, 0.0145 + k * 0.0075))
+        cheek = dome.around(-0.058, side * 1.30)
+        plate(p, "Head", "gear", cheek, [(-0.030, -0.022), (0.026, -0.016), (0.034, 0.026), (-0.034, 0.026)], 0.008, 0.004, 0.14, side)
+        ear = dome.around(-0.012, side * PI / 2)
+        plate(p, "Head", "gear", ear, [(0.025 * math.sin(k * PI / 6), 0.027 * math.cos(k * PI / 6)) for k in range(12)], 0.015, 0.005, 0.2)
+        plate(p, "Head", "metal", ear, [(0.015 * math.sin(k * PI / 6), 0.016 * math.cos(k * PI / 6)) for k in range(12)], 0.018, 0.002, 0.2)
+        plate(p, "Head", "dark", ear, [(0.010 * math.sin(k * PI / 6), 0.011 * math.cos(k * PI / 6)) for k in range(12)], 0.0188, 0.001, 0.2)
+    # The shell over the top hangs over the plate like a heavy brow.
+    sheet(p, "Head", "plate", dome, 0.036, 0.122, -PI, PI, lambda t, a: 0.013 + 0.012 * max(math.cos(a), 0.0) ** 2 * smooth(0.120, 0.070, t), 0.012, 9, 48, lambda a: 0.032 * max(math.cos(a), 0.0) ** 1.5 * 0.9)
+    def shell(h, a, more):
+        ahead = max(math.cos(a), 0.0)
+        return dome.at(h, a, 0.013 + 0.012 * ahead ** 2 * smooth(0.120, 0.070, h - 0.029 * ahead ** 1.5) + more)
+
+    up = lambda q: unit(vec(0, max(q[1] - 0.01, 0), q[2]))
+    ridge = [shell(0.074, 0.0, 0.001), shell(0.096, 0.0, 0.002), vec(0, 0.1445, -0.030), vec(0, 0.1455, 0.012), shell(0.100, PI, 0.002), shell(0.050, PI, 0.001)]
+    strand(p, "Head", "gear", ridge, [0.018, 0.021, 0.022, 0.022, 0.021, 0.018], up, 0.24, 24, 8, 0)
+    strand(p, "Head", "team", [q + up(q) * 0.0058 for q in ridge[1:5]], [0.0050] * 4, up, 0.5, 18, 6, 0)
+    for side in SIDES:
+        strand(p, "Head", "dark", [*[shell(h, side * a, 0.0010) for h, a in ((0.072, 0.46), (0.086, 0.56), (0.098, 0.72), (0.108, 1.05), (0.112, PI / 2), (0.106, 2.10), (0.094, 2.44), (0.070, 2.60), (0.040, 2.68))]], [0.0018] * 5, up, 1.0, 36, 5, 0)
+    # The neck is armored too.
+    sheet(p, "Head", "plate", dome, -0.052, 0.044, PI - 1.05, PI + 1.05, 0.007, 0.009, 6, 24)
+    nape = dome.around(-0.004, PI)
+    plate(p, "Head", "gear", nape, [(-0.030, -0.036), (0.030, -0.036), (0.038, 0.030), (-0.038, 0.030)], 0.012, 0.004, 0.1)
+    for k in range(4):
+        stripe(p, "Head", "dark", nape, [(-0.022, 0.018 - k * 0.013), (0.022, 0.018 - k * 0.013)], [0.0024] * 2, 0.0135, 0.010, 6)
 
     for side in SIDES:
         arm = Arm(side)
@@ -728,34 +1030,48 @@ def specter():
     sheet(p, "Body", "cloth", collar, 1.410, 1.555, 0.72, 2 * PI - 0.72, lean, 0.006, 10, 48, lambda a: -0.020 * math.cos(a / 1.0) ** 2 if math.cos(a) < 0 else 0.0)
     sheet(p, "Body", "team", collar, 1.415, 1.557, 0.74, 2 * PI - 0.74, -0.006, 0.004, 10, 48, lambda a: -0.020 * math.cos(a / 1.0) ** 2 if math.cos(a) < 0 else 0.0)
 
-    skull = face(p, mask=True, tilt=0.0030)
+    head = skull()
     # The mask follows the jaw, with a ridge down the middle.
     guard = Skin([(-0.1200, 0.020, 0.085, 0.0), (-0.1080, 0.044, 0.098, 0.030), (-0.0850, 0.070, 0.1080, 0.060), (-0.0600, 0.086, 0.1140, 0.080), (-0.0360, 0.097, 0.1080, 0.090)],
                  warp=lambda s, t, a: s + vec(0, 0, -0.006 * math.exp(-((s[0] / 0.012) ** 2)) if math.cos(a) > 0 else 0))
-    sheet(p, "Head", "plate", guard, -0.118, -0.044, -1.62, 1.62, 0.002, 0.010, 10, 44, lambda a: 0.010 * math.cos(a) ** 8 - 0.004 * abs(math.sin(a)))
-    sheet(p, "Head", "team", guard, -0.119, -0.108, -1.40, 1.40, 0.004, 0.008, 2, 40)
+    sheet(p, "Head", "gear", guard, -0.118, -0.036, -1.62, 1.62, 0.0058, 0.012, 10, 44, lambda a: 0.012 * math.cos(a) ** 8 - 0.004 * abs(math.sin(a)))
+    sheet(p, "Head", "team", guard, -0.121, -0.110, -1.40, 1.40, 0.0078, 0.010, 2, 40)
+    # A seam, a filter on each side, and a single light.
+    stripe(p, "Head", "dark", guard.front, [(0.0, -0.036), (0.0, -0.104)], [0.0009] * 2, 0.0068, -0.002, 12)
     for side in SIDES:
-        cheek = guard.around(-0.078, side * 0.62)
-        plate(p, "Head", "dark", cheek, [(-0.018, -0.014), (0.016, -0.010), (0.020, 0.014), (-0.014, 0.012)], 0.006, 0.002, 0.2)
-        for i in range(3):
-            stripe(p, "Head", "light", cheek, [(-0.010 + i * 0.009, -0.007), (-0.006 + i * 0.009, 0.007)], [0.0014, 0.0014], 0.0075, 0.004, 2)
-        ear = Skin([(-0.024, 0.099, 0.10, 0.10), (0.03, 0.105, 0.10, 0.10)]).around(-0.020, side * (PI / 2 + 0.05))
-        plate(p, "Head", "metal", ear, [(0.019 * math.sin(k * PI / 4), 0.021 * math.cos(k * PI / 4)) for k in range(8)], 0.016, 0.004, 0.2)
+        cheek = guard.around(-0.080, side * 0.66)
+        plate(p, "Head", "dark", cheek, [(0.0165 * math.sin(k * PI / 5), 0.0165 * math.cos(k * PI / 5)) for k in range(10)], 0.012, 0.004, 0.1)
+        for k in range(3):
+            stripe(p, "Head", "metal", cheek, [(-0.0095, 0.006 - k * 0.006), (0.0095, 0.006 - k * 0.006)], [0.0011] * 2, 0.0130, 0.008, 3)
+        ear = Skin([(-0.024, 0.099, 0.10, 0.10), (0.03, 0.105, 0.10, 0.10)]).around(-0.018, side * (PI / 2 + 0.05))
+        plate(p, "Head", "gear", ear, [(0.022 * math.sin(k * PI / 5), 0.026 * math.cos(k * PI / 5)) for k in range(10)], 0.012, 0.004, 0.2)
+        plate(p, "Head", "metal", ear, [(0.012 * math.sin(k * PI / 5), 0.014 * math.cos(k * PI / 5)) for k in range(10)], 0.014, 0.002, 0.2)
+    plate(p, "Head", "light", guard.front, [(0.0055 * math.sin(k * PI / 4), 0.0055 * math.cos(k * PI / 4)) for k in range(8)], 0.0084, 0.001, 0, at=(0.026, -0.058))
+    # A scar through one brow, and an implant at the other temple.
+    stripe(p, "Head", "scar", head.front, [(0.0425, 0.0240), (0.0445, 0.0080), (0.0480, -0.0030)], [0.0004, 0.0013, 0.0004], 0.0022, steps=10)
+    stripe(p, "Head", "scar", head.front, [(0.0500, -0.0250), (0.0520, -0.0340)], [0.0009, 0.0004], 0.0010, steps=6)
+    stripe(p, "Head", "metal", head.front, [(-0.0600, -0.0060), (-0.0690, 0.0040), (-0.0720, 0.0200), (-0.0660, 0.0360)], [0.0012, 0.0019, 0.0019, 0.0010], 0.0014, steps=16)
+    stripe(p, "Head", "light", head.front, [(-0.0700, 0.0070), (-0.0716, 0.0170)], [0.0008, 0.0008], 0.0020, steps=6)
 
-    # Hair in full, tapered locks.
-    hair = scalp()
-    cap_of_hair(p, hair, lambda a: 0.052 if abs(math.atan2(math.sin(a), math.cos(a))) < 0.9 else -0.045 if abs(math.atan2(math.sin(a), math.cos(a))) > 1.5 else 0.052 - 0.097 * (abs(math.atan2(math.sin(a), math.cos(a))) - 0.9) / 0.6)
-    crown = vec(0.012, 0.128, -0.022)
-    for a, tip, width, bend, tone in [(-0.86, -0.030, 0.021, -0.10, "hair"), (-0.52, 0.002, 0.024, -0.12, "hair_light"), (-0.18, -0.020, 0.023, -0.14, "hair"), (0.14, 0.012, 0.021, 0.10, "hair_light"), (0.44, -0.004, 0.023, 0.14, "hair"), (0.80, -0.034, 0.022, 0.12, "hair_light")]:
-        lock(p, tone, hair, [crown, (a * 0.75, 0.100, 0.006), (a, 0.058, 0.012), (a + bend * 0.5, (0.058 + tip) / 2, 0.013), (a + bend, tip, 0.010)], [0.008, width * 0.9, width, width * 0.72, 0.0006])
-    for side, end in ((-1.0, -0.185), (1.0, -0.150)):
-        lock(p, "hair", hair, [crown, (side * 1.10, 0.080, 0.008), (side * 1.18, 0.010, 0.014), (side * 1.08, -0.060, 0.016), vec(side * 0.098, end * 0.70, -0.086), vec(side * 0.078, end, -0.112)], [0.008, 0.024, 0.025, 0.021, 0.013, 0.0006], steps=22)
-        lock(p, "hair_dark", hair, [crown, (side * 1.45, 0.070, 0.004), (side * 1.52, 0.000, 0.008), (side * 1.50, -0.070, 0.012), vec(side * 0.108, -0.115, -0.026), vec(side * 0.100, -0.150, -0.040)], [0.008, 0.026, 0.028, 0.024, 0.014, 0.0006], steps=22)
-        lock(p, "hair", hair, [crown, (side * 1.85, 0.070, 0.006), (side * 1.95, 0.000, 0.011), (side * 1.95, -0.080, 0.018), vec(side * 0.112, -0.170, 0.070), vec(side * 0.140, -0.225, 0.090)], [0.008, 0.032, 0.036, 0.032, 0.018, 0.0006], steps=22)
-        lock(p, "hair_dark", hair, [crown, (side * 2.30, 0.070, 0.004), (side * 2.40, 0.000, 0.009), (side * 2.42, -0.080, 0.018), vec(side * 0.078, -0.190, 0.108), vec(side * 0.098, -0.250, 0.132)], [0.008, 0.032, 0.036, 0.032, 0.018, 0.0006], steps=22)
-        lock(p, "hair", hair, [crown, (side * 2.72, 0.070, 0.007), (side * 2.80, 0.000, 0.013), (side * 2.80, -0.080, 0.022), vec(side * 0.040, -0.200, 0.128), vec(side * 0.026, -0.270, 0.160)], [0.008, 0.032, 0.036, 0.034, 0.020, 0.0006], steps=22)
-    # One strand has its own will.
-    strand(p, "Head", "hair", [vec(0.010, 0.124, -0.020), vec(0.036, 0.164, -0.024), vec(0.082, 0.172, -0.030), vec(0.118, 0.142, -0.038)], [0.006, 0.0075, 0.006, 0.0005], vec(0, 0.3, -1), 0.5, 16)
+    # Hair combed back and tied, with a few strands that came loose.
+    hair = Hair(p, 4, vec(0.10, 0.90, -0.42), vec(0.02, 0.97, 0.26))
+    dice, tie = hair.dice, vec(0.0, 0.040, 0.122)
+    line = curve([0.0, 0.45, 0.80, 1.10, 1.45, 1.75, 2.30, PI], [0.0640, 0.0660, 0.0560, 0.0300, 0.0100, -0.0300, -0.0620, -0.0680])
+    hair.cap(lambda a: float(line(a)[0]) - 0.004 + 0.0012 * math.sin(a * 23), tight=0.0060)
+    for layer in range(2):
+        for k in range(23 + layer):
+            a = -PI + 2 * PI * (k + 0.5 * layer + 0.5) / (23 + layer) + dice.uniform(-0.03, 0.03)
+            a = math.atan2(math.sin(a), math.cos(a))
+            up = float(line(abs(a))[0]) + 0.016 * layer + dice.uniform(-0.002, 0.004)
+            start = over(a, up, -0.0085 + 0.003 * layer)
+            goal = tie + vec(math.sin(a) * 0.012, math.cos(a) * 0.010, 0.0)
+            hair.lock(("hair", "hair_light", "hair")[(k + layer) % 3], [start - vec(0, 0.003, 0)] + comb(start, goal, 0.005 + 0.003 * layer, 5)[1:] + [goal], 0.0170 + dice.uniform(-0.002, 0.002), 0.17, 24, blunt=0.5)
+    strand(p, "Head", "dark", [tie + vec(0, 0.004, -0.004), tie + vec(0, 0.001, 0.008), tie + vec(0, -0.003, 0.018)], [0.0185, 0.0200, 0.0180], vec(0, 1, 0), 0.95, 4, 14, 0)
+    for k, (x, low, out, width, tone) in enumerate(((0.0, -0.215, 0.186, 0.024, "hair"), (-0.018, -0.190, 0.176, 0.020, "hair_light"), (0.019, -0.200, 0.178, 0.020, "hair"), (0.008, -0.170, 0.196, 0.017, "hair_light"), (-0.009, -0.232, 0.180, 0.018, "hair"), (0.0, -0.200, 0.166, 0.024, "hair_dark"))):
+        hair.lock(tone, [tie + vec(x * 0.4, 0, 0.012), tie + vec(x * 0.8, 0.004, 0.036), vec(x * 1.3, -0.045, out - 0.010), vec(x * 1.7, low * 0.62, out), vec(x * 1.5 + 0.004, low, out - 0.018)], width, 0.45, 18)
+    for a, points, width in ((-0.42, [vec(-0.052, 0.030, -0.104), vec(-0.066, -0.010, -0.096), vec(-0.072, -0.052, -0.086)], 0.0052), (0.62, [vec(0.074, 0.020, -0.088), vec(0.084, -0.030, -0.074), vec(0.080, -0.075, -0.074)], 0.0062), (0.50, [vec(0.064, 0.030, -0.099), vec(0.079, -0.008, -0.086)], 0.0036)):
+        hair.lock("hair_light", [over(a, 0.074, 0.004), over(a * 1.2, 0.058, 0.009)] + points, width, 0.4, 16)
+    face(p, head, hair.spots, True, 0.0030, 0.0030)
 
     for side in SIDES:
         arm = Arm(side)
@@ -840,29 +1156,47 @@ def vesper():
     for side in SIDES:
         stripe(p, "Body", "light", spine, [(0.010, -0.040), (0.026, 0.000), (0.010, 0.040)], [0.0030] * 3, 0.0245, 0.018, 8, side)
 
-    skull = face(p)
-    hair = scalp()
-    turn = lambda a: abs(math.atan2(math.sin(a), math.cos(a)))
-    cap_of_hair(p, hair, lambda a: 0.055 if turn(a) < 0.85 else -0.070 if turn(a) > 1.4 else 0.055 - 0.125 * (turn(a) - 0.85) / 0.55)
-    crown = vec(-0.014, 0.129, -0.016)
-    # The fringe parts to one side, with one pale streak in it.
-    for a, tip, width, bend, color in [(-0.92, -0.026, 0.021, -0.06, "hair"), (-0.60, 0.004, 0.022, -0.08, "hair_light"), (-0.30, 0.014, 0.020, -0.06, "hair"), (-0.04, 0.008, 0.018, 0.08, "streak"), (0.24, 0.010, 0.022, 0.10, "hair"), (0.56, 0.004, 0.023, 0.10, "hair_light"), (0.90, -0.030, 0.021, 0.06, "hair")]:
-        lock(p, color, hair, [crown, (a * 0.8, 0.100, 0.006), (a, 0.060, 0.012), (a + bend * 0.5, (0.060 + tip) / 2, 0.014), (a + bend, tip, 0.009)], [0.008, width * 0.9, width, width * 0.80, 0.0010])
-    # The bob: full at the ears, turned in at the jaw, longer in front.
+    head = bare_skull()
+    # A bob, parted to one side. It is tucked behind one ear.
+    hair = Hair(p, 11, vec(0.24, 0.88, -0.42), vec(0.10, 0.98, 0.18))
+    line = curve([0.0, 0.50, 0.85, 1.15, 1.40, 1.80, PI], [0.0640, 0.0640, 0.0540, 0.0250, 0.0100, -0.0500, -0.0660])
+    hair.cap(lambda a: float(line(a)[0]) + 0.002, tight=0.0060)
+    dice = hair.dice
     for side in SIDES:
-        for a, tip, width, color, inward in [(1.16, -0.128, 0.023, "hair", 0.004), (1.48, -0.112, 0.029, "hair_dark", 0.004), (1.86, -0.104, 0.032, "hair", 0.002), (2.28, -0.098, 0.033, "hair_dark", 0.000), (2.70, -0.092, 0.033, "hair", 0.000)]:
-            end = hair.at(-0.060, side * (a - 0.10), inward)
-            end[1] = tip
-            lock(p, color, hair, [crown, (side * a * 0.92, 0.088, 0.008), (side * a, 0.030, 0.015), (side * a, -0.030, 0.022), (side * (a - 0.02), -0.075, 0.022), end], [0.008, width * 0.95, width * 1.1, width * 1.12, width * 0.85, 0.0012], 0.44, steps=22)
-        # Clips, and a small speaker over each ear.
-    lock(p, "hair", hair, [crown, (PI, 0.088, 0.008), (PI, 0.030, 0.014), (PI, -0.030, 0.021), (PI, -0.066, 0.020), vec(0, -0.094, 0.082)], [0.008, 0.030, 0.034, 0.034, 0.028, 0.0012], 0.44, steps=22)
-    clip = Skin([(-0.05, 0.125, 0.125, 0.125), (0.0, 0.127, 0.127, 0.127), (0.06, 0.122, 0.122, 0.122), (0.10, 0.098, 0.098, 0.098)])
-    for k in range(2):
-        plate(p, "Head", "team", clip.around(0.042 - k * 0.016, 1.00), [(-0.018, -0.0035), (0.018, 0.0015), (0.018, 0.0065), (-0.018, 0.0015)], 0.004, 0.001, 0.15, base=-0.010)
-    for side in SIDES:
-        ear = Skin([(-0.06, 0.128, 0.12, 0.12), (0.04, 0.130, 0.12, 0.12)]).around(-0.012, side * (PI / 2 - 0.02))
-        plate(p, "Head", "gear", ear, [(0.022 * math.sin(k * PI / 5), 0.024 * math.cos(k * PI / 5)) for k in range(10)], 0.010, 0.004, 0.2, base=-0.030)
-        plate(p, "Head", "light", ear, [(0.011 * math.sin(k * PI / 5), 0.012 * math.cos(k * PI / 5)) for k in range(10)], 0.0115, 0.001, 0.2)
+        tucked = side > 0
+        for a in np.linspace(1.95 if tucked else 1.25, 3.00, 5 if tucked else 7):
+            x, z = side * math.sin(a), -math.cos(a)
+            hair.drop("hair_dark", side * a, 0.050, [(side * a, -0.020, 0.006), vec(x * 0.110, -0.080, z * 0.112), vec(x * 0.094, -0.108, z * 0.092)], 0.032, 0.004, blunt=0.25)
+        for layer, (start, reach, lift, width) in enumerate(((0.062, -0.114, 0.013, 0.0290), (0.076, -0.092, 0.019, 0.0250))):
+            count = (5 if tucked else 7) - layer
+            for k, a in enumerate(np.linspace((1.98 if tucked else 1.16) + 0.10 * layer, 3.06, count)):
+                a += dice.uniform(-0.04, 0.04)
+                # Longer towards the face.
+                tip = reach - (0.004 if tucked else 0.018) * (1 - k / (count - 1)) ** 2 + dice.uniform(-0.006, 0.006)
+                x, z = side * math.sin(a), -math.cos(a)
+                full = 0.1075 + lift * 0.62
+                hair.drop(("hair", "hair_light", "hair")[(k + layer) % 3], side * a, start, [(side * a, 0.012, lift * 0.72), vec(x * full, -0.046, z * (full + 0.003)), vec(x * full * 0.99, tip * 0.80, z * full), vec(x * full * 0.86, tip, z * full * 0.86)],
+                          width + dice.uniform(-0.003, 0.003), lift * 0.55, steps=19)
+        if tucked:
+            # Combed back over the ear.
+            for k, a in enumerate((0.30, 0.52, 0.76, 1.00, 1.26)):
+                first, goal = over(a, float(line(a)[0]) + 0.010, 0.003 + 0.0010 * k), over(2.02, 0.010 - 0.005 * k, 0.008)
+                hair.lock(("hair", "hair_light")[k % 2], comb(hair.root(a), first, 0.006, 3) + [first] + comb(first, goal, 0.008, 3)[1:] + [goal, vec(0.103, -0.050, 0.062), vec(0.092, -0.090, 0.064)], 0.0190, 0.20, 26)
+        else:
+            hair.drop("hair", side * 1.02, 0.066, [(side * 1.06, 0.014, 0.011), vec(side * 0.104, -0.050, -0.064), vec(side * 0.100, -0.096, -0.068), vec(side * 0.082, -0.134, -0.078)], 0.0220, 0.009, steps=20)
+    # The fringe sweeps across the forehead.
+    for k, (a, tip, bend, width, tone) in enumerate(((0.26, 0.050, -0.10, 0.0190, "hair"), (0.06, 0.040, -0.30, 0.0210, "hair_light"), (-0.16, 0.030, -0.36, 0.0220, "hair"), (-0.40, 0.018, -0.36, 0.0215, "hair_light"), (-0.64, -0.004, -0.30, 0.0205, "hair"))):
+        up = 0.0175 - 0.0028 * k
+        hair.drop(tone, a * 0.90, 0.078, [(a + bend * 0.25, 0.062, up + 0.001), (a + bend * 0.65, (0.062 + tip) / 2, up + 0.002), (a + bend, tip, up - 0.002)], width, up, steps=26, flat=0.18)
+    for a, tip, bend in ((-0.05, 0.026, -0.30), (-0.50, -0.012, -0.24)):
+        hair.drop("hair_light", a, 0.070, [(a + bend * 0.4, 0.045, 0.015), (a + bend, tip, 0.010)], 0.0050, 0.012, steps=12)
+    face(p, head, hair.spots, tilt=0.0004, brow=0.0012)
+    # The ear unit.
+    ear = Skin([(-0.06, 0.103, 0.10, 0.10), (0.04, 0.105, 0.10, 0.10)]).around(-0.012, PI / 2)
+    plate(p, "Head", "gear", ear, [(0.024 * math.sin(k * PI / 6), 0.028 * math.cos(k * PI / 6)) for k in range(12)], 0.009, 0.005, 0.2, base=-0.022)
+    plate(p, "Head", "metal", ear, [(0.015 * math.sin(k * PI / 6), 0.017 * math.cos(k * PI / 6)) for k in range(12)], 0.012, 0.002, 0.2)
+    stripe(p, "Head", "light", ear, [(-0.0125, -0.021), (0.0, -0.0245), (0.0125, -0.021)], [0.0014] * 3, 0.0100, 0.006, 8)
+    p.narrow("Head", 0.9)
 
     for side in SIDES:
         arm = Arm(side)
