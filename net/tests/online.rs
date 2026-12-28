@@ -1267,3 +1267,67 @@ fn a_shotgun_works_online() {
         }
     }
 }
+
+#[test]
+fn dropped_guns_reach_a_teammate_and_stay_secret_until_seen() {
+    use sim::game::Slot;
+    for (name, weather) in [("lan", LAN), ("far", FAR)] {
+        let people = (0..2).map(|i| person(i, weather, 100.0)).collect();
+        let mut net = Net::new(rounds(5, 13), people);
+        net.wait_for(Phase::Live);
+        net.wait(1.0);
+        let seats = [net.seat_of(0), net.seat_of(1)];
+        let loose = |net: &Net, who: usize| {
+            let screen = net.people[who].screen.as_ref().unwrap();
+            screen.loose.len()
+        };
+        // Bots may leave guns too, so everyone else stays alive and far away.
+        let home = net.server.game.fighters[seats[0]].body.pos;
+        let far = net.server.game.fighters[seats[1]].body.pos;
+        let calm = |net: &mut Net, seconds: f64| {
+            for _ in 0..(seconds * 100.0) as usize {
+                for (i, fighter) in net.server.game.fighters.iter_mut().enumerate() {
+                    fighter.health = 100.0;
+                    if !seats.contains(&i) {
+                        fighter.body = State::at(far + Vec3::X * 60.0);
+                    }
+                }
+                net.wait(0.01);
+            }
+        };
+        let you = &mut net.server.game.fighters[seats[0]];
+        you.main = Some(sim::rifle::Weapon::new(sim::gun::Gun::Rifle));
+        you.slot = Slot::Main;
+        calm(&mut net, 0.5);
+        assert_ne!(seats[0] / 5, seats[1] / 5, "{name}: they are enemies");
+        assert_eq!(loose(&net, 0), 0);
+
+        // It leaves the hand on the next frame, whatever the ping.
+        net.people[0].client.drop_held();
+        net.wait(0.012);
+        assert_eq!(loose(&net, 0), 1, "{name}: waited for the server");
+        for _ in 0..80 {
+            calm(&mut net, 0.01);
+            assert_eq!(loose(&net, 0), 1, "{name}: it flickers");
+        }
+        calm(&mut net, 0.5);
+        assert_eq!(net.server.game.loose.len(), 1, "{name}");
+        assert_eq!(loose(&net, 1), 0, "{name}: an enemy knows about it");
+
+        // The enemy finds it and takes it.
+        let gun = net.server.game.loose[0];
+        let enemy = &mut net.server.game.fighters[seats[1]];
+        enemy.main = None;
+        enemy.slot = Slot::Knife;
+        enemy.body = State::at(home + Vec3::Y * 1.0);
+        enemy.body.pos.x = gun.pos.x;
+        enemy.body.pos.z = gun.pos.z;
+        calm(&mut net, 1.0);
+        assert!(net.server.game.loose.is_empty(), "{name}");
+        for who in 0..2 {
+            assert_eq!(loose(&net, who), 0, "{name}");
+        }
+        let screen = net.people[1].screen.as_ref().unwrap();
+        assert_eq!(screen.fighters[0].slot, Slot::Main, "{name}");
+    }
+}

@@ -100,6 +100,8 @@ struct Peer {
     known_until: Vec<u32>,
     /// The same for a bomb that someone dropped.
     bomb_until: u32,
+    /// The dropped guns they have seen, which they may remember.
+    seen_guns: Vec<u32>,
     skin: u8,
     /// The number of their last chat message, and when it came.
     said: u32,
@@ -362,6 +364,7 @@ impl Server {
             packets: 0,
             known_until: vec![0; self.game.fighters.len()],
             bomb_until: 0,
+            seen_guns: Vec::new(),
             skin: 0,
             said: 0,
             said_at: 0,
@@ -520,6 +523,7 @@ impl Server {
         for index in 0..self.peers.len() {
             if (self.tick + index as u32).is_multiple_of(LOOK_EVERY) {
                 self.look_around(index);
+                self.look_for_guns(index);
             }
             self.send_snapshot(index);
         }
@@ -545,6 +549,7 @@ impl Server {
         for peer in &mut self.peers {
             peer.known_until.fill(0);
             peer.bomb_until = 0;
+            peer.seen_guns.clear();
         }
         self.think();
         self.news
@@ -555,12 +560,7 @@ impl Server {
     fn look_around(&mut self, index: usize) {
         let (game, world) = (&self.game, &self.level.world);
         let seat = self.peers[index].seat;
-        let you = &game.fighters[seat];
-        // The dead look through the eyes of their teammates.
-        let eyes: Vec<usize> = (0..game.fighters.len())
-            .filter(|&i| i == seat || !you.is_alive() && !game.are_enemies(seat, i))
-            .filter(|&i| i == seat || game.fighters[i].is_alive())
-            .collect();
+        let eyes = self.eyes_of(seat);
         for other in 0..game.fighters.len() {
             if game.are_enemies(seat, other)
                 && eyes.iter().any(|&eye| game.could_notice(world, eye, other))
@@ -576,6 +576,33 @@ impl Server {
         }
     }
 
+    /// Finds out which dropped guns a player has seen. Only new ones need
+    /// looking for.
+    fn look_for_guns(&mut self, index: usize) {
+        let (game, world) = (&self.game, &self.level.world);
+        let eyes = self.eyes_of(self.peers[index].seat);
+        let mut seen = std::mem::take(&mut self.peers[index].seen_guns);
+        seen.retain(|id| game.loose.iter().any(|l| l.id == *id));
+        for loose in &game.loose {
+            let points = [loose.pos + Vec3::Y * 2.0, loose.pos + Vec3::Y * 10.0];
+            let sees = |eye: &usize| game.could_see(world, *eye, &points);
+            if !seen.contains(&loose.id) && eyes.iter().any(sees) {
+                seen.push(loose.id);
+            }
+        }
+        self.peers[index].seen_guns = seen;
+    }
+
+    /// The dead look through the eyes of their teammates.
+    fn eyes_of(&self, seat: usize) -> Vec<usize> {
+        let game = &self.game;
+        let you = &game.fighters[seat];
+        (0..game.fighters.len())
+            .filter(|&i| i == seat || !you.is_alive() && !game.are_enemies(seat, i))
+            .filter(|&i| i == seat || game.fighters[i].is_alive())
+            .collect()
+    }
+
     /// The game as a player may know it.
     fn view_of(&self, peer: &Peer) -> Game {
         let mut game = self.game.clone();
@@ -585,6 +612,9 @@ impl Server {
                 game.fighters[other].conceal(hidden);
             }
         }
+        // Your own is there at once, or it would vanish for a moment.
+        game.loose
+            .retain(|l| l.by == peer.seat || peer.seen_guns.contains(&l.id));
         game.marks
             .retain(|m| !self.game.are_enemies(peer.seat, m.by));
         let attacks = self.game.is_attacker(peer.seat);
@@ -691,6 +721,7 @@ impl Peer {
         self.rescued = Input::default();
         self.known_until.fill(0);
         self.bomb_until = 0;
+        self.seen_guns.clear();
     }
 
     fn listen(&mut self, now: u32, have: u32, first: u32, inputs: Vec<Input>) {

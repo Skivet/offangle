@@ -71,7 +71,8 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | Portal gun: left / right click | Blue / orange portal |
 | Mouse back / forward | Blue / orange portal without switching |
 | Grenade: left / both / right click | Throw far / medium / soft, on release |
-| E / G | Plant or defuse / drop the bomb |
+| E | Plant or defuse, or take the gun you look at |
+| G | Throw your gun to a teammate. With the knife in hand: drop the bomb |
 | Z / X | Send your team to A / B |
 | Tab | Scoreboard |
 | T / V | Practice: back to the start / clear bullet marks |
@@ -86,9 +87,9 @@ hints on the screen follow whatever you used last. There is no aim assist.
 | Right stick | Look. Click: mark for your team |
 | RT / LT | Fire / sights, and whatever else the mouse buttons do |
 | A / B | Jump, or vault if you hold it / duck, until pressed again |
-| X | Reload. At a site or the bomb: hold to plant or defuse |
+| X | Reload. At a site or the bomb: hold to plant or defuse. Looking at a gun on the ground: take it |
 | Y, LB, RB | Last weapon, previous one, next one |
-| D-pad | Up: shop. Left / right: send your team to A / B. Down: drop the bomb |
+| D-pad | Up: shop. Left / right: send your team to A / B. Down: drop your gun, or the bomb |
 | View / Menu | Scoreboard / menu |
 
 Settings has the turning speed, dead zone and so on under Controller, and every
@@ -193,6 +194,14 @@ RX 5700 XT:
   pay 300, with the shotgun 900, the SMG 600, the marksman rifle 200 and the
   knife 1500. Planting and defusing pay 300.
 - In casual bomb rounds and everywhere else, guns are free to pick.
+- Guns can change hands in bomb rounds. You throw the one you hold to where you
+  look, and a teammate without a main gun or portal gun catches it by touching
+  it. A gun bought for someone else leaves you your own, but what you gave away
+  can't be returned for points.
+- The dead drop everything but the small pistol and their grenades, with the
+  bullets and portals that were left. You can swap your gun for one you look at.
+  Whatever is on the ground when a round ends is gone.
+- With the knife or the small pistol in hand, the same key drops the bomb.
 - The heavy pistol takes the pistol's place. One shot to the head kills, and so do
   two to the body up to about 23 meters. It jumps a lot, so wait for it to settle.
 - The shotgun fires eight bullets in a fixed pattern, of which only the turn is
@@ -230,8 +239,9 @@ RX 5700 XT:
 
 ## Known limits
 
-- Bots don't chat, vault or use the shotgun. They use the portal gun only from
-  places they worked out before the match, not on the spur of the moment.
+- Bots don't chat, vault or buy the shotgun, and they only pick up guns they
+  happen to walk over. They use the portal gun only from places they worked out
+  before the match, not on the spur of the moment.
 - Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
   quality* under Settings, Video helps on slower machines.
@@ -288,7 +298,7 @@ docker compose up -d --build
   - `client`: turns mouse and keys at any frame rate into ticks, and makes
     shots appear on the next frame.
   - `crew`: all bots of a game. `past`: where everyone was a moment ago.
-    `awareness`: what a player could see or hear.
+    `awareness`: what a player could see or hear. `loose`: dropped guns.
 - `net/`: the server, a player's connection to it, and what they send. Contains
   no sockets except in `socket`, so tests can simulate bad connections.
 - `server/`: the dedicated server program.

@@ -14,6 +14,7 @@ pub mod depot;
 pub mod game;
 pub mod grenade;
 pub mod gun;
+pub mod loose;
 pub mod mark;
 pub mod movement;
 pub mod nav;

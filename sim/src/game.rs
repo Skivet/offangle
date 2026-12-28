@@ -5,6 +5,7 @@ use crate::arena::{Level, Spawn};
 use crate::body::{self, HEALTH, Part, Pose};
 use crate::grenade::{self, Gap, Grenade, Kind, Smoke};
 use crate::gun::Gun;
+use crate::loose::Loose;
 use crate::mark::{MARK_SECONDS, Mark};
 use crate::movement::{self, STAND_EYE, State};
 use crate::past::{MAX_REWIND, Past};
@@ -40,7 +41,7 @@ const PROTECTED_SECONDS: f64 = 1.5;
 pub const YOU: usize = 0;
 
 /// Seconds before something just taken in hand can be used.
-const DRAW_SECONDS: f64 = 0.3;
+pub(crate) const DRAW_SECONDS: f64 = 0.3;
 const PORTAL_SECONDS: f64 = 0.3;
 
 /// What a fighter is holding.
@@ -105,7 +106,11 @@ pub enum Act {
     Portal(usize),
     /// Throws the grenade in hand; the strength is from 0 to 1.
     Throw(f32),
-    DropBomb,
+    /// Throws the gun in hand to a teammate, or drops the bomb when there is no
+    /// gun in hand.
+    Drop,
+    /// Takes the gun on the ground that they look at.
+    Take,
     /// Uses the knife in hand.
     Swing(Cut),
     /// Tells the bots of the team which site to go to.
@@ -167,7 +172,8 @@ impl Input {
                 Act::Throw(strength) => (0.0..=1.0).contains(&strength),
                 Act::Skin(skin) => skin < MAX_SKINS,
                 Act::Switch(_)
-                | Act::DropBomb
+                | Act::Drop
+                | Act::Take
                 | Act::Swing(_)
                 | Act::ChangeTeam(_)
                 | Act::Mark
@@ -318,7 +324,7 @@ pub struct Fighter {
     /// Online: out of sight, so the server doesn't say where they are.
     pub hidden: bool,
     pub(crate) protected_until: f64,
-    ready_at: f64,
+    pub(crate) ready_at: f64,
     portal_ready_at: f64,
     knife_ready_at: f64,
 }
@@ -446,6 +452,7 @@ impl Fighter {
             };
             self.main = known.main.map(unloaded);
             self.pistol = unloaded(known.pistol);
+            self.portal_gun = known.portal_gun && known.slot == Slot::PortalGun;
             self.last_shot_at = known.last_shot_at;
             self.portal_shots = known.portal_shots;
             self.portal_shot = known.portal_shot;
@@ -505,7 +512,9 @@ pub struct Game {
     pub endless: bool,
     /// Only in bomb rounds.
     pub rounds: Option<Rounds>,
-    next_id: u32,
+    pub(crate) next_id: u32,
+    /// Guns on the ground, the oldest first.
+    pub loose: Vec<Loose>,
     /// The latest of each person; only their team knows about them.
     pub marks: Vec<Mark>,
 }
@@ -564,6 +573,7 @@ impl Game {
             endless: false,
             rounds: None,
             next_id: 0,
+            loose: Vec::new(),
             marks: Vec::new(),
         };
         // Place them one at a time, so each keeps away from the ones before.
@@ -635,6 +645,7 @@ impl Game {
             *pair = *pair / count * count + swapped(*pair % count, who);
         }
         game.flying.iter_mut().for_each(|g| swap(&mut g.owner));
+        game.loose.iter_mut().for_each(|l| swap(&mut l.by));
         for mark in &mut game.marks {
             swap(&mut mark.by);
             mark.enemy.iter_mut().for_each(swap);
@@ -697,6 +708,7 @@ impl Game {
         self.bangs.retain(|b| time < b.at + 1.0);
         self.marks.retain(|m| time < m.at + MARK_SECONDS);
 
+        self.pick_up(&level.world);
         if self.rounds.is_some() {
             self.update_rounds(level);
             return;
@@ -920,7 +932,13 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
             input.presses.retain(|p| {
                 matches!(
                     p.act,
-                    Act::Switch(_) | Act::Call(_) | Act::ChangeTeam(_) | Act::Mark | Act::Shop(_)
+                    Act::Switch(_)
+                        | Act::Call(_)
+                        | Act::ChangeTeam(_)
+                        | Act::Mark
+                        | Act::Shop(_)
+                        | Act::Drop
+                        | Act::Take
                 )
             });
         }
@@ -1024,6 +1042,9 @@ pub fn step_with(
         }
     }
     next.time += dt as f64;
+    for loose in &mut next.loose {
+        loose.advance(space, next.time, dt);
+    }
     for target in &mut next.targets {
         target.update(next.time);
     }
@@ -1096,8 +1117,12 @@ fn act(
         Act::Call(_) | Act::ChangeTeam(_) | Act::Skin(_) => {}
         Act::Mark => next.mark(world, who, body.eye(), aim, time),
         Act::Shop(item) => next.shop(who, item),
-        Act::DropBomb => {
-            if let Some(rounds) = &mut next.rounds
+        Act::Drop => {
+            let busy = next.fighters[who].work > 0.0;
+            if !next.drop_held(world, who, &body, aim, time)
+                && !busy
+                && let Some(rounds) = &mut next.rounds
+                && rounds.phase != Phase::Freeze
                 && rounds.bomb == Bomb::Carried(who)
             {
                 rounds.bomb = Bomb::Dropped {
@@ -1105,6 +1130,11 @@ fn act(
                     by: who,
                     at: time,
                 };
+            }
+        }
+        Act::Take => {
+            if let Some(index) = next.takeable(world, who, body.eye(), aim) {
+                next.take(index, who, body.pos, time, true);
             }
         }
         Act::Switch(slot) => {
@@ -1278,6 +1308,10 @@ fn open_portal(
     if safe {
         // A new portal has nothing to do with a blast that hit the old one.
         game.doomed.retain(|doomed| *doomed != (who, end));
+        // Guns lying there fall in.
+        for loose in &mut game.loose {
+            loose.resting &= loose.pos.distance(portal.center) > portal::HALF_HEIGHT * 1.5;
+        }
     } else {
         game.portals[who][end] = before;
     }
@@ -1492,5 +1526,6 @@ pub(crate) fn hurt(
             game.fighters[by].earn(reward);
         }
     }
+    game.drop_all(who, time);
     (damage, true)
 }

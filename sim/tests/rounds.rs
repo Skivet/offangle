@@ -207,10 +207,12 @@ fn the_bomb_can_be_dropped_and_picked_up() {
     let Bomb::Carried(who) = game.rounds.as_ref().unwrap().bomb else {
         panic!()
     };
+    // With a gun in hand, that would go instead.
+    game.fighters[who].slot = Slot::Knife;
     inputs[who].presses = vec![Press {
         at: 0.0,
         aim: game.fighters[who].aim,
-        act: Act::DropBomb,
+        act: Act::Drop,
     }];
     run(&level, &mut game, &inputs, 0.005);
     inputs[who].presses.clear();

@@ -204,7 +204,9 @@ func _show_held(body: Dictionary, now: Dictionary) -> int:
 	for kind in 4:
 		body.grenades[kind].visible = kind == throwing
 	var model := -1
-	if now.holding == 1:
+	if now.empty:
+		pass
+	elif now.holding == 1:
 		model = GunModels.PORTAL
 	elif now.holding == 7 or now.holding == 0:
 		model = now.sidearm if now.holding == 7 or now.gun < 0 else now.gun

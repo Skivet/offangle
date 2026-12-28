@@ -20,7 +20,7 @@ const ARM_SECONDS: f32 = 0.4;
 /// One portal grenade splits in two, one throw for each end.
 pub const PORTAL_THROWS: u8 = 2;
 const RADIUS: f32 = 2.0;
-const HULL: Hull = Hull {
+pub(crate) const HULL: Hull = Hull {
     mins: vec3(-RADIUS, -RADIUS, -RADIUS),
     maxs: vec3(RADIUS, RADIUS, RADIUS),
 };
@@ -60,6 +60,24 @@ pub fn portal_pair(portals: &[Pair], owner: usize) -> usize {
 pub fn portal_end(portals: &[Pair], pair: usize) -> usize {
     let missing = |pair: &Pair| pair.iter().position(Option::is_none);
     portals.get(pair).and_then(missing).unwrap_or(0)
+}
+
+/// Lets something small fall until `left` seconds are over or it hits a surface,
+/// and returns which way that faces. Also stops after going through a portal.
+pub(crate) fn glide(space: Space, pos: &mut Vec3, vel: &mut Vec3, left: &mut f32) -> Option<Vec3> {
+    let motion = *vel * *left - Vec3::Y * 0.5 * GRAVITY * *left * *left;
+    let hit = space.trace(*pos, *pos + motion, HULL);
+    let spent = *left * hit.fraction;
+    let before = *pos;
+    *pos = hit.end;
+    vel.y -= GRAVITY * spent;
+    *left -= spent;
+    if let Some((entry, exit)) = space.crossed(before, *pos) {
+        *pos = entry.carry_point(exit, *pos);
+        *vel = entry.carry_dir(exit, *vel);
+        return None;
+    }
+    hit.hit().then_some(hit.normal)
 }
 
 impl Grenade {
@@ -119,29 +137,17 @@ impl Grenade {
             if self.resting || left <= 0.0 {
                 return;
             }
-            let motion = self.vel * left - Vec3::Y * 0.5 * GRAVITY * left * left;
-            let hit = space.trace(self.pos, self.pos + motion, HULL);
-            let spent = left * hit.fraction;
-            let before = self.pos;
-            self.pos = hit.end;
-            self.vel.y -= GRAVITY * spent;
-            left -= spent;
-            if let Some((entry, exit)) = space.crossed(before, self.pos) {
-                self.pos = entry.carry_point(exit, self.pos);
-                self.vel = entry.carry_dir(exit, self.vel);
+            let Some(normal) = glide(space, &mut self.pos, &mut self.vel, &mut left) else {
                 continue;
-            }
-            if !hit.hit() {
-                return;
-            }
+            };
             if self.kind == Kind::Portal && self.age - left >= ARM_SECONDS {
-                self.stick(space, hit.normal);
+                self.stick(space, normal);
                 if self.stuck.is_some() {
                     return;
                 }
             }
-            self.vel = (self.vel - hit.normal * 2.0 * self.vel.dot(hit.normal)) * BOUNCE;
-            self.resting = hit.normal.y > 0.7 && self.vel.length() < 25.0;
+            self.vel = (self.vel - normal * 2.0 * self.vel.dot(normal)) * BOUNCE;
+            self.resting = normal.y > 0.7 && self.vel.length() < 25.0;
         }
     }
 

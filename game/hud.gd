@@ -219,7 +219,7 @@ func _show_deathmatch(fighters: Array, left: float) -> void:
 	_decide({"title": "VICTORY" if winner == 0 else "DEFEAT", "color": ACCENT if winner == 0 else ENEMY, "won": winner == 0,
 		"below": "%s won with %d kills" % ["You" if winner == 0 else fighters[winner].name, fighters[winner].kills]} if over else {})
 	if you.alive or over:
-		_say(prompt, [])
+		_say(prompt, _offer_gun([]))
 	else:
 		_say(prompt, [["#line", "Killed by %s" % (fighters[you.killer].name if you.killer >= 0 else "?")], ["#small", "Back in %.1f" % maxf(you.respawn_in, 0.0)]])
 
@@ -292,6 +292,14 @@ func _time(seconds: float) -> String:
 	return "%d:%02d" % [int(seconds) / 60, int(seconds) % 60]
 
 
+## Says which gun on the ground you could take, above everything else.
+func _offer_gun(tip: Array) -> Array:
+	var gun := player.get_takeable()
+	if gun < 0:
+		return tip
+	return [["#line", "|@use|take the %s" % (GUN_NAMES + ["Portal gun"])[gun].to_lower().replace("smg", "SMG")]] + tip
+
+
 func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 	var alive := [0, 0]
 	for i in fighters.size():
@@ -312,6 +320,7 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 				["#small", "%s      |@call_a|go to A   |@call_b|go to B   |@buy|%s" % [now.plan, "buy" if player.is_competitive() else "pick a gun"]]]
 			if now.bomb_carrier == 0:
 				tip = [["#line", "You have the bomb", GOLD]]
+			tip = _offer_gun(tip)
 		"live":
 			if not you.alive:
 				var watched: int = player.get_watched()
@@ -321,6 +330,8 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 				tip = [["#line", "Hold |@use|to %s" % ("plant the bomb" if now.attacking else "defuse")]]
 			elif now.bomb_carrier == 0:
 				tip = [["#small", "You have the bomb"]]
+			if you.alive and work.y == 0.0:
+				tip = _offer_gun(tip)
 		"after", "over":
 			var why: String = {"eliminated": "The enemy team is down" if now.won else "Your team is down", "exploded": "The bomb exploded",
 				"defused": "The bomb was defused", "time": "Time ran out"}.get(now.reason, "")

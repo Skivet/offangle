@@ -12,6 +12,7 @@ use sim::awareness::{HEAR_STEPS, RELOAD_LOUDNESS};
 use sim::game::{Cut, Hit, Slot, Victim, YOU};
 use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
 use sim::gun::Gun;
+use sim::loose::Thing;
 use sim::mark::MARK_SECONDS;
 use sim::portal::Portal;
 use sim::rounds::{BOMB_SECONDS, Bomb, Phase, Reason};
@@ -160,7 +161,9 @@ impl INode3D for Player {
         {
             self.client.switch_to(SLOTS[i]);
         } else if event.is_action_pressed("drop_bomb") {
-            self.client.drop_bomb();
+            self.client.drop_held();
+        } else if event.is_action_pressed("use") {
+            self.client.take();
         } else if event.is_action_pressed("mark") {
             self.client.mark();
         } else if event.is_action_pressed("call_a") {
@@ -824,6 +827,12 @@ impl Player {
                     "protected" => f.is_protected(time),
                     "respawn_in" => f.respawn_at - time,
                     "position" => to_meters(pose.feet),
+                    // Dead, and what they held lies on the ground.
+                    "empty" => !f.is_alive() && match f.slot {
+                        Slot::Main => f.main.is_none(),
+                        Slot::PortalGun => !f.portal_gun,
+                        _ => false,
+                    },
                     "yaw" => pose.yaw,
                     "pitch" => f.aim.pitch,
                     "drop" => pose.drop * METERS_PER_UNIT,
@@ -1092,6 +1101,34 @@ impl Player {
         flying
             .map(|g| varray![g.id as i64, g.kind as i64, to_meters(g.pos), g.vel.length()])
             .collect()
+    }
+
+    /// Dropped guns as `[id, model, position, speed, fighter who dropped it,
+    /// whether it lies still]`.
+    #[func]
+    fn get_loose(&self) -> Array<VarArray> {
+        let loose = self.now.loose.iter();
+        loose
+            .map(|l| {
+                let model = thing_number(l.thing);
+                let place = to_meters(l.pos);
+                varray![
+                    l.id as i64,
+                    model,
+                    place,
+                    l.vel.length(),
+                    l.by as i64,
+                    l.resting
+                ]
+            })
+            .collect()
+    }
+
+    /// The model of the dropped gun you could take now, or -1.
+    #[func]
+    fn get_takeable(&self) -> i64 {
+        let found = self.now.within_reach(&self.client.level.world, YOU);
+        found.map_or(-1, |i| thing_number(self.now.loose[i].thing))
     }
 
     /// Flashes, blasts and portal grenades that just went off, as
@@ -1455,6 +1492,14 @@ fn portal_transform(portal: &Portal) -> Transform3D {
         to_godot(portal.normal),
     );
     Transform3D::new(basis, to_meters(portal.center))
+}
+
+/// The portal gun's model comes after all others.
+fn thing_number(thing: Thing) -> i64 {
+    match thing {
+        Thing::Gun(gun, _) => gun_number(Some(gun)),
+        Thing::PortalGun(_) => Gun::ALL.len() as i64,
+    }
 }
 
 fn gun_number(gun: Option<Gun>) -> i64 {

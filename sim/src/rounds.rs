@@ -285,6 +285,7 @@ impl Game {
         self.portals.fill([None; 2]);
         self.doomed.clear();
         self.flying.clear();
+        self.loose.clear();
         self.smokes.clear();
         self.gaps.clear();
         let mut places = [0; 2];

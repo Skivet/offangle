@@ -121,6 +121,16 @@ impl Weapon {
         }
     }
 
+    /// One that lay on the ground. Its last shot may have been a moment ago, so
+    /// dropping it doesn't make it ready any sooner.
+    pub(crate) fn found(gun: Gun, ammo: u32) -> Self {
+        Self {
+            ammo,
+            cooldown: shot_interval(&Tuning::default()) * gun.stats().interval,
+            ..Self::new(gun)
+        }
+    }
+
     /// Seconds until another shot is possible.
     pub(crate) fn wait(&self) -> f32 {
         self.cooldown.max(self.reload_left)

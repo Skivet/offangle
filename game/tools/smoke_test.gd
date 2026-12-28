@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -249,6 +249,78 @@ func _controller_plant() -> void:
 		await _seconds(0.1)
 	_check("until the bomb is down", player.get_round().bomb == "planted")
 	_pad(JOY_BUTTON_X, false)
+
+
+func _loose() -> void:
+	menu.play(player.start_practice)
+	player.teleport(Vector3(0, 1, 1000), 180.0, -10.0)
+	await _seconds(0.5)
+	var first: int = player.get_fighters()[0].gun
+	_tap(KEY_G)
+	await _seconds(0.1)
+	_check("G drops the gun in hand", player.get_loose().size() == 1 and player.get_fighters()[0].gun < 0)
+	await _save("loose_flying")
+	await _seconds(1.5)
+	var lying: Array = player.get_loose()[0]
+	_check("it comes to rest", lying[5] and lying[1] == first)
+	_tap(KEY_G)
+	await _seconds(0.1)
+	_check("the small pistol stays", player.get_loose().size() == 1)
+	_tap(KEY_4)
+	player.teleport(Vector3(0, 1, 1000), 90.0, -10.0)
+	await _seconds(0.4)
+	_tap(KEY_G)
+	await _seconds(0.1)
+	await _seconds(1.5)
+	_check("the portal gun goes too", player.get_loose().size() == 2)
+
+	# Look at the first from two steps away.
+	var spot: Vector3 = lying[2]
+	player.teleport(Vector3(spot.x, 0.0, spot.z - 1.6) / 0.0254 + Vector3.UP, 180.0, -44.0)
+	await _seconds(0.4)
+	_check("offers the gun you look at (%d)" % player.get_takeable(), player.get_takeable() == first)
+	await _save("loose_offer")
+	_tap(KEY_E)
+	await _seconds(0.1)
+	_check("E takes it", player.get_fighters()[0].gun == first and player.get_slot() == 0 and player.get_loose().size() == 1)
+
+	root.get_node("Pad").trusted = [7] as Array[int]
+	await _seconds(0.4)
+	_pad(105, true)
+	await _seconds(0.05)
+	_pad(105, false)
+	await _seconds(0.3)
+	await _pad_tap(JOY_BUTTON_DPAD_DOWN)
+	await _seconds(1.5)
+	player.teleport(player.get_loose()[-1][2] / 0.0254 * Vector3(1, 0, 1) + Vector3(0, 1, -60), 180.0, -44.0)
+	await _seconds(0.4)
+	await _pad_tap(JOY_BUTTON_X)
+	_check("on a controller, X takes it instead of reloading", player.get_fighters()[0].gun == first and player.get_reload_progress() < 0.0)
+	await _seconds(0.4)
+	await _pad_tap(JOY_BUTTON_X)
+	_check("and reloads again after that", player.get_reload_progress() >= 0.0)
+	root.get_node("Pad").trusted.clear()
+
+	# A round among bots: the dead leave their guns.
+	menu.play(player.start_rounds.bind(5, 4, false, true))
+	for i in 400:
+		await _seconds(0.1)
+		if player.get_loose().size() >= 4:
+			break
+	await _seconds(1.0)
+	var all := player.get_loose()
+	_check("the dead leave their guns (%d)" % all.size(), all.size() >= 4)
+	_check("each is drawn once", root.get_node("Main/LooseGuns").get_child_count() == all.size())
+	var place: Vector3 = all[0][2]
+	var eye := Camera3D.new()
+	root.add_child(eye)
+	eye.global_position = place + Vector3(1.6, 1.5, 1.6)
+	eye.look_at(place)
+	eye.current = true
+	await _seconds(0.2)
+	await _save("loose_dead")
+	eye.queue_free()
+	camera.current = true
 
 
 func _shooting() -> void:

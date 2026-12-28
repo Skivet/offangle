@@ -181,8 +181,17 @@ impl Client {
         self.act(Act::Skin(skin));
     }
 
-    pub fn drop_bomb(&mut self) {
-        self.act(Act::DropBomb);
+    /// Throws away the gun in hand, or the bomb if there is none.
+    pub fn drop_held(&mut self) {
+        self.act(Act::Drop);
+    }
+
+    /// Takes the gun you look at, unless there is a bomb to plant or defuse.
+    pub fn take(&mut self) {
+        let objective = self.level.objective.as_ref();
+        if self.game.work_needed(objective, YOU).is_none() {
+            self.act(Act::Take);
+        }
     }
 
     fn new(level: Level, game: Game, crew: Option<Crew>) -> Self {

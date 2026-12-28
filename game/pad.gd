@@ -188,9 +188,9 @@ func _press(code: int) -> void:
 		return
 	var actions: Array = Settings.pad_binds.keys().filter(func(a: String) -> bool: return Settings.pad_binds[a] == code)
 	if actions.size() > 1:
-		# One button reloads, and plants or defuses where that is possible.
-		var work := player.get_work()
-		var useful := work.y > 0.0
+		# One button reloads, and plants, defuses or takes a gun where that is
+		# possible.
+		var useful := player.get_work().y > 0.0 or player.get_takeable() >= 0
 		actions = actions.filter(func(a: String) -> bool: return (a == "use") == useful)
 	if actions.is_empty():
 		return

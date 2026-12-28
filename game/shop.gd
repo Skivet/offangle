@@ -134,7 +134,7 @@ func _fill() -> void:
 	purse.text = "You have %d points" % player.get_points() if costs else ""
 	marked = mini(marked, _offered() - 1)
 	var close := Settings.bind_name("buy")
-	note.text = "Press a number to buy, and again to return it.   %s closes this." % close if costs \
+	note.text = "Press a number to buy, and again to return it.   %s closes this, then %s throws your gun to a teammate." % [close, Settings.bind_name("drop_bomb")] if costs \
 			else "Press a number. You keep it until you pick another. The heavy pistol replaces the small one.   %s closes this." % close
 	if Pad.active:
 		note.text = "%s %s.   %s closes this." % [Settings.pad_name(JOY_BUTTON_A), "buys it, and again returns it" if costs else "picks it", Settings.pad_name(JOY_BUTTON_B)]
