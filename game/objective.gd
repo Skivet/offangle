@@ -12,6 +12,7 @@ var bomb: Node3D
 var lamp: StandardMaterial3D
 var beep_in := 0.0
 var was := ""
+var flew := false
 var phase := ""
 var lineups: Array[Dictionary] = []
 
@@ -103,6 +104,14 @@ func _update_bomb(delta: float) -> void:
 	if now.is_empty():
 		return
 	bomb.position = now.bomb_at
+	# Tumbles through the air, and lies flat on the ground.
+	if now.bomb_flies:
+		bomb.rotate_object_local(Vector3(1.0, 0.35, 0.0).normalized(), 7.0 * delta)
+	elif bomb.visible:
+		bomb.basis = Basis(Vector3.UP, bomb.rotation.y)
+	if flew and not now.bomb_flies and now.bomb == "dropped":
+		Sound.play_at("bounce", now.bomb_at, 0.0, 5.0, 0.55)
+	flew = now.bomb_flies
 	if now.phase != phase:
 		phase = now.phase
 		if phase == "live":
@@ -112,6 +121,11 @@ func _update_bomb(delta: float) -> void:
 			Sound.play(now.bomb, -6.0)
 		elif now.bomb == "exploded":
 			_explode(now.bomb_at)
+		elif now.bomb == "dropped" and was == "carried" and now.phase != "freeze":
+			bomb.basis = Basis()
+			Sound.play_at("throw", now.bomb_at, -4.0, 4.0, 0.8)
+		elif now.bomb == "carried" and was == "dropped":
+			Sound.play_at("mag_in", now.bomb_at + Vector3.UP, -2.0, 4.0, 0.7)
 		was = now.bomb
 		beep_in = 0.0
 	lamp.emission_energy_multiplier *= exp(-9.0 * delta)

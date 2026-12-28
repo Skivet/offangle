@@ -87,7 +87,7 @@ const ACTIONS := [
 	["slot_6", "Portal pair", [KEY_8]],
 	["buy", "Buy / pick a gun", [KEY_B]],
 	["use", "Plant, defuse, take a gun", [KEY_E]],
-	["drop_bomb", "Drop gun, or bomb with knife", [KEY_G]],
+	["drop_bomb", "Throw gun, hold for the bomb", [KEY_G]],
 	["call_a", "Tell team: go to A", [KEY_Z]],
 	["call_b", "Tell team: go to B", [KEY_X]],
 	["mark", "Mark for your team", [-MOUSE_BUTTON_MIDDLE]],

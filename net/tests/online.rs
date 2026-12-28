@@ -1072,11 +1072,7 @@ fn defenders_must_find_the_bomb() {
                 fighter.body.pos = far + Vec3::X * 60.0;
             }
         }
-        game.rounds.as_mut().unwrap().bomb = Bomb::Dropped {
-            pos,
-            by: 0,
-            at: game.time,
-        };
+        game.rounds.as_mut().unwrap().bomb = Bomb::let_go(0, pos, pos, Vec3::ZERO, game.time);
     };
     for _ in 0..100 {
         drop(&mut net);

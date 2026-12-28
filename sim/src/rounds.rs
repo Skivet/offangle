@@ -1,9 +1,10 @@
 //! Bomb rounds: attackers plant, defenders stop them. No respawns until the
 //! next round, and the sides swap at half time.
 
+use crate::World;
 use crate::arena::Level;
 use crate::depot::Objective;
-use crate::game::{Fighter, Game, hurt};
+use crate::game::{Game, hurt};
 use crate::grenade::{Kind, PORTAL_THROWS};
 use crate::gun::Gun;
 use crate::rifle::Weapon;
@@ -35,10 +36,15 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Bomb {
     Carried(usize),
+    /// Thrown or dropped, and in the air until it rests.
     Dropped {
         pos: Vec3,
+        vel: Vec3,
+        /// Where whoever let go of it stood.
+        from: Vec3,
         by: usize,
         at: f64,
+        rested_at: Option<f64>,
     },
     Planted {
         pos: Vec3,
@@ -160,7 +166,7 @@ impl Game {
         let time = self.time;
 
         if rounds.phase == Phase::Live || rounds.phase == Phase::After {
-            self.update_bomb(&mut rounds, objective);
+            self.update_bomb(&mut rounds, objective, &level.world);
         }
         if rounds.phase == Phase::Live
             && let Some((winner, reason)) = self.decide(&rounds)
@@ -186,18 +192,16 @@ impl Game {
         self.rounds = Some(rounds);
     }
 
-    fn update_bomb(&mut self, rounds: &mut Rounds, objective: &Objective) {
+    fn update_bomb(&mut self, rounds: &mut Rounds, objective: &Objective, world: &World) {
         let time = self.time;
         match rounds.bomb {
             Bomb::Carried(who) => {
                 let fighter = &self.fighters[who];
                 let pos = fighter.body.pos;
                 if !fighter.is_alive() {
-                    rounds.bomb = Bomb::Dropped {
-                        pos,
-                        by: who,
-                        at: time,
-                    };
+                    // It falls where they died, even out of a jump.
+                    let vel = fighter.body.vel * 0.5;
+                    rounds.bomb = Bomb::let_go(who, pos, pos + Vec3::Y * 30.0, vel, time);
                 } else if fighter.work >= PLANT_SECONDS
                     && let Some(site) = objective.sites.iter().position(|s| s.contains(pos))
                 {
@@ -209,16 +213,10 @@ impl Game {
                     self.fighters[who].earn(shop::PLANT);
                 }
             }
-            Bomb::Dropped { pos, by, at } => {
-                let can_take = |(i, f): &(usize, &Fighter)| {
-                    let near = f.body.pos.distance(pos) < 48.0;
-                    let let_go = *i == by && time < at + 1.5;
-                    f.is_alive() && f.team == Some(rounds.attackers) && near && !let_go
-                };
-                if let Some((who, _)) = self.fighters.iter().enumerate().find(can_take) {
-                    rounds.bomb = Bomb::Carried(who);
-                }
-            }
+            Bomb::Dropped { .. } => match self.bomb_taker(world, rounds.attackers, rounds.bomb) {
+                Some(who) => rounds.bomb = Bomb::Carried(who),
+                None => self.bring_back(world, objective, &mut rounds.bomb),
+            },
             Bomb::Planted { pos, at, .. } => {
                 if let Some(hero) = self.fighters.iter_mut().find(|f| f.work >= DEFUSE_SECONDS) {
                     hero.earn(shop::DEFUSE);

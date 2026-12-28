@@ -72,7 +72,7 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | Mouse back / forward | Blue / orange portal without switching |
 | Grenade: left / both / right click | Throw far / medium / soft, on release |
 | E | Plant or defuse, or take the gun you look at |
-| G | Throw your gun to a teammate. With the knife in hand: drop the bomb |
+| G | Throw your gun to a teammate. Hold: throw the bomb |
 | Z / X | Send your team to A / B |
 | Tab | Scoreboard |
 | T / V | Practice: back to the start / clear bullet marks |
@@ -89,7 +89,7 @@ hints on the screen follow whatever you used last. There is no aim assist.
 | A / B | Jump, or vault if you hold it / duck, until pressed again |
 | X | Reload. At a site or the bomb: hold to plant or defuse. Looking at a gun on the ground: take it |
 | Y, LB, RB | Last weapon, previous one, next one |
-| D-pad | Up: shop. Left / right: send your team to A / B. Down: drop your gun, or the bomb |
+| D-pad | Up: shop. Left / right: send your team to A / B. Down: throw your gun, or hold to throw the bomb |
 | View / Menu | Scoreboard / menu |
 
 Settings has the turning speed, dead zone and so on under Controller, and every
@@ -210,7 +210,12 @@ RX 5700 XT:
 - The dead drop everything but the small pistol and their grenades, with the
   bullets and portals that were left. You can swap your gun for one you look at.
   Whatever is on the ground when a round ends is gone.
-- With the knife or the small pistol in hand, the same key drops the bomb.
+- Whoever has the bomb throws it by holding the same key for a quarter of a
+  second, or at once with the knife, a grenade or the small pistol in hand. It
+  flies as far as a gun, bounces off walls and goes through portals. A teammate
+  catches it by touching it, enemies can't, and you can take it back after 1.5
+  seconds. Where only a boosted player gets, it stays for 3 seconds. After that,
+  or out of the map, it comes back to where you threw it from.
 - The heavy pistol takes the pistol's place. One shot to the head kills, and so do
   two to the body up to about 23 meters. It jumps a lot, so wait for it to settle.
 - The shotgun fires eight bullets in a fixed pattern, of which only the turn is
@@ -335,7 +340,8 @@ docker compose up -d --build
   - `client`: turns mouse and keys at any frame rate into ticks, and makes
     shots appear on the next frame.
   - `crew`: all bots of a game. `past`: where everyone was a moment ago.
-    `awareness`: what a player could see or hear. `loose`: dropped guns.
+    `awareness`: what a player could see or hear. `loose`: dropped guns. `bomb`: the
+    bomb on its way to someone.
     `duel`: who wins when two people shoot at once.
 - `net/`: the server, a player's connection to it, and what they send. Contains
   no sockets except in `socket`, so tests can simulate bad connections.

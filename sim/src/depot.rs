@@ -23,6 +23,8 @@ pub struct Objective {
     /// behind the defenders of a site; for defenders from one site to the
     /// other.
     pub links: Vec<[Lineup; 2]>,
+    /// Everywhere one person alone can get. Worked out by whoever runs a match.
+    pub reach: OnceLock<Vec<Vec3>>,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +100,7 @@ pub fn depot() -> Level {
             ]),
             lineups,
             links,
+            reach: OnceLock::new(),
         }),
     }
 }

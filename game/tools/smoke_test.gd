@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "bomb": _bomb, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -271,6 +271,42 @@ func _cover() -> void:
 			_check("and loses damage (%.0f)" % shots[0].damage, shots[0].damage > 10.0 and shots[0].damage < 30.0)
 			_check("it leaves two holes", shots[0].holes.size() == 4)
 	await _save("cover")
+
+
+## Throwing the bomb: a long press, and it can be fetched again.
+func _bomb() -> void:
+	# Alone in the team, you have it.
+	menu.play(player.start_rounds.bind(1, 4, false, false))
+	await _seconds(0.5)
+	while player.get_round().phase != "live":
+		await _seconds(0.1)
+	var site: Array = player.get_sites()[1]
+	var middle: Vector3 = (site[1] + site[2]) / 2.0 / 0.0254
+	player.teleport(Vector3(middle.x, 1, middle.z), 90.0, 8.0)
+	await _seconds(0.4)
+	var from: Vector3 = player.get_fighters()[0].position
+	_key(KEY_G, true)
+	await _seconds(0.12)
+	_check("a moment is not enough", player.get_round().bomb == "carried")
+	await _seconds(0.35)
+	var flying := player.get_round()
+	_check("holding G throws the bomb", flying.bomb == "dropped" and flying.bomb_flies)
+	await _save("bomb_thrown")
+	_key(KEY_G, false)
+	await _seconds(0.1)
+	_check("and leaves you the gun", player.get_fighters()[0].gun >= 0 and player.get_loose().is_empty())
+	await _seconds(2.0)
+	var lying := player.get_round()
+	var bomb: Node3D = root.get_node("Main/Objective").bomb
+	_check("it lies flat some way off (%.1f m)" % lying.bomb_at.distance_to(from), not lying.bomb_flies and lying.bomb_at.distance_to(from) > 2.0
+			and bomb.visible and bomb.basis.y.y > 0.99)
+	await _save("bomb_lying")
+	player.teleport(lying.bomb_at / 0.0254 + Vector3.UP, 0.0, 0.0)
+	await _seconds(0.3)
+	_check("walking over it picks it up", player.get_round().bomb == "carried")
+	_tap(KEY_G)
+	await _seconds(0.15)
+	_check("a short press throws the gun", player.get_fighters()[0].gun < 0 and player.get_round().bomb == "carried")
 
 
 ## Hurting a teammate: less than an enemy, with a warning and no hit marker.

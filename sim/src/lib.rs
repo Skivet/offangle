@@ -7,6 +7,7 @@
 pub mod arena;
 pub mod awareness;
 pub mod body;
+pub mod bomb;
 pub mod bot;
 pub mod client;
 pub mod crew;

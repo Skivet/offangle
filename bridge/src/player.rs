@@ -117,6 +117,7 @@ impl INode3D for Player {
         if what == Node3DNotification::WM_WINDOW_FOCUS_OUT {
             self.client.release_trigger();
             self.client.release_alternate();
+            self.client.cancel_drop();
         }
     }
 
@@ -130,7 +131,11 @@ impl INode3D for Player {
         }
         let captured = godot::classes::Input::singleton().get_mouse_mode() == MouseMode::CAPTURED;
         if self.paused || !captured {
+            self.client.cancel_drop();
             return;
+        }
+        if event.is_action_released("drop_bomb") {
+            self.client.release_drop();
         }
         let watching = self.now.rounds.is_some() && !self.now.fighters[YOU].is_alive();
         if watching && event.is_action_pressed("fire") {
@@ -161,7 +166,7 @@ impl INode3D for Player {
         {
             self.client.switch_to(SLOTS[i]);
         } else if event.is_action_pressed("drop_bomb") {
-            self.client.drop_held();
+            self.client.press_drop();
         } else if event.is_action_pressed("use") {
             self.client.take();
         } else if event.is_action_pressed("mark") {
@@ -457,6 +462,7 @@ impl Player {
     fn advance_online(&mut self, delta: f32) -> Option<(Game, Vec<Shot>, Vec<(usize, Hit)>)> {
         let mut online = self.online.take()?;
         let keys = if self.paused {
+            self.client.cancel_drop();
             Keys::default()
         } else {
             self.read_keys()
@@ -873,7 +879,8 @@ impl Player {
         let time = self.now.time;
         let (bomb, pos, carrier, left) = match rounds.bomb {
             Bomb::Carried(who) => ("carried", self.now.fighters[who].body.pos, who as i64, -1.0),
-            Bomb::Dropped { pos, .. } => ("dropped", pos, -1, -1.0),
+            // The bottom of it, like when it is planted.
+            Bomb::Dropped { pos, .. } => ("dropped", pos - sim::Vec3::Y * 2.0, -1, -1.0),
             Bomb::Planted { pos, at, .. } => ("planted", pos, -1, at + BOMB_SECONDS - time),
             Bomb::Defused { pos } => ("defused", pos, -1, -1.0),
             Bomb::Exploded { pos } => ("exploded", pos, -1, -1.0),
@@ -907,6 +914,7 @@ impl Player {
             "bomb_at" => to_meters(pos),
             "bomb_carrier" => carrier,
             "bomb_left" => left,
+            "bomb_flies" => matches!(rounds.bomb, Bomb::Dropped { rested_at: None, .. }),
             "plan" => &GString::from(&self.client.intel.plan),
         }
     }

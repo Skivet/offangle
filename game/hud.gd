@@ -346,7 +346,7 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 			elif work.y > 0.0 and work.x == 0.0:
 				tip = [["#line", "Hold |@use|to %s" % ("plant the bomb" if now.attacking else "defuse")]]
 			elif now.bomb_carrier == 0:
-				tip = [["#small", "You have the bomb"]]
+				tip = [["#small", "You have the bomb   |@drop_bomb|hold to throw it"]]
 			if you.alive and work.y == 0.0:
 				tip = _offer_gun(tip)
 		"after", "over":

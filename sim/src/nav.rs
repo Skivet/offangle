@@ -214,6 +214,22 @@ impl Nav {
         false
     }
 
+    /// Every spot someone alone gets to from here, climbing included.
+    pub fn reachable(&self, from: Vec3) -> Vec<Vec3> {
+        let mut seen = vec![false; self.nodes.len()];
+        let mut open = vec![self.nearest(from)];
+        seen[open[0]] = true;
+        while let Some(node) = open.pop() {
+            for &(next, _) in self.links[node].iter().chain(&self.leaps[node]) {
+                if !std::mem::replace(&mut seen[next], true) {
+                    open.push(next);
+                }
+            }
+        }
+        let nodes = self.nodes.iter().zip(seen);
+        nodes.filter_map(|(at, seen)| seen.then_some(*at)).collect()
+    }
+
     /// How many ways over ledges there are.
     pub fn leaps(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
         let from = self.leaps.iter().enumerate();

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 /// More than everyone in a round can lose. The oldest disappear first.
 const MOST: usize = 30;
-const THROW_SPEED: f32 = 220.0;
+pub(crate) const THROW_SPEED: f32 = 220.0;
 /// Guns hardly bounce.
 const BOUNCE: f32 = 0.3;
 /// How close you have to walk to pick something up without doing anything.
@@ -63,24 +63,39 @@ pub struct Loose {
 impl Loose {
     /// Moves on to `now`, by no more than `dt`.
     pub(crate) fn advance(&mut self, space: Space, now: f64, dt: f32) {
-        let mut left = dt.min((now - self.at) as f32);
-        for _ in 0..4 {
-            if self.resting || left <= 0.0 {
-                return;
-            }
-            let Some(normal) = glide(space, &mut self.pos, &mut self.vel, &mut left) else {
-                continue;
-            };
-            self.vel = (self.vel - normal * 2.0 * self.vel.dot(normal)) * BOUNCE;
-            self.resting = normal.y > 0.7 && self.vel.length() < 45.0;
+        let left = dt.min((now - self.at) as f32);
+        self.resting = self.resting || fall(space, &mut self.pos, &mut self.vel, left);
+    }
+}
+
+/// Lets something heavy fly, bounce a little and come to rest. Returns whether
+/// it has.
+pub(crate) fn fall(space: Space, pos: &mut Vec3, vel: &mut Vec3, mut left: f32) -> bool {
+    for _ in 0..4 {
+        if left <= 0.0 {
+            return false;
+        }
+        let Some(normal) = glide(space, pos, vel, &mut left) else {
+            continue;
+        };
+        *vel = (*vel - normal * 2.0 * vel.dot(normal)) * BOUNCE;
+        if normal.y > 0.7 && vel.length() < 45.0 {
+            return true;
         }
     }
+    false
+}
+
+/// Where something leaves the hand.
+pub(crate) fn hand(world: &World, eye: Vec3, aim: Aim) -> Vec3 {
+    let hand = eye + aim.dir() * 16.0 - Vec3::Y * 10.0;
+    world.trace(eye, hand, HULL).end
 }
 
 impl Fighter {
     /// What is in this slot, if it can be dropped. The small pistol always
     /// stays with you.
-    fn droppable(&self, slot: Slot) -> Option<Thing> {
+    pub(crate) fn droppable(&self, slot: Slot) -> Option<Thing> {
         match slot {
             Slot::Main => self.main.as_ref().map(|w| Thing::Gun(w.gun, w.ammo)),
             Slot::Pistol if self.pistol.gun != Gun::Pistol => {
@@ -186,10 +201,8 @@ impl Game {
         }
         fighter.slot = fighter.best_slot();
         fighter.ready_at = time + DRAW_SECONDS;
-        let (eye, dir) = (body.eye(), aim.dir());
-        let hand = eye + dir * 16.0 - Vec3::Y * 10.0;
-        let from = world.trace(eye, hand, HULL).end;
-        let vel = dir * THROW_SPEED + Vec3::Y * 60.0 + body.vel;
+        let from = hand(world, body.eye(), aim);
+        let vel = aim.dir() * THROW_SPEED + Vec3::Y * 60.0 + body.vel;
         self.put_down(thing, who, time, from, vel);
         true
     }

@@ -10,6 +10,7 @@ use crate::loose::Loose;
 use crate::mark::{MARK_SECONDS, Mark};
 use crate::mates;
 use crate::movement::{self, STAND_EYE, STAND_HEIGHT, State};
+use crate::nav::Nav;
 use crate::past::{MAX_REWIND, Past};
 use crate::portal::{self, Leg, Pair, Space, Wood};
 use crate::random;
@@ -111,6 +112,8 @@ pub enum Act {
     /// Throws the gun in hand to a teammate, or drops the bomb when there is no
     /// gun in hand.
     Drop,
+    /// Throws the bomb, whatever is in hand.
+    ThrowBomb,
     /// Takes the gun on the ground that they look at.
     Take,
     /// Uses the knife in hand.
@@ -182,6 +185,7 @@ impl Input {
                 Act::Skin(skin) => skin < MAX_SKINS,
                 Act::Switch(_)
                 | Act::Drop
+                | Act::ThrowBomb
                 | Act::Take
                 | Act::Swing(_)
                 | Act::ChangeTeam(_)
@@ -592,6 +596,11 @@ impl Game {
             fighter.team = Some(i / team_size);
         }
         game.rounds = Some(Rounds::new(first_to, competitive));
+        if let Some(objective) = &level.objective {
+            let start = objective.sites[0].plant;
+            let reach = || Nav::build(level).reachable(start);
+            objective.reach.get_or_init(reach);
+        }
         game.update_rounds(level);
         game
     }
@@ -1002,7 +1011,7 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
             input.reload = false;
             input
                 .presses
-                .retain(|p| !matches!(p.act, Act::Drop | Act::Take));
+                .retain(|p| !matches!(p.act, Act::Drop | Act::ThrowBomb | Act::Take));
         }
         if frozen || fighter.work > 0.0 {
             input.movement = movement::Input {
@@ -1022,6 +1031,7 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
                         | Act::Mark
                         | Act::Shop(_)
                         | Act::Drop
+                        | Act::ThrowBomb
                         | Act::Take
                 )
             });
@@ -1170,6 +1180,9 @@ pub fn step_with(
     for loose in &mut next.loose {
         loose.advance(space, next.time, dt);
     }
+    if let Some(rounds) = &mut next.rounds {
+        rounds.bomb.advance(space, next.time, dt);
+    }
     for target in &mut next.targets {
         target.update(next.time);
     }
@@ -1259,20 +1272,11 @@ fn act(
         Act::Mark => next.mark(world, who, body.eye(), aim, time),
         Act::Shop(item) => next.shop(who, item),
         Act::Drop => {
-            let busy = next.fighters[who].work > 0.0;
-            if !next.drop_held(world, who, &body, aim, time)
-                && !busy
-                && let Some(rounds) = &mut next.rounds
-                && rounds.phase != Phase::Freeze
-                && rounds.bomb == Bomb::Carried(who)
-            {
-                rounds.bomb = Bomb::Dropped {
-                    pos: body.pos,
-                    by: who,
-                    at: time,
-                };
+            if !next.drop_held(world, who, &body, aim, time) {
+                next.throw_bomb(world, who, &body, aim, time);
             }
         }
+        Act::ThrowBomb => next.throw_bomb(world, who, &body, aim, time),
         Act::Take => {
             if let Some(index) = next.takeable(world, who, body.eye(), aim) {
                 next.take(index, who, body.pos, time, true);
@@ -1465,6 +1469,11 @@ fn open_portal(
         // Guns lying there fall in.
         for loose in &mut game.loose {
             loose.resting &= loose.pos.distance(portal.center) > portal::HALF_HEIGHT * 1.5;
+        }
+        let now = game.time;
+        if let Some(rounds) = &mut game.rounds {
+            let radius = portal::HALF_HEIGHT * 1.5;
+            rounds.bomb.wake(portal.center, radius, now);
         }
     } else {
         game.portals[who][end] = before;

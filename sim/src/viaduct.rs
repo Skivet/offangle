@@ -43,6 +43,7 @@ pub fn viaduct() -> Level {
             ]),
             lineups,
             links: halves.chunks(2).map(|two| [two[0], two[1]]).collect(),
+            reach: Default::default(),
         }),
     }
 }

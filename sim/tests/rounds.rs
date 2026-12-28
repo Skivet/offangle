@@ -299,8 +299,11 @@ fn the_bomb_can_be_dropped_and_picked_up() {
         game.rounds.as_ref().unwrap().bomb,
         Bomb::Dropped { .. }
     ));
-    let place = game.fighters[who].body;
-    game.fighters[1 - who].body = place;
+    run(&level, &mut game, &inputs, 2.0);
+    let Bomb::Dropped { pos, .. } = game.rounds.as_ref().unwrap().bomb else {
+        panic!()
+    };
+    game.fighters[1 - who].body = State::at(pos);
     run(&level, &mut game, &inputs, 0.1);
     assert_eq!(game.rounds.as_ref().unwrap().bomb, Bomb::Carried(1 - who));
 }

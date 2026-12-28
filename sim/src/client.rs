@@ -26,6 +26,9 @@ const MAX_PITCH: f32 = 89.0;
 /// After a long hitch, slow down rather than simulate a burst of ticks.
 const MAX_FRAME_TIME: f32 = 0.1;
 
+/// Holding the drop key this long throws the bomb instead of the gun.
+const HOLD_SECONDS: f32 = 0.25;
+
 /// Movement keys as they are right now.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Keys {
@@ -64,6 +67,8 @@ pub struct Client {
     /// The buttons holding back a grenade: throw and drop.
     pin: [bool; 2],
     pin_strength: f32,
+    /// How long the drop key is down, while that could still mean two things.
+    dropping: Option<f32>,
     /// Your shots in the unfinished tick, as of the last frame.
     shots_ahead: u32,
     /// Shots of this tick are on screen.
@@ -188,6 +193,28 @@ impl Client {
         self.act(Act::Drop);
     }
 
+    /// With a gun in hand and the bomb on your back, a short press throws the
+    /// gun and a long one the bomb. Otherwise there is nothing to wait for.
+    pub fn press_drop(&mut self) {
+        let you = &self.game.fighters[YOU];
+        if self.game.carries_bomb(YOU) && you.droppable(you.slot).is_some() {
+            self.dropping = Some(0.0);
+        } else {
+            self.drop_held();
+        }
+    }
+
+    pub fn release_drop(&mut self) {
+        if self.dropping.take().is_some() {
+            self.drop_held();
+        }
+    }
+
+    /// Forgets about a key that is down, because a menu opened.
+    pub fn cancel_drop(&mut self) {
+        self.dropping = None;
+    }
+
     /// Takes the gun you look at, unless there is a bomb to plant or defuse.
     pub fn take(&mut self) {
         let objective = self.level.objective.as_ref();
@@ -213,6 +240,7 @@ impl Client {
             last_slot: Slot::Main,
             pin: [false; 2],
             pin_strength: 1.0,
+            dropping: None,
             shots_ahead: 0,
             shown: false,
             next_shot: vec![0; game.fighters.len()],
@@ -367,6 +395,13 @@ impl Client {
     pub fn advance(&mut self, delta: f32, keys: Keys) -> (Game, Vec<Shot>) {
         if self.game.is_over() && self.online.is_none() {
             return (self.game.clone(), Vec::new());
+        }
+        if let Some(held) = &mut self.dropping {
+            *held += delta;
+            if *held >= HOLD_SECONDS {
+                self.dropping = None;
+                self.act(Act::ThrowBomb);
+            }
         }
         self.leftover += delta.min(MAX_FRAME_TIME);
         if self.aims.len() >= MAX_AIMS {
