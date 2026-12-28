@@ -26,6 +26,8 @@ pub enum FromPlayer {
     Hello {
         version: u64,
         ticket: u64,
+        /// Shows that the player knows the password without telling it.
+        proof: [u8; 32],
         name: String,
     },
     Play {
@@ -62,13 +64,16 @@ pub enum FromServer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {
     Full,
+    WrongPassword,
+    /// Too many wrong passwords; try again in a minute.
+    Locked,
     OtherVersion,
     /// The server closed or the player was gone for too long.
     Closed,
 }
 
 /// The game from a player's own point of view: they are fighter 0 of team 0.
-/// It includes enemies they can't see, so a modified game could show those.
+/// Enemies they can't see or hear are left out.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     /// Which match this is; a new one may be on another map.
@@ -92,6 +97,17 @@ pub struct PlayerInfo {
     pub bot: bool,
     /// Round trip in milliseconds.
     pub ping: u16,
+}
+
+/// Depends on the ticket, so an overheard proof is useless to others.
+pub fn proof(password: &str, ticket: u64) -> [u8; 32] {
+    let message = [
+        &b"offangle"[..],
+        &ticket.to_le_bytes(),
+        &version().to_le_bytes(),
+    ]
+    .concat();
+    hmac_sha256::HMAC::mac(message, password.as_bytes())
 }
 
 pub fn pack<T: Serialize>(message: &T) -> Vec<u8> {

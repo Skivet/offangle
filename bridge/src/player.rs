@@ -8,6 +8,7 @@ use godot::classes::{Camera3D, INode3D, Image, InputEvent, InputEventMouseMotion
 use godot::prelude::*;
 use net::protocol::Refusal;
 use net::{DEFAULT_PORT, Mode, Settings, Status};
+use sim::awareness::HEAR_STEPS;
 use sim::game::{Hit, Slot, Victim, YOU};
 use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
 use sim::portal::Portal;
@@ -250,20 +251,31 @@ impl Player {
 
     /// Starts connecting; `get_connection` tells how it goes.
     #[func]
-    fn join(&mut self, address: GString, name: GString) {
+    fn join(&mut self, address: GString, name: GString, password: GString) {
         self.online = None;
         self.trouble.clear();
         if self.own_tuning.is_none() {
             self.own_tuning = Some((self.client.tuning.clone(), self.client.bot_skill.clone()));
         }
-        self.online = Some(Online::join(&address.to_string(), &name.to_string()));
+        self.online = Some(Online::join(
+            &address.to_string(),
+            &name.to_string(),
+            &password.to_string(),
+        ));
     }
 
     /// Opens a server on this computer. Returns what went wrong, or nothing.
     /// Join it at `127.0.0.1`. A `size` is the players per team in rounds and
     /// all fighters in a deathmatch; a `goal` is rounds or minutes.
     #[func]
-    fn host(&mut self, rounds: bool, size: u32, goal: u32, difficulty: u32) -> GString {
+    fn host(
+        &mut self,
+        rounds: bool,
+        size: u32,
+        goal: u32,
+        difficulty: u32,
+        password: GString,
+    ) -> GString {
         self.leave();
         let mode = if rounds {
             Mode::Rounds {
@@ -276,10 +288,14 @@ impl Player {
                 minutes: goal.max(1) as f64,
             }
         };
-        let bots = skill(difficulty);
+        let settings = Settings {
+            mode,
+            bots: skill(difficulty),
+            password: password.to_string(),
+        };
         let seed = godot::classes::Time::singleton().get_ticks_usec();
         let address = format!("{}:{DEFAULT_PORT}", self.host_address);
-        match Host::start(Settings { mode, bots }, &address, seed) {
+        match Host::start(settings, &address, seed) {
             Ok(host) => {
                 self.host = Some(host);
                 GString::new()
@@ -337,6 +353,10 @@ impl Player {
             (Err(error), _) => format!("Can't reach the server: {error}"),
             (_, Status::Lost) if online.is_open() => "The server doesn't answer".into(),
             (_, Status::Lost) => "Can't find the server".into(),
+            (_, Status::Refused(Refusal::WrongPassword)) => "Wrong password".into(),
+            (_, Status::Refused(Refusal::Locked)) => {
+                "Too many wrong passwords. Try again in a minute".into()
+            }
             (_, Status::Refused(Refusal::Full)) => "The server is full".into(),
             (_, Status::Refused(Refusal::OtherVersion)) => {
                 "The server runs another version of the game".into()
@@ -428,6 +448,7 @@ impl Player {
                     "bot" => player.map_or(i != YOU, |p| p.bot),
                     "ping" => player.map_or(0, |p| p.ping as i64),
                     "alive" => f.is_alive(),
+                    "hidden" => f.hidden,
                     "friend" => friend,
                     "killer" => f.last_hurt.map_or(-1, |h| h.by as i64),
                     "seen_ago" => sighting.map_or(-1.0, |(_, at)| time - at),
@@ -804,6 +825,12 @@ impl Player {
     #[func]
     fn get_target_position(&self, index: u32) -> Vector3 {
         to_meters(self.now.targets[index as usize].pos(self.now.time))
+    }
+
+    /// How far running can be heard, in meters.
+    #[func]
+    fn get_step_range() -> f32 {
+        HEAR_STEPS * METERS_PER_UNIT
     }
 
     /// The hittable body boxes, as `[center, size]` in meters from the feet.

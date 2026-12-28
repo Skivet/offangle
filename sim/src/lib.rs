@@ -5,6 +5,7 @@
 //! Y is up and a yaw of zero faces -Z.
 
 pub mod arena;
+pub mod awareness;
 pub mod body;
 pub mod bot;
 pub mod client;

@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 /// The most a single tick of input may contain.
 pub const MAX_PRESSES: usize = 16;
 pub const MAX_AIMS: usize = 48;
+/// Where fighters are who are hidden.
+const NOWHERE: Vec3 = Vec3::new(0.0, -20_000.0, 0.0);
 const MAX_RANGE: f32 = 8192.0;
 pub const RESPAWN_SECONDS: f64 = 2.0;
 /// New arrivals can't be hurt for this long, or until they fire.
@@ -220,6 +222,8 @@ pub struct Fighter {
     pub blind_since: f64,
     /// Seconds spent planting or defusing without a break.
     pub work: f32,
+    /// Online: out of sight, so the server doesn't say where they are.
+    pub hidden: bool,
     pub(crate) protected_until: f64,
     ready_at: f64,
     portal_ready_at: f64,
@@ -246,6 +250,7 @@ impl Fighter {
             portal_shot: None,
             blind_until: 0.0,
             blind_since: 0.0,
+            hidden: false,
             protected_until: 0.0,
             ready_at: 0.0,
             portal_ready_at: 0.0,
@@ -254,6 +259,40 @@ impl Fighter {
 
     pub fn is_alive(&self) -> bool {
         self.health > 0.0
+    }
+
+    /// Removes what an enemy may not know: health, ammo and grenades, and with
+    /// `hidden` everything but the score and whether they live.
+    pub fn conceal(&mut self, hidden: bool) {
+        let health = if self.is_alive() { HEALTH } else { 0.0 };
+        let last_hurt = self.last_hurt.map(|hurt| Hurt {
+            from: Vec3::ZERO,
+            ..hurt
+        });
+        let known = self.clone();
+        *self = Self {
+            team: known.team,
+            health,
+            last_hurt,
+            kills: known.kills,
+            deaths: known.deaths,
+            respawn_at: known.respawn_at,
+            arrivals: known.arrivals,
+            hidden,
+            ..Self::new(0)
+        };
+        if hidden {
+            self.body.pos = NOWHERE;
+        } else {
+            self.body = known.body;
+            self.aim = known.aim;
+            self.slot = known.slot;
+            self.last_shot_at = known.last_shot_at;
+            self.portal_shots = known.portal_shots;
+            self.portal_shot = known.portal_shot;
+            self.work = known.work;
+            self.protected_until = known.protected_until;
+        }
     }
 
     /// Too dazzled to make anything out.

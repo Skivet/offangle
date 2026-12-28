@@ -6,10 +6,10 @@ mod arena_mesh;
 mod online;
 mod player;
 
-struct ArcadeShooter;
+struct Offangle;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for ArcadeShooter {}
+unsafe impl ExtensionLibrary for Offangle {}
 
 /// Source units to Godot meters.
 const METERS_PER_UNIT: f32 = 0.0254;

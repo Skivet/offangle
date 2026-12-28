@@ -17,6 +17,9 @@ Usage: server [options]
   --minutes N                length of a deathmatch (10)
   --bots easy|normal|hard    skill of the bots, who fill empty places (normal)
   --listen ADDRESS:PORT      where to listen (0.0.0.0:27128)
+
+Players need the password in the environment variable OFFANGLE_PASSWORD. Without
+one, everyone who can reach the server may join.
 ";
 
 struct Options {
@@ -65,7 +68,11 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, String>
         _ => return Err("--mode must be rounds or deathmatch".into()),
     };
     Ok(Options {
-        settings: Settings { mode, bots },
+        settings: Settings {
+            mode,
+            bots,
+            password: std::env::var("OFFANGLE_PASSWORD").unwrap_or_default(),
+        },
         listen,
     })
 }
@@ -87,9 +94,12 @@ fn main() {
     let seed = SystemTime::now().duration_since(UNIX_EPOCH);
     let seed = seed.map_or(1, |time| time.as_nanos() as u64);
     println!(
-        "Listening on {} for {:?}",
+        "Offangle server, listening on {} for {:?}",
         options.listen, options.settings.mode
     );
+    if options.settings.password.is_empty() {
+        println!("No password is set: everyone who can reach this may join");
+    }
     let mut server = Server::new(options.settings, seed);
     // Say goodbye to everyone when asked to stop.
     let stop = Arc::new(AtomicBool::new(false));

@@ -63,7 +63,7 @@ struct Net {
 
 fn person(index: usize, weather: Weather, fps: f64) -> Person {
     Person {
-        link: Link::new(&format!("P{index}")),
+        link: Link::new(&format!("P{index}"), ""),
         client: Client::practice(),
         address: SocketAddr::from(([10, 0, 0, index as u8 + 1], 5000)),
         screen: None,
@@ -80,7 +80,7 @@ impl Net {
     fn new(mode: Mode, people: Vec<Person>) -> Self {
         let bots = BotSkill::default();
         Self {
-            server: Server::new(Settings { mode, bots }, 5),
+            server: Server::new(open_to_all(mode, bots), 5),
             people,
             time: 0.0,
             next_tick: 0.0,
@@ -174,6 +174,15 @@ impl Net {
         list.iter()
             .position(|p| p.name == name)
             .expect("is playing")
+    }
+}
+
+fn open_to_all(mode: Mode, bots: BotSkill) -> Settings {
+    let password = String::new();
+    Settings {
+        mode,
+        bots,
+        password,
     }
 }
 
@@ -613,10 +622,11 @@ fn other_versions_are_turned_away() {
     use net::protocol::{FromPlayer, FromServer, HELLO_SIZE, pack, unpack, version};
     let mode = DUEL;
     let bots = BotSkill::default();
-    let mut server = Server::new(Settings { mode, bots }, 1);
+    let mut server = Server::new(open_to_all(mode, bots), 1);
     let mut hello = pack(&FromPlayer::Hello {
         version: version() ^ 1,
         ticket: 0,
+        proof: [0; 32],
         name: "Old".into(),
     });
     hello.resize(HELLO_SIZE, 0);
@@ -651,4 +661,178 @@ fn portal_grenades_work_online() {
             .iter()
             .any(|pair| pair[1].is_some_and(|p| p.center == there.center))
     );
+}
+
+#[test]
+fn only_the_right_password_opens_the_door() {
+    let mut people: Vec<Person> = (0..3).map(|i| person(i, GOOD, 100.0)).collect();
+    people[0].link = Link::new("Friend", "correct horse");
+    people[1].link = Link::new("Guesser", "wrong");
+    let mut net = Net::new(DUEL, people);
+    net.server = Server::new(
+        Settings {
+            password: "correct horse".into(),
+            ..open_to_all(DUEL, BotSkill::default())
+        },
+        1,
+    );
+    net.wait(1.0);
+    let status = |net: &Net, who: usize| net.people[who].link.status;
+    assert_eq!(status(&net, 0), Status::Playing);
+    assert_eq!(status(&net, 1), Status::Refused(Refusal::WrongPassword));
+    assert_eq!(status(&net, 2), Status::Refused(Refusal::WrongPassword));
+
+    // Guessing on locks this address out, even with the right one.
+    for i in 0..12 {
+        net.people[1].link = Link::new("Guesser", &format!("guess {i}"));
+        net.wait(0.2);
+    }
+    assert_eq!(status(&net, 1), Status::Refused(Refusal::Locked));
+    net.people[1].link = Link::new("Guesser", "correct horse");
+    net.wait(0.3);
+    assert_eq!(status(&net, 1), Status::Refused(Refusal::Locked));
+    // Nobody else suffers, and it passes.
+    net.people[2].link = Link::new("Other", "correct horse");
+    net.wait(0.5);
+    assert_eq!(status(&net, 2), Status::Playing);
+    net.people[2].link.leave();
+    net.wait(61.0);
+    net.people[1].link = Link::new("Guesser", "correct horse");
+    net.wait(0.5);
+    assert_eq!(status(&net, 1), Status::Playing);
+}
+
+/// The server keeps quiet about enemies out of sight, but nobody may pop up
+/// late when they come around a corner or a portal opens.
+#[test]
+fn unseen_enemies_stay_secret_but_never_pop_up() {
+    let rounds = Mode::Rounds {
+        team_size: 5,
+        first_to: 4,
+    };
+    let yard = Mode::Deathmatch {
+        fighters: 8,
+        minutes: 60.0,
+    };
+    for (name, mode, map, weather) in [
+        ("depot, good", rounds, sim::Map::Depot, GOOD),
+        ("depot, far", rounds, sim::Map::Depot, FAR),
+        ("yard, far", yard, sim::Map::Yard, FAR),
+    ] {
+        let world = map.load().world;
+        let mut net = Net::new(mode, vec![person(0, weather, 100.0)]);
+        net.wait(2.0);
+        let seat = net.seat_of(0);
+        let mut truth = sim::past::Past::new();
+        let mut rng = Rng::new(9);
+        let (mut keys, mut turn) = (Keys::default(), 0.0);
+        let (mut visible, mut late, mut hidden, mut total) = (0, 0, 0, 0);
+        let (mut portals, mut portals_at, mut placed) = (Vec::new(), 0.0, [(0, 0.0); 12]);
+        let mut causes = [0; 3];
+        let mut next_visit = net.time + 6.0;
+        let (mut streak, mut longest) = ([0u32; 12], 0);
+        let end = net.time + 60.0;
+        while net.time < end {
+            net.frame(|_, me| {
+                // Walk straight on, and somewhere else when blocked.
+                keys.forward = 1.0;
+                let speed = me
+                    .screen
+                    .as_ref()
+                    .map_or(0.0, |s| s.fighters[YOU].body.speed());
+                turn = if speed < 60.0 && rng.chance(0.2) || rng.chance(0.005) {
+                    rng.range(-180.0, 180.0)
+                } else {
+                    0.0
+                };
+                if rng.chance(0.002) {
+                    me.client.quick_portal(rng.index(2));
+                }
+                me.client.look(turn, 0.0);
+                keys
+            });
+            // Join someone every now and then, to be where things happen.
+            if net.time > next_visit {
+                next_visit = net.time + 3.0;
+                let living = net.server.game.fighters.iter().filter(|f| f.is_alive());
+                let places: Vec<Vec3> = living.map(|f| f.body.pos).collect();
+                let place = places[rng.index(places.len())];
+                net.server.game.fighters[seat].body = State::at(place);
+                placed[seat].1 = net.time;
+            }
+            // Survive, to see more.
+            net.server.game.fighters[seat].health = 100.0;
+            truth.record(&net.server.game);
+            let pairs = &net.people[0].screen.as_ref().unwrap().portals;
+            if *pairs != portals {
+                portals = pairs.clone();
+                portals_at = net.time;
+            }
+            for (who, fighter) in net.server.game.fighters.iter().enumerate() {
+                if placed[who].0 != fighter.arrivals {
+                    placed[who] = (fighter.arrivals, net.time);
+                }
+            }
+            let me = &net.people[0];
+            let screen = me.screen.as_ref().unwrap();
+            if !screen.fighters[YOU].is_alive() {
+                continue;
+            }
+            let eye = screen.fighters[YOU].body.eye();
+            let view = me.client.online.as_ref().unwrap().view;
+            for who in 0..screen.fighters.len() {
+                let real = sim::game::swapped(who, seat);
+                if !screen.are_enemies(YOU, who) || !net.server.game.fighters[real].is_alive() {
+                    continue;
+                }
+                let shown = &screen.fighters[who];
+                assert!(!shown.hidden || shown.body.pos.y < -10_000.0, "leaked");
+                assert!(shown.health == 100.0 || !shown.is_alive(), "leaked health");
+                let Some(there) = truth.at(real, view) else {
+                    continue;
+                };
+                let space = screen.space(&world);
+                let seen = [40.0, 66.0]
+                    .iter()
+                    .any(|h| space.sight(eye, there.pos + Vec3::Y * *h).is_some());
+                total += 1;
+                hidden += shown.hidden as u32;
+                visible += seen as u32;
+                let missing = seen && shown.hidden;
+                if missing {
+                    let fresh = net.time - portals_at < 0.4;
+                    let placed = net.time - placed[real].1.max(placed[seat].1) < 0.4;
+                    causes[if fresh {
+                        0
+                    } else if placed {
+                        1
+                    } else {
+                        2
+                    }] += 1;
+                }
+                late += missing as u32;
+                streak[who] = if missing { streak[who] + 1 } else { 0 };
+                longest = longest.max(streak[who]);
+            }
+        }
+        println!(
+            "{name}: {:.0}% of the time an enemy is hidden; in sight {visible} frames, {late} of them shown late, {} ms at most; causes: new portal {}, just placed {}, other {}",
+            hidden as f32 / total as f32 * 100.0,
+            longest * 10,
+            causes[0],
+            causes[1],
+            causes[2]
+        );
+        assert!(
+            hidden as f32 > total as f32 * 0.2,
+            "{name}: hides too little"
+        );
+        assert!(visible > 1000, "{name}: hardly saw anyone");
+        // Opening a portal, or being put somewhere new, shows more at once than
+        // anyone could know beforehand. Walking must not.
+        assert!(
+            causes[2] as f32 <= visible as f32 * 0.002,
+            "{name}: shown late"
+        );
+    }
 }

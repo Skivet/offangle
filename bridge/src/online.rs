@@ -17,12 +17,12 @@ pub struct Online {
 }
 
 impl Online {
-    pub fn join(address: &str, name: &str) -> Self {
+    pub fn join(address: &str, name: &str, password: &str) -> Self {
         let (sender, opening) = channel();
         let address = address.to_string();
         std::thread::spawn(move || sender.send(Line::open(&address)));
         Self {
-            link: Link::new(name),
+            link: Link::new(name, password),
             line: None,
             opening: Some(opening),
         }

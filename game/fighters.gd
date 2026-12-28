@@ -33,10 +33,16 @@ func _process(delta: float) -> void:
 
 func _update(body: Dictionary, now: Dictionary, index: int, delta: float) -> void:
 	var root: Node3D = body.root
+	if now.hidden:
+		root.hide()
+		body.fallen = 0.0 if now.alive else 1.0
+		return
+	var appeared := not root.visible
+	root.show()
 	var moved: float = Vector2(root.position.x - now.position.x, root.position.z - now.position.z).length()
 	root.position = now.position
 	# Coming out of a portal is a jump, not a long step.
-	if now.passages != body.passages:
+	if now.passages != body.passages or appeared:
 		body.passages = now.passages
 		moved = 0.0
 
@@ -92,6 +98,9 @@ func _on_hit(info: Dictionary) -> void:
 func _on_shot(info: Dictionary) -> void:
 	if info.shooter != 0 and info.shooter < bodies.size():
 		var body := bodies[info.shooter]
+		if not body.root.visible:
+			# Out of sight, but shots are heard from afar.
+			body.root.position = info.from + Vector3.DOWN * 1.6
 		body.shot_sound.pitch_scale = randf_range(0.95, 1.05)
 		body.shot_sound.play()
 		body.flash.show()
@@ -99,7 +108,9 @@ func _on_shot(info: Dictionary) -> void:
 
 
 ## Where a fighter's gun ends, for tracers.
-func muzzle(index: int) -> Vector3:
+func muzzle(index: int, from: Vector3) -> Vector3:
+	if not bodies[index].root.visible:
+		return from
 	return bodies[index].flash.global_position
 
 
@@ -154,6 +165,7 @@ func _build(index: int) -> Dictionary:
 
 	var shot_sound := _sound(upper, "shot", 0.0, 14.0, 6)
 	var step_sound := _sound(root, "step", -4.0, 5.0, 3)
+	step_sound.max_distance = Player.get_step_range()
 	add_child(root)
 	return {
 		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun,

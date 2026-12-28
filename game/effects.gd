@@ -65,7 +65,7 @@ func _on_shot(info: Dictionary) -> void:
 	for i in range(0, info.legs.size(), 2):
 		var start: Vector3 = info.legs[i]
 		if i == 0:
-			start = viewmodel.muzzle.global_position if yours else fighters.muzzle(info.shooter)
+			start = viewmodel.muzzle.global_position if yours else fighters.muzzle(info.shooter, info.from)
 		_fire_tracer(start, info.legs[i + 1])
 
 	if info.target >= 0 or info.fighter >= 0:

@@ -333,7 +333,7 @@ func _host() -> void:
 	menu._leave()
 	await _seconds(0.3)
 	_check("leaving goes back to practice", player.get_connection().state == "offline" and player.is_practice())
-	menu._join("127.0.0.1")
+	menu._join("127.0.0.1", "")
 	await _seconds(9.0)
 	var trouble: String = player.get_connection().trouble
 	_check("a closed server is reported (%s)" % trouble, not trouble.is_empty() and menu.root.visible)
@@ -346,7 +346,7 @@ func _join() -> void:
 		if argument.begins_with("address="):
 			address = argument.trim_prefix("address=")
 	root.get_node("Settings").values.name = "Joiner"
-	menu._join(address)
+	menu._join(address, OS.get_environment("OFFANGLE_PASSWORD"))
 	await _online_starts()
 	await _seconds(2.0)
 	var fastest := 0.0

@@ -1,7 +1,7 @@
-# arcade_shooter
+# Offangle
 
-A first-person arcade shooter with Counter-Strike-style gameplay, plus
-portals. Fluid gunplay and movement come before everything else.
+Shooter chess: Counter-Strike-style rounds with portals, thinking smoke and
+team plans. Fluid gunplay and movement come before everything else.
 
 ## Play
 
@@ -65,14 +65,14 @@ All keys can be changed under Settings.
 you play. A dedicated one runs without Godot:
 
 ```sh
-cargo run --release -p server -- --mode rounds --team-size 5 --bots normal
+OFFANGLE_PASSWORD=... cargo run --release -p server -- --mode rounds --team-size 5 --bots normal
 ```
 
 `--help` lists the options. It listens on UDP port 27128. `deploy/` has a
-container for it; `ARCADE_ADDRESS` is the address it listens on:
+container for it; `OFFANGLE_ADDRESS` is the address it listens on:
 
 ```sh
-ARCADE_ADDRESS=... docker compose -f deploy/compose.yaml up -d --build
+OFFANGLE_ADDRESS=... OFFANGLE_PASSWORD=... docker compose -f deploy/compose.yaml up -d --build
 ```
 
 - Players and server must be built from the same source, or they refuse each
@@ -83,9 +83,13 @@ ARCADE_ADDRESS=... docker compose -f deploy/compose.yaml up -d --build
 - Hits count where you saw the enemy, up to 0.3 seconds back. In return, you can
   be hit just after reaching cover.
 - Bots fill empty places and take over for people who leave.
-- Traffic is not encrypted, and the server tells every player where everyone is,
-  so a modified game could see through walls. Play with people you trust, over a
-  LAN or VPN.
+- The server only tells you where an enemy is if you could see or hear them now
+  or within a quarter of a second. Smoke doesn't count as cover for this, so a
+  modified game could still see through smoke. Right after a new portal opens,
+  enemies behind it appear one round trip later.
+- Set a password for a server that strangers can reach. It is never sent, only a
+  proof of knowing it. Eight wrong ones lock an address out for a minute. The
+  rest of the traffic is not encrypted.
 
 ## Layout
 
@@ -98,6 +102,7 @@ ARCADE_ADDRESS=... docker compose -f deploy/compose.yaml up -d --build
   - `client`: turns mouse and keys at any frame rate into ticks, and makes
     shots appear on the next frame.
   - `crew`: all bots of a game. `past`: where everyone was a moment ago.
+    `awareness`: what a player could see or hear.
 - `net/`: the server, a player's connection to it, and what they send. Contains
   no sockets except in `socket`, so tests can simulate bad connections.
 - `server/`: the dedicated server program.

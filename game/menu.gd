@@ -90,12 +90,12 @@ func _watch_connection() -> void:
 		resume()
 
 
-func _join(address: String) -> void:
+func _join(address: String, password: String) -> void:
 	connecting = true
 	online = false
 	in_game = false
 	var name: String = Settings.values.name
-	player.join(address, name)
+	player.join(address, name, password)
 	_fill_side()
 	var rows := _new_page("Connecting…", address)
 	rows.add_child(_button("Cancel", _leave))
@@ -130,7 +130,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _fill_side() -> void:
 	_clear(side)
 	var title := label(58)
-	title.text = "ARCADE\nSHOOTER"
+	title.text = "OFF\nANGLE"
 	title.add_theme_constant_override("line_spacing", -14)
 	side.add_child(title)
 	_space(side, 26)
@@ -184,10 +184,11 @@ func _show_online(trouble := "") -> void:
 		rows.add_child(text)
 	_text(rows, "Your name", "name", "Player", 16)
 	_text(rows, "Server address", "address", "name or number", 100)
+	_text(rows, "Password", "password", "if it has one", 64, true)
 	rows.add_child(_button("Join", func() -> void:
 		if Settings.values.address:
 			player.leave()
-			_join(Settings.values.address)
+			_join(Settings.values.address, Settings.values.password)
 		else:
 			_show_online("Enter the address of a server first."), true))
 	_space(rows, 18)
@@ -196,6 +197,7 @@ func _show_online(trouble := "") -> void:
 	rows.add_child(heading)
 	_choice(rows, "Mode", "host_mode", ["Bomb rounds", "Deathmatch"], [0, 1])
 	_choice(rows, "Bots", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
+	_text(rows, "Password", "host_password", "none: anyone can join", 64, true)
 	var note := label(17, Color(1, 1, 1, 0.65))
 	note.text = "Uses the sizes set under Bomb rounds and Deathmatch, and closes when you leave.\nFriends on your network join at: %s" % ", ".join(_own_addresses())
 	rows.add_child(note)
@@ -206,11 +208,11 @@ func _host() -> void:
 	var values: Dictionary = Settings.values
 	var rounds: bool = values.host_mode == 0
 	var trouble: String = player.host(rounds, values.team_size if rounds else values.bots + 1,
-			values.first_to if rounds else values.minutes, values.difficulty)
+			values.first_to if rounds else values.minutes, values.difficulty, values.host_password)
 	if trouble:
 		_show_online(trouble)
 	else:
-		_join("127.0.0.1")
+		_join("127.0.0.1", values.host_password)
 
 
 ## Where others can reach this computer, without its internal addresses.
@@ -380,12 +382,13 @@ func _number(parent: Node, title: String, key: String, low: float, high: float, 
 	row.add_child(entry)
 
 
-func _text(parent: Node, title: String, key: String, hint: String, longest: int) -> void:
+func _text(parent: Node, title: String, key: String, hint: String, longest: int, secret := false) -> void:
 	var row := _row(parent, title)
 	var entry := LineEdit.new()
 	entry.text = Settings.values[key]
 	entry.placeholder_text = hint
 	entry.max_length = longest
+	entry.secret = secret
 	entry.custom_minimum_size.x = 398
 	entry.text_changed.connect(func(text: String) -> void: Settings.put(key, text.strip_edges()))
 	row.add_child(entry)

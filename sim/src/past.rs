@@ -22,6 +22,7 @@ pub struct Sample {
     pub eye_height: f32,
     pub on_ground: bool,
     pub passages: u32,
+    pub hidden: bool,
     arrivals: u32,
 }
 
@@ -35,12 +36,14 @@ impl Sample {
             eye_height: body.eye_height,
             on_ground: body.on_ground,
             passages: body.passages,
+            hidden: fighter.hidden,
             arrivals: fighter.arrivals,
         }
     }
 
     fn towards(&self, next: &Self, share: f32) -> Self {
-        let jumped = self.passages != next.passages
+        let jumped = self.hidden != next.hidden
+            || self.passages != next.passages
             || self.arrivals != next.arrivals
             || self.pos.distance(next.pos) > JUMP;
         if jumped {

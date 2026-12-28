@@ -1,13 +1,15 @@
-# ARCADE_ADDRESS is the address of this machine that players reach, such as its
+# OFFANGLE_ADDRESS is the address of this machine that players reach, such as its
 # Tailscale address. There is no default, so it never opens up by accident.
 services:
-  arcade:
+  offangle:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
     command: ["--mode", "rounds", "--team-size", "5", "--first-to", "7"]
+    environment:
+      OFFANGLE_PASSWORD: "${OFFANGLE_PASSWORD:?set a password}"
     ports:
-      - "${ARCADE_ADDRESS:?set the address to listen on}:27128:27128/udp"
+      - "${OFFANGLE_ADDRESS:?set the address to listen on}:27128:27128/udp"
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

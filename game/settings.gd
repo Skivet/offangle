@@ -29,6 +29,8 @@ const DEFAULTS := {
 	"first_to": 7,
 	"name": "",
 	"address": "",
+	"password": "",
+	"host_password": "",
 	"host_mode": 0,
 }
 

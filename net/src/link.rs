@@ -64,6 +64,7 @@ struct Pieces {
 
 pub struct Link {
     name: String,
+    password: String,
     pub status: Status,
     ticket: u64,
     session: u64,
@@ -98,9 +99,10 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: &str, password: &str) -> Self {
         Self {
             name: clean_name(name),
+            password: password.into(),
             status: Status::Connecting,
             ticket: 0,
             session: 0,
@@ -145,6 +147,7 @@ impl Link {
         self.send(&FromPlayer::Hello {
             version: version(),
             ticket: self.ticket,
+            proof: proof(&self.password, self.ticket),
             name: self.name.clone(),
         });
     }
@@ -434,6 +437,7 @@ impl Link {
                 fighter.body.on_ground = seen.on_ground;
                 fighter.body.passages = seen.passages;
                 fighter.aim = seen.aim;
+                fighter.hidden = seen.hidden;
             }
         }
     }

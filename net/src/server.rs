@@ -6,9 +6,9 @@ use sim::crew::Crew;
 use sim::game::{Act, Input, Press, Trigger, step_with};
 use sim::past::Past;
 use sim::{BotSkill, Game, Level, Map, Shot, TICK, TICK_RATE, Tuning};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 /// Players who are silent for this long have left.
 const TIMEOUT: u32 = 8 * TICK_RATE;
@@ -34,11 +34,24 @@ pub enum Mode {
     Deathmatch { fighters: usize, minutes: f64 },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Settings {
     pub mode: Mode,
     pub bots: BotSkill,
+    /// Empty if everyone may join.
+    pub password: String,
 }
+
+/// Wrong passwords before an address must wait, and for how long.
+const MAX_FAILURES: u32 = 8;
+const LOCK_TICKS: u32 = 60 * TICK_RATE;
+/// Requests to join that are looked at per tick. A flood of them can keep
+/// others from joining, but never disturbs the game.
+const MAX_HELLOS: u32 = 32;
+/// Ticks between looks at who could notice whom.
+const LOOK_EVERY: u32 = 4;
+/// Enemies stay known for this long after they were last in sight.
+const KNOWN_TICKS: u32 = TICK_RATE / 2;
 
 struct Peer {
     address: SocketAddr,
@@ -60,6 +73,8 @@ struct Peer {
     ping: f32,
     heard: u32,
     packets: u32,
+    /// Until which tick each fighter is known to this player.
+    known_until: Vec<u32>,
 }
 
 pub struct Server {
@@ -79,6 +94,9 @@ pub struct Server {
     shots: VecDeque<(u32, Shot)>,
     secret: RandomState,
     sessions: u64,
+    hellos: u32,
+    /// Wrong passwords by address, and when they are forgotten.
+    failures: HashMap<IpAddr, (u32, u32)>,
     pub outgoing: Vec<(SocketAddr, Vec<u8>)>,
     /// What happened, for the console.
     pub news: Vec<String>,
@@ -122,6 +140,8 @@ impl Server {
             shots: VecDeque::new(),
             secret: RandomState::new(),
             sessions: 0,
+            hellos: 0,
+            failures: HashMap::new(),
             outgoing: Vec::new(),
             news: Vec::new(),
         };
@@ -151,10 +171,12 @@ impl Server {
             FromPlayer::Hello {
                 version,
                 ticket,
+                proof,
                 name,
             } => {
-                if bytes.len() >= HELLO_SIZE {
-                    self.greet(address, version, ticket, &name);
+                self.hellos += 1;
+                if bytes.len() >= HELLO_SIZE && self.hellos <= MAX_HELLOS {
+                    self.greet(address, version, ticket, proof, &name);
                 }
             }
             FromPlayer::Play {
@@ -183,7 +205,14 @@ impl Server {
         self.secret.hash_one((address, period)) | 1
     }
 
-    fn greet(&mut self, address: SocketAddr, version: u64, ticket: u64, name: &str) {
+    fn greet(
+        &mut self,
+        address: SocketAddr,
+        version: u64,
+        ticket: u64,
+        proof: [u8; 32],
+        name: &str,
+    ) {
         if version != crate::protocol::version() {
             return self.send(address, &FromServer::Refused(Refusal::OtherVersion));
         }
@@ -197,6 +226,9 @@ impl Server {
         if let Some(peer) = self.peers.iter().find(|p| p.address == address) {
             let session = peer.session;
             return self.send(address, &FromServer::Welcome { session });
+        }
+        if let Err(why) = self.check_password(address.ip(), ticket, proof) {
+            return self.send(address, &FromServer::Refused(why));
         }
         let Some(seat) = self.free_seat() else {
             return self.send(address, &FromServer::Refused(Refusal::Full));
@@ -223,8 +255,32 @@ impl Server {
             ping: 0.0,
             heard: self.tick,
             packets: 0,
+            known_until: vec![0; self.game.fighters.len()],
         });
         self.send(address, &FromServer::Welcome { session });
+    }
+
+    fn check_password(&mut self, ip: IpAddr, ticket: u64, proof: [u8; 32]) -> Result<(), Refusal> {
+        if self.settings.password.is_empty() {
+            return Ok(());
+        }
+        let tick = self.tick;
+        self.failures.retain(|_, (_, until)| *until > tick);
+        let failed = self.failures.get(&ip).map_or(0, |(count, _)| *count);
+        if failed >= MAX_FAILURES {
+            return Err(Refusal::Locked);
+        }
+        let right = crate::protocol::proof(&self.settings.password, ticket);
+        // Takes equally long however much of it is right.
+        let differences = right.iter().zip(&proof).fold(0, |d, (a, b)| d | (a ^ b));
+        if differences == 0 {
+            return Ok(());
+        }
+        self.failures.insert(ip, (failed + 1, tick + LOCK_TICKS));
+        if failed + 1 == MAX_FAILURES {
+            self.news.push(format!("{ip} is locked out for a minute"));
+        }
+        Err(Refusal::WrongPassword)
     }
 
     /// A bot's place in the team with the fewest people.
@@ -271,6 +327,7 @@ impl Server {
             self.drop_peer(index, "timed out");
         }
 
+        self.hellos = 0;
         let mut people = vec![Input::default(); self.game.fighters.len()];
         for peer in &mut self.peers {
             people[peer.seat] = peer.next_input(&self.game);
@@ -295,6 +352,9 @@ impl Server {
         self.shots.retain(|(tick, _)| *tick >= oldest);
 
         for index in 0..self.peers.len() {
+            if (self.tick + index as u32).is_multiple_of(LOOK_EVERY) {
+                self.look_around(index);
+            }
             self.send_snapshot(index);
         }
         self.tick += 1;
@@ -316,9 +376,43 @@ impl Server {
         for peer in &self.peers {
             self.crew.set_person(peer.seat, true);
         }
+        for peer in &mut self.peers {
+            peer.known_until.fill(0);
+        }
         self.think();
         self.news
             .push(format!("match {} started", self.match_number));
+    }
+
+    /// Finds out which enemies a player could notice.
+    fn look_around(&mut self, index: usize) {
+        let (game, world) = (&self.game, &self.level.world);
+        let seat = self.peers[index].seat;
+        let you = &game.fighters[seat];
+        // The dead look through the eyes of their teammates.
+        let eyes: Vec<usize> = (0..game.fighters.len())
+            .filter(|&i| i == seat || !you.is_alive() && !game.are_enemies(seat, i))
+            .filter(|&i| i == seat || game.fighters[i].is_alive())
+            .collect();
+        for other in 0..game.fighters.len() {
+            if game.are_enemies(seat, other)
+                && eyes.iter().any(|&eye| game.could_notice(world, eye, other))
+            {
+                self.peers[index].known_until[other] = self.tick + KNOWN_TICKS;
+            }
+        }
+    }
+
+    /// The game as a player may know it.
+    fn view_of(&self, peer: &Peer) -> Game {
+        let mut game = self.game.clone();
+        for other in 0..game.fighters.len() {
+            if self.game.are_enemies(peer.seat, other) {
+                let hidden = peer.known_until[other] <= self.tick;
+                game.fighters[other].conceal(hidden);
+            }
+        }
+        game.seen_by(peer.seat)
     }
 
     fn send_snapshot(&mut self, index: usize) {
@@ -333,7 +427,7 @@ impl Server {
             early: peer.early,
             players: self.player_list(seat),
             intel: self.crew.intel(seat, &self.level, &self.game).seen_by(seat),
-            game: self.game.seen_by(seat),
+            game: self.view_of(peer),
             shots: missed.map(|(tick, s)| (*tick, s.seen_by(seat))).collect(),
         };
         let bytes = pack(&snapshot);
