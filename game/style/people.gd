@@ -13,15 +13,15 @@ const MODELS := {
 const HAIR := preload("res://style/hair.gdshader")
 
 const LOOKS := [
-	{"name": "Warden", "cloth": Color(0.23, 0.26, 0.30), "plate": Color(0.60, 0.64, 0.71), "dark": Color(0.10, 0.11, 0.14), "gear": Color(0.27, 0.29, 0.33), "mark": Color(0.76, 0.66, 0.36)},
-	{"name": "Specter", "cloth": Color(0.36, 0.37, 0.44), "plate": Color(0.12, 0.12, 0.17), "dark": Color(0.08, 0.08, 0.11), "gear": Color(0.18, 0.18, 0.24),
+	{"name": "Warden", "cloth": Color(0.23, 0.26, 0.30), "plate": Color(0.60, 0.64, 0.71), "dark": Color(0.10, 0.11, 0.14), "gear": Color(0.27, 0.29, 0.33), "mark": Color(0.76, 0.66, 0.36), "trim": Color(0.76, 0.66, 0.36)},
+	{"name": "Specter", "cloth": Color(0.33, 0.34, 0.40), "plate": Color(0.15, 0.15, 0.20), "dark": Color(0.08, 0.08, 0.11), "gear": Color(0.18, 0.18, 0.24), "trim": Color(0.62, 0.64, 0.70),
 		"skin": Color(0.76, 0.56, 0.45), "hair": Color(0.50, 0.52, 0.54), "eyes": Color(0.86, 0.56, 0.20)},
-	{"name": "Vesper", "cloth": Color(0.80, 0.79, 0.83), "plate": Color(0.17, 0.19, 0.29), "dark": Color(0.09, 0.09, 0.13), "gear": Color(0.15, 0.15, 0.21),
+	{"name": "Vesper", "cloth": Color(0.80, 0.80, 0.83), "plate": Color(0.62, 0.64, 0.72), "dark": Color(0.08, 0.08, 0.11), "gear": Color(0.16, 0.165, 0.21), "trim": Color(0.80, 0.64, 0.36),
 		"skin": Color(0.88, 0.70, 0.61), "hair": Color(0.44, 0.19, 0.11), "eyes": Color(0.26, 0.64, 0.54)},
-	{"name": "Warden", "cloth": Color(0.33, 0.29, 0.26), "plate": Color(0.24, 0.25, 0.30), "dark": Color(0.09, 0.09, 0.11), "gear": Color(0.40, 0.37, 0.34), "mark": Color(0.76, 0.74, 0.68)},
-	{"name": "Specter", "cloth": Color(0.17, 0.18, 0.25), "plate": Color(0.55, 0.57, 0.66), "dark": Color(0.09, 0.09, 0.13), "gear": Color(0.24, 0.24, 0.31),
+	{"name": "Warden", "cloth": Color(0.33, 0.29, 0.26), "plate": Color(0.24, 0.25, 0.30), "dark": Color(0.09, 0.09, 0.11), "gear": Color(0.40, 0.37, 0.34), "mark": Color(0.76, 0.74, 0.68), "trim": Color(0.70, 0.52, 0.34)},
+	{"name": "Specter", "cloth": Color(0.33, 0.36, 0.33), "plate": Color(0.20, 0.22, 0.21), "dark": Color(0.09, 0.09, 0.11), "gear": Color(0.19, 0.19, 0.22), "trim": Color(0.66, 0.68, 0.70),
 		"skin": Color(0.48, 0.32, 0.25), "hair": Color(0.70, 0.68, 0.66), "eyes": Color(0.34, 0.64, 0.86)},
-	{"name": "Vesper", "cloth": Color(0.27, 0.23, 0.35), "plate": Color(0.62, 0.62, 0.70), "dark": Color(0.10, 0.09, 0.13), "gear": Color(0.20, 0.18, 0.25),
+	{"name": "Vesper", "cloth": Color(0.29, 0.28, 0.35), "plate": Color(0.62, 0.62, 0.70), "dark": Color(0.08, 0.08, 0.10), "gear": Color(0.36, 0.34, 0.36), "trim": Color(0.78, 0.60, 0.42),
 		"skin": Color(0.80, 0.60, 0.49), "hair": Color(0.13, 0.12, 0.14), "eyes": Color(0.56, 0.40, 0.72)},
 ]
 ## How far the knee is below the hip, as a share of the leg.
@@ -75,6 +75,8 @@ static func _materials(look: Dictionary, team: Color) -> Dictionary:
 	for part: String in ["cloth", "plate", "dark", "gear"]:
 		m[part] = Style.toon(look[part], team, 0.7 if part == "plate" else 0.15 if part == "gear" else 0.0)
 	m.metal = Style.toon(Color(0.44, 0.47, 0.55), team, 0.9)
+	m.trim = Style.toon(look.trim, team, 0.8)
+	m.trim.set_shader_parameter("edge_strength", 0.2)
 	m.team = Style.toon(team.lerp(Color(0.30, 0.30, 0.40), 0.22), team, 0.3)
 	m.light = Style.toon(team, team, 0.0, 1.2)
 	if look.has("mark"):

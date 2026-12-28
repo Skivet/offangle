@@ -17,6 +17,7 @@ import math
 import sys
 
 import bmesh
+from mathutils.bvhtree import BVHTree
 import bpy
 import numpy as np
 from mathutils import Matrix
@@ -79,6 +80,31 @@ def spline(points):
     return at
 
 
+# What gets soft shadows where things lie on top of each other.
+SHADED = {"cloth", "plate", "dark", "gear", "metal", "team", "trim", "mark"}
+
+
+def shadow(whole, corners, layer, reach=0.055, rays=18):
+    """Paints how much of its surroundings each point sees."""
+    whole.normal_update()
+    tree = BVHTree.FromBMesh(whole)
+    ways = []
+    for k in range(rays):
+        # Spread over a half sphere, more of them straight ahead.
+        up, turn = math.sqrt(1 - (k + 0.5) / rays), k * PI * (3 - math.sqrt(5))
+        ways.append((up, math.sqrt(1 - up * up) * math.cos(turn), math.sqrt(1 - up * up) * math.sin(turn)))
+    for corner in corners:
+        n = corner.normal
+        side = n.orthogonal().normalized()
+        other = n.cross(side)
+        start, hidden = corner.co + n * 0.0012, 0.0
+        for up, x, y in ways:
+            hit = tree.ray_cast(start, n * up + side * x + other * y, reach)
+            if hit[0] is not None:
+                hidden += 1 - hit[3] / reach
+        corner[layer] = (max(1 - 1.5 * hidden / rays, 0.15), 1.0, 1.0, 1.0)
+
+
 class Person:
     def __init__(self, name):
         self.name = name
@@ -114,13 +140,14 @@ class Person:
                     materials[name] = bpy.data.materials.new(name)
                 mesh.materials.append(materials[name])
             whole = bmesh.new()
-            painted = any(chunk[3] for chunk in chunks)
-            layer = whole.verts.layers.float_color.new("paint") if painted else None
+            layer = whole.verts.layers.float_color.new("paint")
+            plain = []
             for name, points, faces, paint, open_side, facets in chunks:
                 corners = [whole.verts.new((p[0], -p[2], p[1])) for p in points]
-                if painted:
-                    for corner, color in zip(corners, paint or [(1.0, 1.0, 1.0)] * len(corners)):
-                        corner[layer] = (*color, 1.0)
+                if not paint and name in SHADED:
+                    plain += corners
+                for corner, color in zip(corners, paint or [(1.0, 1.0, 1.0)] * len(corners)):
+                    corner[layer] = (*color, 1.0)
                 made = []
                 for face in faces:
                     kept = [corners[i] for i in dict.fromkeys(face)]
@@ -135,11 +162,11 @@ class Person:
                 if not open_side:
                     bmesh.ops.recalc_face_normals(whole, faces=made)
             bmesh.ops.triangulate(whole, faces=whole.faces[:])
+            shadow(whole, plain, layer)
             whole.to_mesh(mesh)
             whole.free()
-            if painted:
-                mesh.color_attributes.active_color_index = 0
-                mesh.color_attributes.render_color_index = 0
+            mesh.color_attributes.active_color_index = 0
+            mesh.color_attributes.render_color_index = 0
             mesh.set_sharp_from_angle(angle=math.radians(50))
             total += len(mesh.polygons)
             bpy.context.scene.collection.objects.link(bpy.data.objects.new(part, mesh))
@@ -240,9 +267,10 @@ def body(person, part, material, skin, rows=20, sides=28, dome=0.012, paint=None
     person.add(part, material, points, faces, [paint(p) for p in points] if paint else None)
 
 
-def sheet(person, part, material, skin, low, high, start=-PI, end=PI, lift=0.004, thick=0.006, rows=8, sides=40, tilt=None, soft=0.0015):
+def sheet(person, part, material, skin, low, high, start=-PI, end=PI, lift=0.004, thick=0.006, rows=8, sides=40, tilt=None, soft=0.0015, level=False):
     """Cloth, a strap or a shell over part of a surface. `lift` may depend on the
-    height and the angle, and `tilt` moves it up depending on the angle."""
+    height and the angle, and `tilt` moves it up depending on the angle. The
+    upper edge stays `level` if asked to."""
     raise_by = lift if callable(lift) else lambda t, a: lift
     shift = tilt or (lambda a: 0.0)
     whole = end - start > 2 * PI - 1e-6
@@ -254,12 +282,12 @@ def sheet(person, part, material, skin, low, high, start=-PI, end=PI, lift=0.004
     loops = []
     for share, less in rounded:
         t = low + (high - low) * share
-        loops.append([skin.at(t + shift(a), a, raise_by(t, a) - less) for a in angles])
+        loops.append([skin.at(t + shift(a) * (1 - share if level else 1), a, raise_by(t, a) - less) for a in angles])
     # The inside is hardly ever seen.
     inner = rounded[::-1] if rows < 4 else rounded[::-1][::3] + ([rounded[0]] if (len(rounded) - 1) % 3 else [])
     for share, _ in inner:
         t = low + (high - low) * share
-        loops.append([skin.at(t + shift(a), a, raise_by(t, a) - thick) for a in angles])
+        loops.append([skin.at(t + shift(a) * (1 - share if level else 1), a, raise_by(t, a) - thick) for a in angles])
     loops.append(loops[0])
     wide = len(angles)
     points = [p for loop in loops[:-1] for p in loop]
@@ -352,6 +380,22 @@ def strand(person, part, material, points, widths, out, flat=0.42, steps=14, sid
     person.add(part, material, made, faces)
 
 
+def ribbon(person, part, material, points, half, thick, steps=54):
+    """A flat strap along points on a body, facing away from its middle."""
+    path = spline(points)
+    rows = []
+    for k in range(steps + 1):
+        t = k / steps
+        here = path(t)
+        ahead = unit(path(min(t + 0.01, 1.0)) - path(max(t - 0.01, 0.0)))
+        away = unit(vec(here[0], max(here[1] - 1.36, 0.0) * 2.0, here[2]))
+        across = unit(np.cross(ahead, away))
+        away = unit(np.cross(across, ahead))
+        rows.append([here + across * half + away * thick, here - across * half + away * thick, here - across * half - away * thick, here + across * half - away * thick])
+    made, faces = grid(rows, True)
+    person.add(part, material, made, faces + [(0, 1, 2, 3), tuple(range(len(made) - 4, len(made)))])
+
+
 def loop_of(person, part, material, place, w, h, lift=0.006, thick=0.0028, at=(0, 0), corner=0.3):
     """The frame of a buckle, laid onto a surface."""
     outline = smooth_outline([(-w, -h), (w, -h), (w, h), (-w, h)], corner)
@@ -396,6 +440,33 @@ def pouch(person, part, material, place, w, h, deep, at=(0, 0), flap="dark"):
     plate(person, part, material, place, [(-w, -h), (w, -h), (w * 1.04, h), (-w * 1.04, h)], deep, 0.006, 0.18, at=at)
     plate(person, part, flap, place, [(-w * 1.1, h * 0.15), (0, -h * 0.05), (w * 1.1, h * 0.15), (w * 1.12, h * 1.12), (-w * 1.12, h * 1.12)], deep + 0.004, 0.003, 0.12, at=at)
     plate(person, part, "metal", place, [(-0.005, -0.004), (0.005, -0.004), (0.005, 0.004), (-0.005, 0.004)], deep + 0.007, 0.001, 0.3, at=(at[0], at[1] + h * 0.18))
+
+
+def hips(person, material="gear"):
+    seat = wrinkled([(0.775, 0.120, 0.070, 0.084, 0.90), (0.800, 0.168, 0.098, 0.112, 0.88), (0.835, 0.190, 0.108, 0.124, 0.85), (0.90, 0.182, 0.112, 0.126, 0.90), (0.975, 0.150, 0.104, 0.112)], folds([(0.84, 0.03, 3, 0)], 0.0020))
+    body(person, "Body", material, seat, 14, 44, 0.006)
+
+
+def joggers(person, name, side, material="gear", pockets=((-0.165, 0.044, 0.050), (-0.292, 0.040, 0.038)), low=True, pad="dark"):
+    """One leg of loose trousers, gathered into the boot. `pockets` sit on the
+    outside, one below the other: height, half width, half height."""
+    hip, shin = "Hip" + name, "Shin" + name
+    thigh = wrinkled([(-0.460, 0.062, 0.070, 0.066), (-0.40, 0.069, 0.078, 0.072), (-0.30, 0.076, 0.086, 0.082), (-0.16, 0.084, 0.094, 0.098), (-0.06, 0.087, 0.098, 0.110), (0.05, 0.078, 0.090, 0.100)],
+                     folds([(-0.41, 0.045, 3, side), (-0.30, 0.05, 2, 1), (-0.12, 0.06, 1, 1), (-0.02, 0.04, 2, 2)], 0.0040))
+    body(person, hip, material, thigh, 36, 32)
+    for h, w, tall in pockets:
+        pouch(person, hip, material, thigh.around(h, side * 1.35), w, tall, 0.026, flap="dark")
+    calf = wrinkled([(FOOT + 0.150, 0.047, 0.047, 0.050), (-0.290, 0.050, 0.050, 0.055), (-0.250, 0.056, 0.056, 0.062), (-0.17, 0.063, 0.060, 0.076), (-0.08, 0.063, 0.066, 0.070), (0.045, 0.060, 0.068, 0.062)],
+                    folds([(-0.250, 0.040, 4, side), (-0.18, 0.045, 3, 1), (-0.05, 0.05, 2, 0), (0.0, 0.035, 3, 2)], 0.0042))
+    body(person, shin, material, calf, 34, 30)
+    if low:
+        pouch(person, shin, material, calf.around(-0.150, side * 1.30), 0.034, 0.036, 0.020, flap="dark")
+    # A knee pad with a strip of the team's color. It ignores the folds below.
+    knee = Skin([(-0.17, 0.063, 0.060, 0.076), (-0.08, 0.063, 0.066, 0.070), (0.045, 0.060, 0.068, 0.062)]).around(-0.030, 0.0)
+    plate(person, shin, pad, knee, [(-0.034, -0.062), (0.034, -0.062), (0.046, -0.020), (0.046, 0.034), (0.030, 0.052), (-0.030, 0.052), (-0.046, 0.034), (-0.046, -0.020)], 0.026, 0.008, 0.16)
+    plate(person, shin, "team", knee, [(-0.028, 0.006), (0.028, 0.006), (0.028, 0.020), (-0.028, 0.020)], 0.0285, 0.002, 0.1, base=0.020)
+    sheet(person, shin, "dark", calf, -0.300, -0.282, lift=0.004, thick=0.008, rows=1, sides=30)
+    return thigh
 
 
 # Arms and hands.
@@ -863,41 +934,35 @@ def facets(person, part, material, rows):
 
 def warden():
     p = Person("warden")
-    torso = Skin([(0.81, 0.158, 0.106, 0.112, 0.9), (0.92, 0.156, 0.108, 0.108, 0.9), (1.04, 0.154, 0.108, 0.104, 0.9), (1.20, 0.172, 0.116, 0.112, 0.9), (1.33, 0.186, 0.118, 0.116, 0.9),
-                  (1.41, 0.170, 0.098, 0.104), (1.46, 0.105, 0.074, 0.084), (1.50, 0.074, 0.070, 0.076), (1.60, 0.068, 0.068, 0.072)])
-    body(p, "Body", "cloth", torso, 30, 40)
-    # The carrier: soft armor, and hard plates on it.
-    vest = Skin([(1.02, 0.166, 0.120, 0.120, 0.72), (1.10, 0.172, 0.128, 0.126, 0.72), (1.26, 0.182, 0.136, 0.130, 0.72), (1.36, 0.170, 0.130, 0.126, 0.74), (1.415, 0.130, 0.108, 0.112, 0.80)])
-    body(p, "Body", "gear", vest, 18, 40, 0.008)
-    chest = vest.around(1.29, 0.0)
+    torso = Skin([(0.90, 0.150, 0.104, 0.108, 0.9), (1.20, 0.160, 0.110, 0.108, 0.9), (1.36, 0.160, 0.104, 0.110), (1.41, 0.150, 0.092, 0.100), (1.46, 0.105, 0.074, 0.084), (1.50, 0.074, 0.070, 0.076), (1.60, 0.068, 0.068, 0.072)])
+    body(p, "Body", "dark", torso, 20, 40)
+    hips(p)
+    # A plain jacket, gathered at the hem.
+    coat = wrinkled([(0.890, 0.188, 0.120, 0.134), (0.940, 0.190, 0.128, 0.140), (0.985, 0.184, 0.128, 0.138), (1.080, 0.174, 0.124, 0.128), (1.250, 0.186, 0.136, 0.132), (1.340, 0.190, 0.130, 0.132), (1.395, 0.180, 0.112, 0.122), (1.440, 0.132, 0.092, 0.102), (1.475, 0.096, 0.082, 0.090)],
+                    folds([(0.990, 0.040, 3, 0.5), (1.030, 0.04, 2, 1.6)], 0.0040))
+    body(p, "Body", "cloth", coat, 36, 56, 0.002)
+    sheet(p, "Body", "cloth", coat, 0.890, 0.930, lift=0.003, thick=0.010, rows=3, sides=56, soft=0.003)
+    # The vest: one thick shell, with a single plate in front.
+    vest = Skin([(1.030, 0.180, 0.134, 0.138, 0.78), (1.090, 0.188, 0.144, 0.146, 0.76), (1.260, 0.196, 0.154, 0.150, 0.76), (1.350, 0.182, 0.146, 0.146, 0.78), (1.405, 0.140, 0.120, 0.128, 0.84)])
+    body(p, "Body", "dark", vest, 20, 44, 0.010)
+    chest = vest.around(1.270, 0.0)
+    plate(p, "Body", "plate", chest, [(-0.084, -0.066), (0.084, -0.066), (0.108, -0.030), (0.104, 0.044), (0.070, 0.082), (-0.070, 0.082), (-0.104, 0.044), (-0.108, -0.030)], 0.018, 0.008, 0.10)
+    plate(p, "Body", "team", chest, [(-0.076, 0.030), (-0.030, 0.030), (-0.030, 0.046), (-0.076, 0.046)], 0.0200, 0.001, 0.1, base=0.012)
+    for k in range(3):
+        plate(p, "Body", "dark", chest, [(0.040 + k * 0.016, 0.026), (0.048 + k * 0.016, 0.026), (0.056 + k * 0.016, 0.050), (0.048 + k * 0.016, 0.050)], 0.0195, 0.001, 0.05, base=0.012)
+    low = vest.around(1.115, 0.0)
     for side in SIDES:
-        plate(p, "Body", "plate", chest, [(0.005, -0.100), (0.070, -0.112), (0.122, -0.055), (0.120, 0.040), (0.078, 0.082), (0.030, 0.066), (0.005, 0.042)], 0.017, 0.006, 0.14, side)
-        plate(p, "Body", "dark", chest, [(0.040, -0.020), (0.095, 0.000), (0.095, 0.008), (0.040, -0.012)], 0.0185, 0.001, 0.1, side)
-        plate(p, "Body", "team", chest, [(0.088, 0.018), (0.112, 0.020), (0.110, 0.040), (0.092, 0.056)], 0.0190, 0.001, 0.1, side)
-        # Straps over the shoulders.
-        strand(p, "Body", "gear", [vec(side * 0.088, 1.355, -0.128), vec(side * 0.098, 1.425, -0.092), vec(side * 0.102, 1.452, -0.010), vec(side * 0.098, 1.425, 0.080), vec(side * 0.088, 1.340, 0.128)],
-               [0.023] * 3, lambda q: unit(vec(0, q[1] - 1.30, q[2])), 0.30, 16, 10, 0)
-        block(p, "Body", "metal", (0.038, 0.020, 0.012), (side * 0.092, 1.392, -0.116), (-0.55, 0, 0), 0.003)
-        # Plates on the sides.
-        plate(p, "Body", "plate", vest.around(1.16, side * PI / 2), [(-0.052, -0.066), (0.052, -0.066), (0.062, 0.030), (0.034, 0.060), (-0.034, 0.060), (-0.062, 0.030)], 0.012, 0.005)
-    low = vest.around(1.085, 0.0)
-    for i in range(3):
-        pouch(p, "Body", "gear", low, 0.033, 0.040, 0.030, ((i - 1) * 0.080, 0.0))
-    # Belt.
-    sheet(p, "Body", "dark", torso, 0.895, 0.942, lift=0.010, thick=0.014, rows=1, sides=48)
-    buckle(p, "Body", torso.around(0.918, 0.0), 0.026, 0.020, 0.014)
-    for a in (-1.15, 1.15, 2.2, -2.2):
-        pouch(p, "Body", "gear", torso.around(0.885, a), 0.030, 0.036, 0.036)
-    # The pack.
-    pack = Skin([(1.07, 0.098, 0.040, 0.034, 0.6), (1.12, 0.116, 0.050, 0.046, 0.6), (1.32, 0.112, 0.050, 0.046, 0.6), (1.385, 0.086, 0.040, 0.030, 0.6)], lambda t: vec(0, t, 0.158))
-    body(p, "Body", "plate", pack, 14, 36, 0.008)
-    back = pack.around(1.23, PI)
-    plate(p, "Body", "gear", back, [(-0.050, -0.105), (0.050, -0.105), (0.066, 0.040), (0.040, 0.100), (-0.040, 0.100), (-0.066, 0.040)], 0.010, 0.004)
-    for side in SIDES:
-        plate(p, "Body", "light", back, [(0.022, -0.070), (0.032, -0.070), (0.036, 0.050), (0.026, 0.050)], 0.013, 0.001, 0.2, side)
-    strand(p, "Body", "metal", [vec(0.092, 1.33, 0.176), vec(0.094, 1.40, 0.180), vec(0.096, 1.46, 0.184)], [0.010, 0.009, 0.007], vec(0, 0, 1), 1.0, 6, 10, 0)
-    # Its antenna is short, or it would show over cover.
-    strand(p, "Body", "dark", [vec(0.096, 1.44, 0.183), vec(0.097, 1.50, 0.186)], [0.0050, 0.0040], vec(0, 0, 1), 1.0, 3, 6, 0)
+        pouch(p, "Body", "gear", low, 0.050, 0.044, 0.034, (side * 0.058, 0.0), flap="gear")
+        # Wide straps over the shoulders.
+        ribbon(p, "Body", "dark", [vec(side * 0.092, 1.350, -0.146), vec(side * 0.100, 1.418, -0.112), vec(side * 0.104, 1.452, -0.030), vec(side * 0.104, 1.452, 0.040), vec(side * 0.100, 1.418, 0.112), vec(side * 0.092, 1.350, 0.142)], 0.027, 0.009)
+        # A strap with a buckle closes each side.
+        sheet(p, "Body", "gear", vest, 1.150, 1.182, min(side * 0.95, side * 2.2), max(side * 0.95, side * 2.2), 0.004, 0.008, 1, 16)
+        buckle(p, "Body", vest.around(1.166, side * 1.35), 0.017, 0.019, 0.010)
+    # A flat pack with one bar of light.
+    back = vest.around(1.235, PI)
+    plate(p, "Body", "plate", back, [(-0.088, -0.120), (0.088, -0.120), (0.104, -0.084), (0.104, 0.090), (0.080, 0.118), (-0.080, 0.118), (-0.104, 0.090), (-0.104, -0.084)], 0.036, 0.012, 0.12)
+    plate(p, "Body", "gear", back, [(-0.070, -0.094), (0.070, -0.094), (0.078, 0.014), (-0.078, 0.014)], 0.043, 0.005, 0.10)
+    plate(p, "Body", "light", back, [(-0.060, 0.050), (0.060, 0.050), (0.060, 0.060), (-0.060, 0.060)], 0.0385, 0.001, 0.2, base=0.030)
     # A gorget around the neck.
     neck = Skin([(1.445, 0.112, 0.098, 0.104), (1.500, 0.098, 0.096, 0.098), (1.548, 0.092, 0.096, 0.094)])
     sheet(p, "Body", "dark", neck, 1.445, 1.548, lift=0.0, thick=0.012, rows=5, sides=40)
@@ -974,89 +1039,57 @@ def warden():
         sleeve = wrinkled([(-0.25, 0.050, 0.050, 0.050), (0.0, 0.064, 0.064, 0.064), (0.5, 0.060, 0.060, 0.060), (1.0, 0.054, 0.056, 0.054), (1.35, 0.053, 0.053, 0.053), (1.9, 0.040, 0.040, 0.040)],
                           folds([(0.75, 0.16, 2, 0), (1.15, 0.14, 2, 1)], 0.0028), arm.center, arm.axes)
         body(p, "Arms", "cloth", sleeve, 34, 24)
-        # Shoulder armor in two layers, elbow pad, and a guard on the forearm.
+        # One big shoulder plate, an elbow pad, and a guard on the forearm.
         out = arm.outside(0.1)
-        shoulder = arm.skin([(-0.26, 0.056, 0.056, 0.056), (-0.05, 0.074, 0.074, 0.074), (0.25, 0.078, 0.078, 0.078), (0.52, 0.074, 0.074, 0.074)])
-        sheet(p, "Arms", "plate", shoulder, 0.10, 0.50, out - 1.15, out + 1.15, 0.000, 0.010, 6, 20)
-        sheet(p, "Arms", "team", shoulder, -0.20, 0.26, out - 1.30, out + 1.30, 0.008, 0.012, 8, 22)
-        plate(p, "Arms", "light", shoulder.around(0.40, out), [(-0.030, -0.004), (0.030, -0.004), (0.030, 0.004), (-0.030, 0.004)], 0.0035, 0.001, 0.2)
-        elbow = arm.axes(1.0)
-        plate(p, "Arms", "gear", sleeve.around(1.0, 0.0), [(-0.032, -0.040), (0.032, -0.040), (0.040, 0.0), (0.032, 0.040), (-0.032, 0.040), (-0.040, 0.0)], 0.014, 0.006)
-        sheet(p, "Arms", "plate", sleeve, 1.32, 1.82, -PI, PI, lambda t, a: 0.012 - 0.004 * (t - 1.32), 0.010, 6, 28)
-        sheet(p, "Arms", "light", sleeve, 1.40, 1.43, -PI, PI, 0.0135, 0.004, 1, 28)
-        plate(p, "Arms", "gear", sleeve.around(1.62, arm.outside(1.6)), [(-0.022, -0.045), (0.022, -0.045), (0.026, 0.040), (-0.026, 0.040)], 0.017, 0.003)
+        shoulder = arm.skin([(-0.26, 0.056, 0.056, 0.056), (-0.05, 0.076, 0.076, 0.076), (0.25, 0.080, 0.080, 0.080), (0.52, 0.074, 0.074, 0.074)])
+        sheet(p, "Arms", "team", shoulder, -0.20, 0.34, out - 1.25, out + 1.25, 0.002, 0.013, 9, 22, lambda a, o=out: -0.05 * (abs(a - o) / 1.25) ** 2)
+        sheet(p, "Arms", "dark", sleeve, 0.58, 0.68, lift=0.0030, thick=0.006, rows=1, sides=28)
+        plate(p, "Arms", "dark", sleeve.around(1.0, 0.0), [(-0.032, -0.040), (0.032, -0.040), (0.040, 0.0), (0.032, 0.040), (-0.032, 0.040), (-0.040, 0.0)], 0.014, 0.006)
+        sheet(p, "Arms", "plate", sleeve, 1.36, 1.80, arm.outside(1.6) - 1.5, arm.outside(1.6) + 1.5, lambda t, a: 0.011 - 0.004 * (t - 1.32), 0.010, 6, 24)
+        sheet(p, "Arms", "dark", sleeve, 1.80, 1.90, lift=0.003, thick=0.007, rows=2, sides=28)
     hands(p, "dark", "plate")
 
     for name, side in (("L", -1.0), ("R", 1.0)):
-        hip, shin = "Hip" + name, "Shin" + name
-        thigh = wrinkled([(-0.450, 0.058, 0.064, 0.060), (-0.36, 0.067, 0.074, 0.070), (-0.22, 0.080, 0.090, 0.086), (-0.08, 0.090, 0.100, 0.102), (0.05, 0.090, 0.098, 0.106)],
-                         folds([(-0.34, 0.05, 2, side), (-0.03, 0.05, 1, 2)], 0.0026))
-        body(p, hip, "cloth", thigh, 28, 28)
-        plate(p, hip, "plate", thigh.around(-0.20, side * 0.25), [(-0.048, -0.088), (0.044, -0.088), (0.062, 0.030), (0.040, 0.084), (-0.044, 0.084), (-0.060, 0.030)], 0.014, 0.005, 0.14)
-        for h in (-0.255, -0.115):
-            sheet(p, hip, "dark", thigh, h, h + 0.022, lift=0.005, thick=0.008, rows=1, sides=32)
-        if side < 0:
-            for i in range(2):
-                pouch(p, hip, "gear", thigh.around(-0.19, side * PI / 2 + (i - 0.5) * 0.72), 0.026, 0.048, 0.024)
-        else:
-            block(p, hip, "gear", (0.030, 0.150, 0.062), (0.100, -0.20, 0.0), (0.08, 0, 0), 0.008, 3)
-            block(p, hip, "dark", (0.026, 0.060, 0.034), (0.101, -0.105, 0.020), (0.35, 0, 0), 0.007, 3)
-        calf = wrinkled([(FOOT + 0.09, 0.046, 0.048, 0.052), (-0.28, 0.054, 0.056, 0.064), (-0.16, 0.060, 0.058, 0.076), (-0.06, 0.056, 0.060, 0.062), (0.045, 0.058, 0.064, 0.060)],
-                        folds([(-0.26, 0.05, 2, side)], 0.0024))
-        body(p, shin, "cloth", calf, 24, 28)
-        plate(p, shin, "plate", calf.around(-0.005, 0.0), [(-0.030, -0.058), (0.030, -0.058), (0.050, 0.0), (0.040, 0.044), (-0.040, 0.044), (-0.050, 0.0)], 0.024, 0.010, 0.16)
-        for turn in SIDES:
-            stripe(p, shin, "team", calf.around(-0.005, 0.0), [(0.0, -0.012), (0.014, 0.004), (0.028, 0.020)], [0.004] * 3, 0.0255, 0.020, 4, turn)
-        plate(p, shin, "plate", calf.around(-0.175, 0.0), [(-0.026, -0.085), (0.026, -0.085), (0.042, 0.050), (0.026, 0.080), (-0.026, 0.080), (-0.042, 0.050)], 0.017, 0.006, 0.14)
-        plate(p, shin, "light", calf.around(-0.175, 0.0), [(-0.004, -0.050), (0.004, -0.050), (0.004, 0.046), (-0.004, 0.046)], 0.0185, 0.001, 0.2)
-        boot(p, shin, FOOT, 0.175, side=side)
+        joggers(p, name, side, pockets=((-0.190, 0.050, 0.062),), low=False, pad="plate")
+        # A guard over the shin.
+        shin = Skin([(-0.36, 0.046, 0.050, 0.052), (-0.25, 0.056, 0.058, 0.062), (-0.10, 0.063, 0.064, 0.072)])
+        plate(p, "Shin" + name, "plate", shin.around(-0.205, 0.0), [(-0.028, -0.080), (0.028, -0.080), (0.044, 0.040), (0.034, 0.066), (-0.034, 0.066), (-0.044, 0.040)], 0.020, 0.008, 0.14)
+        boot(p, "Shin" + name, FOOT, 0.175, side=side)
     return p
 
 
 def specter():
     p = Person("specter")
-    torso = Skin([(0.81, 0.150, 0.100, 0.112), (0.90, 0.148, 0.098, 0.106), (1.00, 0.130, 0.092, 0.092), (1.07, 0.128, 0.092, 0.090), (1.18, 0.146, 0.104, 0.098), (1.30, 0.166, 0.112, 0.106), (1.38, 0.168, 0.098, 0.102),
-                  (1.43, 0.130, 0.078, 0.088), (1.46, 0.082, 0.062, 0.072), (1.49, 0.054, 0.054, 0.058), (1.62, 0.049, 0.049, 0.054)])
-    body(p, "Body", "dark", torso, 34, 40)
-    front = torso.around(1.20, 0.0)
-    for side in SIDES:
-        plate(p, "Body", "plate", front, [(0.004, 0.012), (0.048, 0.020), (0.078, 0.070), (0.070, 0.120), (0.030, 0.140), (0.004, 0.130)], 0.010, 0.004, 0.14, side)
-        for i in range(3):
-            plate(p, "Body", "plate", front, [(0.004, -0.030 - i * 0.046), (0.040, -0.024 - i * 0.046), (0.046, 0.002 - i * 0.046), (0.004, 0.000 - i * 0.046)], 0.007, 0.003, 0.16, side)
-        plate(p, "Body", "light", front, [(0.030, 0.150), (0.058, 0.160), (0.058, 0.166), (0.030, 0.156)], 0.004, 0.001, 0.1, side)
-    # Trousers up to the waist, and two belts that cross.
-    seat = Skin([(0.795, 0.160, 0.106, 0.120, 0.95), (0.87, 0.160, 0.108, 0.118), (0.955, 0.140, 0.100, 0.102)])
-    body(p, "Body", "gear", seat, 10, 40, 0.006)
-    sheet(p, "Body", "dark", seat, 0.905, 0.937, lift=0.008, thick=0.012, rows=1, sides=48)
-    buckle(p, "Body", seat.around(0.921, 0.0), 0.022, 0.018, 0.012)
-    sheet(p, "Body", "dark", seat, 0.868, 0.892, lift=0.009, thick=0.012, rows=1, sides=48, tilt=lambda a: 0.022 * math.sin(a + 0.4))
-    pouch(p, "Body", "gear", seat.around(0.872, -1.15), 0.034, 0.042, 0.040)
-    pouch(p, "Body", "gear", seat.around(0.880, -1.95), 0.026, 0.034, 0.034)
-    # The jacket hangs open and falls in folds.
-    coat = wrinkled([(0.94, 0.176, 0.128, 0.128), (1.02, 0.168, 0.126, 0.122), (1.14, 0.172, 0.128, 0.124), (1.28, 0.186, 0.132, 0.130), (1.38, 0.184, 0.118, 0.124), (1.435, 0.140, 0.096, 0.106)],
-                    folds([(1.00, 0.07, 3, 0.5), (1.20, 0.06, 2, 2.0)], 0.0036))
-    sheet(p, "Body", "cloth", coat, 0.945, 1.43, 0.66, 2 * PI - 0.66, 0.002, 0.008, 22, 56, soft=0.002)
-    sheet(p, "Body", "dark", coat, 0.945, 0.985, 0.66, 2 * PI - 0.66, 0.006, 0.010, 2, 56)
-    sheet(p, "Body", "light", coat, 0.990, 0.996, 0.70, 2 * PI - 0.70, 0.0045, 0.004, 1, 56)
-    for side in SIDES:
-        sheet(p, "Body", "plate", coat, 1.00, 1.36, min(side * 0.66, side * 0.80), max(side * 0.66, side * 0.80), 0.005, 0.008, 12, 3)
-    sheet(p, "Body", "plate", coat, 1.325, 1.425, 0.95, 2 * PI - 0.95, 0.006, 0.010, 5, 48, lambda a: -0.030 * abs(math.cos(a)) ** 6)
-    # The harness.
-    sheet(p, "Body", "gear", coat, 1.170, 1.198, lift=0.008, thick=0.012, rows=1, sides=56)
-    buckle(p, "Body", coat.around(1.184, 0.0), 0.020, 0.018, 0.012)
-    for side in SIDES:
-        strand(p, "Body", "gear", [vec(side * 0.112, 1.185, -0.126), vec(side * 0.116, 1.33, -0.128), vec(side * 0.112, 1.425, -0.070), vec(side * 0.106, 1.440, 0.020), vec(side * 0.080, 1.36, 0.124), vec(side * 0.030, 1.20, 0.134)],
-               [0.013] * 3, lambda q: unit(vec(q[0] * 0.4, max(q[1] - 1.30, 0) * 1.5, q[2])), 0.30, 26, 8, 0)
-        block(p, "Body", "metal", (0.030, 0.018, 0.010), (side * 0.116, 1.285, -0.140), (0, side * -0.3, 0), 0.003)
-    spine = coat.around(1.27, PI)
-    plate(p, "Body", "plate", spine, [(-0.030, -0.120), (0.030, -0.120), (0.058, -0.040), (0.050, 0.070), (-0.050, 0.070), (-0.058, -0.040)], 0.026, 0.008)
-    plate(p, "Body", "light", spine, [(-0.005, -0.090), (0.005, -0.090), (0.005, 0.030), (-0.005, 0.030)], 0.029, 0.001, 0.2)
-    # The collar stands up and flares out, with its points in front.
-    collar = Skin([(1.405, 0.112, 0.092, 0.094), (1.450, 0.112, 0.098, 0.100), (1.510, 0.138, 0.122, 0.126), (1.575, 0.168, 0.150, 0.150)])
-    rise = lambda a: 0.0
-    lean = lambda t, a: 0.0
-    sheet(p, "Body", "cloth", collar, 1.410, 1.555, 0.72, 2 * PI - 0.72, lean, 0.006, 10, 48, lambda a: -0.020 * math.cos(a / 1.0) ** 2 if math.cos(a) < 0 else 0.0)
-    sheet(p, "Body", "team", collar, 1.415, 1.557, 0.74, 2 * PI - 0.74, -0.006, 0.004, 10, 48, lambda a: -0.020 * math.cos(a / 1.0) ** 2 if math.cos(a) < 0 else 0.0)
+    torso = Skin([(0.90, 0.140, 0.096, 0.102), (1.20, 0.140, 0.098, 0.096), (1.36, 0.150, 0.096, 0.100), (1.43, 0.120, 0.074, 0.084), (1.46, 0.082, 0.062, 0.072), (1.49, 0.054, 0.054, 0.058), (1.62, 0.049, 0.049, 0.054)])
+    body(p, "Body", "dark", torso, 20, 40)
+    hips(p)
+    # A shell jacket. Its zip runs to one shoulder.
+    shell = wrinkled([(0.880, 0.200, 0.130, 0.146), (0.930, 0.190, 0.127, 0.138), (1.020, 0.164, 0.118, 0.122), (1.100, 0.160, 0.120, 0.118), (1.200, 0.172, 0.130, 0.124), (1.290, 0.184, 0.134, 0.130), (1.350, 0.186, 0.126, 0.130), (1.400, 0.172, 0.108, 0.118), (1.440, 0.128, 0.090, 0.102), (1.475, 0.092, 0.080, 0.088)],
+                     folds([(0.960, 0.050, 3, 0.5), (1.070, 0.050, 2, 1.8), (1.190, 0.06, 2, 2.6)], 0.0034))
+    body(p, "Body", "cloth", shell, 40, 60, 0.002)
+    sheet(p, "Body", "dark", shell, 0.880, 0.898, lift=0.004, thick=0.010, rows=1, sides=60)
+    front = shell.around(1.150, 0.0)
+    stripe(p, "Body", "dark", front, [(0.0, -0.262), (0.0, -0.120), (0.006, 0.000), (0.040, 0.110), (0.074, 0.225)], [0.0060] * 5, 0.0030, -0.003, 40)
+    stripe(p, "Body", "trim", front, [(0.0, -0.262), (0.0, -0.120), (0.006, 0.000), (0.040, 0.110), (0.074, 0.225)], [0.0014] * 5, 0.0038, 0.001, 40)
+    # A darker yoke across the shoulders and the back.
+    sheet(p, "Body", "plate", shell, 1.345, 1.436, 1.30, 2 * PI - 1.30, 0.0030, 0.006, 8, 56, lambda a: -0.050 * max(-math.cos(a), 0.0) ** 3, level=True)
+    # The funnel of the collar, lined in the team's color, and the hood behind.
+    neck = Skin([(1.405, 0.122, 0.092, 0.104), (1.450, 0.106, 0.090, 0.100), (1.490, 0.098, 0.090, 0.096), (1.535, 0.102, 0.096, 0.100)])
+    dip = lambda a: -0.022 * max(math.cos(a), 0.0) ** 2
+    sheet(p, "Body", "cloth", neck, 1.410, 1.530, lift=0.004, thick=0.010, rows=10, sides=52, tilt=dip, soft=0.003)
+    sheet(p, "Body", "team", neck, 1.512, 1.532, lift=0.0055, thick=0.013, rows=2, sides=52, tilt=dip)
+    hood = Skin([(1.340, 0.110, 0.080, 0.130), (1.380, 0.124, 0.080, 0.150), (1.425, 0.122, 0.080, 0.150), (1.470, 0.106, 0.080, 0.126), (1.500, 0.096, 0.080, 0.104)])
+    sheet(p, "Body", "cloth", hood, 1.352, 1.492, 1.25, 2 * PI - 1.25, 0.002, 0.014, 12, 44, lambda a: 0.030 * max(math.sin(abs(a)) if abs(a) < PI else -math.sin(abs(a)), 0.0) ** 2, soft=0.006)
+    # One strap across, with a flat bag on the chest.
+    # Highest on one shoulder, lowest on the other side's hip.
+    loop = [shell.at(1.222 + 0.212 * math.cos(a), a - 1.30, 0.0065) for a in np.linspace(-PI, PI, 34)]
+    ribbon(p, "Body", "dark", loop, 0.0170, 0.0055, 110)
+    bag = shell.around(1.150, 0.44)
+    plate(p, "Body", "gear", bag, [(-0.052, -0.062), (0.044, -0.070), (0.056, -0.050), (0.056, 0.050), (0.040, 0.066), (-0.044, 0.060), (-0.054, 0.044)], 0.032, 0.009, 0.14)
+    stripe(p, "Body", "dark", bag, [(-0.044, 0.022), (0.046, 0.026)], [0.0034] * 2, 0.0335, 0.026, 8)
+    plate(p, "Body", "light", bag, [(0.014, -0.040), (0.040, -0.042), (0.040, -0.034), (0.014, -0.032)], 0.0335, 0.001, 0.1, base=0.026)
+    spine = shell.around(1.300, PI)
+    plate(p, "Body", "light", spine, [(-0.004, -0.028), (0.004, -0.028), (0.004, 0.022), (-0.004, 0.022)], 0.0120, 0.001, 0.2)
 
     head = skull()
     # The mask follows the jaw, with a ridge down the middle.
@@ -1109,35 +1142,26 @@ def specter():
         out = arm.outside(0.2)
         cuff = arm.skin([(1.56, 0.046, 0.046, 0.046), (1.74, 0.042, 0.042, 0.042), (1.92, 0.034, 0.034, 0.034), (2.02, 0.030, 0.030, 0.030)])
         body(p, "Arms", "dark", cuff, 10, 24, 0.004)
-        sheet(p, "Arms", "light", cuff, 1.640, 1.660, lift=0.0030, thick=0.005, rows=1, sides=28)
-        sheet(p, "Arms", "plate", cuff, 1.70, 1.92, arm.outside(1.8) - 1.2, arm.outside(1.8) + 1.2, 0.007, 0.009, 4, 18)
-        # A pointed shoulder plate, and a strap around the sleeve.
-        sheet(p, "Arms", "team", sleeve, -0.18, 0.22, out - 0.95, out + 0.95, 0.010, 0.010, 7, 20, lambda a, o=out: 0.10 * (1 - abs(a - o) / 0.95))
-        sheet(p, "Arms", "dark", sleeve, 0.52, 0.60, lift=0.005, thick=0.008, rows=1, sides=30)
-        buckle(p, "Arms", sleeve.around(0.56, arm.outside(0.56)), 0.012, 0.012, 0.008)
+        sheet(p, "Arms", "light", cuff, 1.660, 1.678, lift=0.0030, thick=0.005, rows=1, sides=28)
+        sheet(p, "Arms", "team", sleeve, -0.18, 0.22, out - 0.95, out + 0.95, 0.010, 0.010, 7, 20, lambda a, o=out: -0.08 * (abs(a - o) / 0.95) ** 2)
+        # A band that catches the light.
+        sheet(p, "Arms", "trim", sleeve, 0.545, 0.590, lift=0.0020, thick=0.004, rows=1, sides=30)
+        if side < 0:
+            pouch(p, "Arms", "plate", sleeve.around(0.74, out), 0.026, 0.024, 0.012, flap="dark")
     hands(p, "dark", "plate")
 
     for name, side in (("L", -1.0), ("R", 1.0)):
         hip, shin = "Hip" + name, "Shin" + name
-        thigh = wrinkled([(-0.450, 0.062, 0.068, 0.062), (-0.36, 0.070, 0.077, 0.070), (-0.22, 0.079, 0.088, 0.084), (-0.08, 0.087, 0.096, 0.102), (0.05, 0.088, 0.094, 0.106)],
-                         folds([(-0.36, 0.05, 2, side), (-0.17, 0.05, 1, 1), (-0.02, 0.05, 1, 2)], 0.0036))
-        body(p, hip, "gear", thigh, 32, 28)
-        sheet(p, hip, "dark", thigh, -0.190, -0.166, lift=0.006, thick=0.009, rows=1, sides=32)
-        buckle(p, hip, thigh.around(-0.178, side * 0.7), 0.014, 0.015, 0.009)
         if side > 0:
-            sheet(p, hip, "dark", thigh, -0.262, -0.242, lift=0.006, thick=0.009, rows=1, sides=32)
-            block(p, hip, "dark", (0.028, 0.150, 0.060), (0.096, -0.21, 0.0), (0.08, 0, 0), 0.008, 3)
-            block(p, hip, "metal", (0.022, 0.050, 0.032), (0.097, -0.120, 0.018), (0.35, 0, 0), 0.007, 3)
+            # A holster on a strap.
+            thigh = joggers(p, name, side, pockets=())
+            sheet(p, hip, "dark", thigh, -0.225, -0.201, lift=0.006, thick=0.009, rows=1, sides=32)
+            buckle(p, hip, thigh.around(-0.213, side * 0.6), 0.014, 0.015, 0.009)
+            block(p, hip, "dark", (0.028, 0.150, 0.060), (0.100, -0.21, 0.0), (0.08, 0, 0), 0.008, 3)
+            block(p, hip, "metal", (0.022, 0.050, 0.032), (0.101, -0.120, 0.018), (0.35, 0, 0), 0.007, 3)
         else:
-            pouch(p, hip, "gear", thigh.around(-0.215, -PI / 2), 0.036, 0.052, 0.022)
-        calf = wrinkled([(FOOT + 0.16, 0.050, 0.052, 0.058), (-0.24, 0.068, 0.068, 0.078), (-0.15, 0.070, 0.070, 0.080), (-0.06, 0.062, 0.066, 0.066), (0.045, 0.062, 0.068, 0.062)],
-                        folds([(-0.21, 0.05, 3, side), (-0.08, 0.04, 2, 1)], 0.0044))
-        body(p, shin, "gear", calf, 30, 28)
-        plate(p, shin, "plate", calf.around(-0.005, 0.0), [(0.0, -0.070), (0.036, -0.030), (0.040, 0.030), (0.022, 0.052), (-0.022, 0.052), (-0.040, 0.030), (-0.036, -0.030)], 0.018, 0.008, 0.14)
-        stripe(p, shin, "team", calf.around(-0.005, 0.0), [(-0.022, 0.020), (0.0, 0.012), (0.022, 0.020)], [0.004] * 3, 0.0195, 0.014, 6)
+            joggers(p, name, side, pockets=((-0.200, 0.046, 0.056),))
         boot(p, shin, FOOT, 0.215, side=side)
-        tall = Skin([(FOOT + 0.10, 0.044, 0.060, 0.066), (FOOT + 0.215, 0.055, 0.062, 0.070)])
-        plate(p, shin, "plate", tall.around(FOOT + 0.165, side * 1.5), [(-0.022, -0.030), (0.020, -0.034), (0.026, 0.020), (-0.020, 0.024)], 0.008, 0.003)
     return p
 
 
@@ -1151,38 +1175,44 @@ def vesper():
     # The suit's collar closes with a strap in the team's color.
     sheet(p, "Body", "team", torso, 1.498, 1.532, lift=0.006, thick=0.009, rows=2, sides=32)
     buckle(p, "Body", torso.around(1.515, 0.25), 0.009, 0.013, 0.009)
-    front = torso.around(1.20, 0.0)
-    for side in SIDES:
-        stripe(p, "Body", "light", front, [(0.052, -0.250), (0.044, -0.160), (0.062, -0.060), (0.084, 0.010)], [0.0022] * 4, 0.0025, -0.002, 16, side)
-        plate(p, "Body", "dark", front, [(0.004, -0.110), (0.034, -0.104), (0.044, -0.050), (0.030, 0.000), (0.004, -0.006)], 0.005, 0.002, 0.14, side)
-        stripe(p, "Body", "dark", front, [(0.004, 0.030), (0.060, 0.010), (0.120, 0.040)], [0.0050, 0.0060, 0.0050], 0.004, -0.002, 12, side)
-    # High shorts with a wide belt, and a second one that hangs lower.
-    seat = wrinkled([(0.800, 0.158, 0.104, 0.118, 0.95), (0.84, 0.160, 0.107, 0.121), (0.90, 0.152, 0.106, 0.114), (0.975, 0.128, 0.094, 0.096)], folds([(0.84, 0.03, 3, 0)], 0.0016))
-    body(p, "Body", "cloth", seat, 14, 44, 0.006)
-    sheet(p, "Body", "dark", seat, 0.928, 0.964, lift=0.008, thick=0.012, rows=1, sides=48)
-    buckle(p, "Body", seat.around(0.946, 0.0), 0.024, 0.020, 0.012)
-    for a in (-0.75, 0.75, 1.6, -1.6, 2.5, -2.5):
-        plate(p, "Body", "metal", seat.around(0.946, a), [(0.005 * math.sin(k * PI / 3), 0.005 * math.cos(k * PI / 3)) for k in range(6)], 0.0105, 0.001, 0)
-    sheet(p, "Body", "gear", seat, 0.868, 0.892, lift=0.009, thick=0.012, rows=1, sides=48, tilt=lambda a: 0.026 * math.sin(a - 0.5))
-    pouch(p, "Body", "gear", seat.around(0.855, 1.30), 0.034, 0.040, 0.038)
-    pouch(p, "Body", "gear", seat.around(0.905, -1.75), 0.026, 0.030, 0.032)
+    hips(p)
 
-    # A cropped jacket with a wide collar. Its hem is gathered.
-    coat = wrinkled([(1.120, 0.158, 0.124, 0.116), (1.150, 0.174, 0.140, 0.130), (1.220, 0.182, 0.148, 0.136), (1.320, 0.186, 0.142, 0.134), (1.390, 0.178, 0.118, 0.122), (1.435, 0.134, 0.096, 0.106)],
-                    folds([(1.170, 0.05, 5, 0.5), (1.27, 0.05, 2, 2.0)], 0.0038))
-    sheet(p, "Body", "cloth", coat, 1.125, 1.43, 0.80, 2 * PI - 0.80, 0.002, 0.008, 18, 60, soft=0.002)
-    hem = Skin([(1.085, 0.152, 0.116, 0.110), (1.135, 0.160, 0.126, 0.118)])
-    sheet(p, "Body", "dark", hem, 1.088, 1.134, 0.80, 2 * PI - 0.80, 0.004, 0.010, 3, 52)
-    sheet(p, "Body", "light", hem, 1.108, 1.113, 0.86, 2 * PI - 0.86, 0.0060, 0.004, 1, 52)
+    # A hooded sweater, wide and soft, gathered at the hem.
+    knit = wrinkled([(0.895, 0.184, 0.118, 0.132), (0.945, 0.184, 0.126, 0.138), (0.985, 0.178, 0.127, 0.136), (1.060, 0.164, 0.122, 0.124), (1.160, 0.168, 0.130, 0.124), (1.250, 0.180, 0.140, 0.130), (1.330, 0.186, 0.134, 0.132), (1.390, 0.178, 0.114, 0.122), (1.435, 0.130, 0.092, 0.102), (1.470, 0.084, 0.074, 0.080), (1.490, 0.070, 0.066, 0.070)],
+                    folds([(0.995, 0.040, 3, 0.5), (1.075, 0.045, 2, 1.6), (1.20, 0.06, 2, 2.6)], 0.0042))
+    body(p, "Body", "cloth", knit, 40, 60, 0.002)
+    sheet(p, "Body", "cloth", knit, 0.895, 0.935, lift=0.003, thick=0.010, rows=3, sides=60, soft=0.003)
+    # The hood lies on the shoulders, its opening around the neck.
+    hood = Skin([(1.385, 0.128, 0.104, 0.128), (1.420, 0.120, 0.100, 0.138), (1.455, 0.104, 0.092, 0.132), (1.490, 0.090, 0.084, 0.114), (1.515, 0.086, 0.080, 0.106)])
+    dip = lambda a: -0.060 * max(math.cos(a), 0.0) ** 3 + 0.010 * max(-math.cos(a), 0.0)
+    sheet(p, "Body", "cloth", hood, 1.385, 1.512, lift=0.006, thick=0.016, rows=12, sides=56, tilt=dip, soft=0.006)
+    sheet(p, "Body", "team", hood, 1.500, 1.514, lift=0.0075, thick=0.0185, rows=2, sides=56, tilt=dip, soft=0.003)
     for side in SIDES:
-        sheet(p, "Body", "dark", coat, 1.13, 1.40, min(side * 0.80, side * 0.90), max(side * 0.80, side * 0.90), 0.005, 0.008, 10, 3)
-    ruff = Skin([(1.385, 0.150, 0.108, 0.112), (1.420, 0.146, 0.110, 0.118), (1.470, 0.128, 0.112, 0.118), (1.505, 0.132, 0.118, 0.124)])
-    sheet(p, "Body", "dark", ruff, 1.392, 1.500, 0.78, 2 * PI - 0.78, 0.004, 0.012, 8, 48, lambda a: -0.030 * max(math.cos(a), 0.0) ** 2, 0.003)
-    sheet(p, "Body", "team", ruff, 1.476, 1.488, 0.86, 2 * PI - 0.86, 0.0060, 0.004, 1, 48, lambda a: -0.030 * max(math.cos(a), 0.0) ** 2)
-    spine = coat.around(1.27, PI)
-    plate(p, "Body", "plate", spine, [(-0.040, -0.075), (0.040, -0.075), (0.064, 0.010), (0.044, 0.070), (-0.044, 0.070), (-0.064, 0.010)], 0.022, 0.007)
+        cord = [knit.at(1.425, side * 0.30, 0.020), knit.at(1.36, side * 0.27, 0.008), knit.at(1.29, side * 0.24, 0.007), knit.at(1.235, side * 0.235, 0.008)]
+        strand(p, "Body", "metal", cord, [0.0026] * 4, vec(0, 0, -1), 1.0, 14, 6, 0)
+
+    # A harness: two straps over the shoulders, a chest strap, a belt.
     for side in SIDES:
-        stripe(p, "Body", "light", spine, [(0.010, -0.040), (0.026, 0.000), (0.010, 0.040)], [0.0030] * 3, 0.0245, 0.018, 8, side)
+        strap = [knit.at(0.985, side * 0.62, 0.006), knit.at(1.08, side * 0.62, 0.006), knit.at(1.20, side * 0.62, 0.006), knit.at(1.31, side * 0.66, 0.007), knit.at(1.385, side * 0.84, 0.010), knit.at(1.415, side * 1.30, 0.014),
+                 knit.at(1.395, side * 2.10, 0.010), knit.at(1.31, side * 2.52, 0.007), knit.at(1.18, side * 2.72, 0.006), knit.at(0.985, side * 2.80, 0.006)]
+        ribbon(p, "Body", "dark", strap, 0.0150, 0.0050)
+        buckle(p, "Body", knit.around(1.115, side * 0.62), 0.017, 0.014, 0.011)
+    sheet(p, "Body", "dark", knit, 1.292, 1.312, -0.64, 0.64, 0.006, 0.008, 1, 20)
+    plate(p, "Body", "gear", knit.around(1.302, 0.0), [(-0.020, -0.015), (0.020, -0.015), (0.020, 0.015), (-0.020, 0.015)], 0.013, 0.003, 0.2)
+    stripe(p, "Body", "light", knit.around(1.302, 0.0), [(-0.010, 0.0), (0.010, 0.0)], [0.0030] * 2, 0.0136, 0.008, 4)
+    sheet(p, "Body", "dark", knit, 0.968, 1.004, lift=0.006, thick=0.012, rows=2, sides=56)
+    plate(p, "Body", "gear", knit.around(0.986, 0.0), [(-0.030, -0.020), (0.030, -0.020), (0.030, 0.020), (-0.030, 0.020)], 0.013, 0.003, 0.2)
+    # Two bags on the belt, and the loose end of a strap.
+    pouch(p, "Body", "dark", knit.around(0.980, -0.98), 0.052, 0.042, 0.042, at=(0, -0.034), flap="gear")
+    pouch(p, "Body", "dark", knit.around(0.980, 0.92), 0.044, 0.038, 0.038, at=(0, -0.030), flap="gear")
+    stripe(p, "Body", "dark", knit.around(0.930, 0.42), [(0.0, 0.040), (0.004, -0.010), (0.012, -0.050)], [0.0100, 0.0100, 0.0100], 0.007, 0.001, 10)
+    # A small flat pack, with a sign in lights.
+    back = knit.around(1.215, PI)
+    plate(p, "Body", "dark", back, [(-0.078, -0.115), (0.078, -0.115), (0.090, -0.080), (0.086, 0.095), (0.062, 0.120), (-0.062, 0.120), (-0.086, 0.095), (-0.090, -0.080)], 0.036, 0.010, 0.12)
+    plate(p, "Body", "gear", back, [(-0.060, -0.092), (0.060, -0.092), (0.066, 0.000), (-0.066, 0.000)], 0.042, 0.004, 0.10)
+    corners = [(0.0, 0.094), (0.036, 0.030), (-0.036, 0.030)]
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        stripe(p, "Body", "light", back, [corners[a], corners[b]], [0.0032] * 2, 0.0372, 0.030, 6)
 
     head = bare_skull()
     # A bob, parted to one side. It is tucked behind one ear.
@@ -1232,13 +1262,15 @@ def vesper():
         arm = Arm(side)
         out = arm.outside(0.3)
         if side > 0:
-            # A wide sleeve, gathered into a cuff.
-            sleeve = wrinkled([(-0.25, 0.044, 0.044, 0.044), (0.0, 0.060, 0.060, 0.060), (0.4, 0.063, 0.063, 0.063), (0.9, 0.064, 0.068, 0.064), (1.25, 0.072, 0.076, 0.072), (1.52, 0.074, 0.076, 0.074), (1.66, 0.048, 0.048, 0.048)],
-                              folds([(0.70, 0.17, 2, 0), (1.12, 0.15, 2, 1), (1.54, 0.10, 5, 0)], 0.0042), arm.center, arm.axes)
-            body(p, "Arms", "cloth", sleeve, 46, 30)
-            cuff = arm.skin([(1.60, 0.046, 0.046, 0.046), (1.80, 0.044, 0.044, 0.044), (1.90, 0.038, 0.038, 0.038), (2.02, 0.029, 0.029, 0.029)])
-            body(p, "Arms", "dark", cuff, 10, 24, 0.004)
-            sheet(p, "Arms", "light", cuff, 1.72, 1.745, lift=0.0030, thick=0.005, rows=1, sides=28)
+            # A wide sleeve with a knitted cuff, and arrows printed down it.
+            sleeve = wrinkled([(-0.25, 0.046, 0.046, 0.046), (0.0, 0.061, 0.061, 0.061), (0.4, 0.063, 0.063, 0.063), (0.9, 0.062, 0.065, 0.062), (1.25, 0.062, 0.065, 0.062), (1.58, 0.058, 0.058, 0.058), (1.72, 0.044, 0.044, 0.044)],
+                              folds([(0.70, 0.17, 2, 0), (1.05, 0.13, 2, 1), (1.40, 0.11, 3, 2), (1.60, 0.09, 4, 0)], 0.0046), arm.center, arm.axes)
+            body(p, "Arms", "cloth", sleeve, 50, 30)
+            for k in range(4):
+                sheet(p, "Arms", "dark", sleeve, 0.36 + k * 0.125, 0.425 + k * 0.125, out - 0.62, out + 0.62, 0.0012, 0.003, 2, 16, lambda a, o=out: 0.10 * (1 - abs(a - o) / 0.62))
+            cuff = arm.skin([(1.66, 0.041, 0.041, 0.041), (1.80, 0.039, 0.039, 0.039), (1.90, 0.036, 0.036, 0.036), (2.02, 0.029, 0.029, 0.029)])
+            body(p, "Arms", "cloth", cuff, 10, 24, 0.004)
+            sheet(p, "Arms", "dark", cuff, 1.86, 1.95, lift=0.0030, thick=0.006, rows=2, sides=28)
         else:
             # The other arm is a machine: plates around a thin core.
             sleeve = wrinkled([(-0.25, 0.044, 0.044, 0.044), (0.0, 0.060, 0.060, 0.060), (0.35, 0.066, 0.066, 0.066), (0.52, 0.064, 0.064, 0.064)], folds([(0.35, 0.14, 3, 0)], 0.0036), arm.center, arm.axes)
@@ -1252,7 +1284,7 @@ def vesper():
             for half in (0.0, PI):
                 sheet(p, "Arms", "plate", upper, 0.56, 0.86, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18)
                 sheet(p, "Arms", "plate", lower, 1.20, 1.50, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18, lambda a, o=out + half: 0.05 * (abs(a - o) / 1.36) ** 2)
-                sheet(p, "Arms", "cloth", lower, 1.54, 1.84, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18, lambda a, o=out + half: 0.05 * (abs(a - o) / 1.36) ** 2)
+                sheet(p, "Arms", "plate", lower, 1.54, 1.84, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18, lambda a, o=out + half: 0.05 * (abs(a - o) / 1.36) ** 2)
             middle, axis = arm.center(1.0), arm.normal
             for radius, half, color in ((0.037, 0.030, "dark"), (0.026, 0.037, "metal"), (0.012, 0.040, "light")):
                 strand(p, "Arms", color, [middle - axis * half, middle, middle + axis * half], [radius] * 3, unit(np.cross(axis, vec(0, 1, 0.2))), 1.0, 4, 20, 0)
@@ -1262,26 +1294,7 @@ def vesper():
 
     for name, side in (("L", -1.0), ("R", 1.0)):
         hip, shin = "Hip" + name, "Shin" + name
-        thigh = Skin([(-0.450, 0.050, 0.056, 0.052), (-0.36, 0.058, 0.066, 0.061), (-0.24, 0.071, 0.081, 0.077), (-0.10, 0.083, 0.092, 0.097), (0.05, 0.088, 0.094, 0.108)])
-        body(p, hip, "dark", thigh, 24, 28)
-        leg = wrinkled([(-0.155, 0.088, 0.097, 0.099), (-0.05, 0.091, 0.100, 0.107), (0.05, 0.088, 0.096, 0.108)], folds([(-0.09, 0.03, 4, side)], 0.0022))
-        body(p, hip, "cloth", leg, 10, 32, 0.004)
-        sheet(p, hip, "dark", leg, -0.155, -0.137, lift=0.003, thick=0.007, rows=1, sides=36)
-        # Armor around the outside of the thigh, held by two straps.
-        for h in (-0.200, -0.300):
-            sheet(p, hip, "gear", thigh, h, h + 0.018, lift=0.005, thick=0.008, rows=1, sides=32)
-        buckle(p, hip, thigh.around(-0.191, side * -0.25), 0.012, 0.013, 0.008)
-        plate(p, hip, "plate", thigh.around(-0.250, side * 0.95), [(-0.034, -0.084), (0.030, -0.074), (0.054, 0.040), (0.030, 0.078), (-0.040, 0.066), (-0.050, 0.020)], 0.014, 0.005, 0.14, side)
-        stripe(p, hip, "light", thigh.around(-0.250, side * 0.95), [(-0.030, 0.040), (0.0, 0.046), (0.030, 0.050)], [0.0028] * 3, 0.0155, 0.010, 6, side)
-        if side < 0:
-            pouch(p, hip, "gear", thigh.around(-0.235, side * 2.25), 0.028, 0.044, 0.030)
-        calf = Skin([(FOOT + 0.09, 0.036, 0.040, 0.044), (-0.30, 0.040, 0.044, 0.050), (-0.22, 0.049, 0.049, 0.065), (-0.14, 0.054, 0.052, 0.073), (-0.06, 0.049, 0.053, 0.058), (0.045, 0.050, 0.056, 0.051)])
-        body(p, shin, "dark", calf, 24, 28)
-        plate(p, shin, "plate", calf.around(-0.002, 0.0), [(0.0, -0.060), (0.028, -0.036), (0.040, 0.010), (0.024, 0.046), (-0.024, 0.046), (-0.040, 0.010), (-0.028, -0.036)], 0.016, 0.007, 0.16)
-        stripe(p, shin, "team", calf.around(-0.002, 0.0), [(-0.020, 0.018), (0.0, 0.010), (0.020, 0.018)], [0.0036] * 3, 0.0175, 0.012, 6)
-        # Shin guards in three plates that overlap.
-        for k in range(3):
-            sheet(p, shin, "plate", calf, -0.150 - k * 0.052, -0.090 - k * 0.052, -1.25, 1.25, 0.012 - k * 0.002, 0.009, 4, 22, lambda a: 0.020 * (abs(a) / 1.25) ** 2)
+        joggers(p, name, side)
         boot(p, shin, FOOT, 0.165, side=side)
     return p
 
