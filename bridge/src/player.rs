@@ -740,6 +740,12 @@ impl Player {
         }
     }
 
+    /// Whether your hands are on the bomb instead of a gun.
+    #[func]
+    fn is_planting(&self) -> bool {
+        self.now.is_planting(YOU)
+    }
+
     #[func]
     fn is_sliding(&self) -> bool {
         self.now.fighters[YOU].body.sliding
@@ -847,6 +853,7 @@ impl Player {
                     }),
                     "sliding" => f.body.sliding,
                     "vaulting" => f.body.vault.is_some(),
+                    "planting" => self.now.is_planting(i),
                     "passages" => f.body.passages,
                     "gun" => gun_number(f.main.as_ref().map(|w| w.gun)),
                     "sidearm" => gun_number(Some(f.pistol.gun)),

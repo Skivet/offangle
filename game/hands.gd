@@ -20,6 +20,7 @@ const ON_BOLT := [[6.0, 30.0, 24.0, 0.0, 36.0], [56.0, 88.0, 36.0], [60.0, 90.0,
 const OVER_SLIDE := [[12.0, 28.0, 22.0, 0.0, 40.0], [40.0, 60.0, 30.0], [44.0, 62.0, 30.0], [48.0, 62.0, 30.0], [52.0, 60.0, 30.0]]
 const FIST := [[16.0, 44.0, 34.0, 0.0, 56.0], [60.0, 94.0, 60.0], [64.0, 94.0, 60.0], [68.0, 94.0, 60.0], [72.0, 92.0, 60.0]]
 const OPEN := [[2.0, 8.0, 6.0, 0.0, 14.0], [10.0, 16.0, 10.0], [8.0, 14.0, 10.0], [12.0, 16.0, 10.0], [16.0, 18.0, 12.0]]
+const POINTING := [[16.0, 40.0, 30.0, 0.0, 50.0], [22.0, 16.0, 8.0], [58.0, 84.0, 50.0], [62.0, 86.0, 50.0], [66.0, 86.0, 50.0]]
 const AROUND_GRENADE := [[4.0, 30.0, 26.0, 0.0, 48.0], [26.0, 54.0, 40.0], [30.0, 54.0, 40.0], [34.0, 54.0, 40.0], [38.0, 52.0, 40.0]]
 
 # How far the left forearm is turned against the palm, so that its armor shows.
@@ -188,6 +189,19 @@ func hold_one(grenade: bool, at: Transform3D, view: Transform3D, let_go := 0.0) 
 	var elbow := (view.affine_inverse() * Vector3(0.30, -0.44, -0.10)).lerp(wrist * Vector3(0.0, 0.0, 0.34), 0.25 if grenade else 0.35)
 	var pose := AROUND_GRENADE if grenade else FIST
 	_place(1, [wrist, pose if let_go <= 0.0 else _mix(pose, OPEN, let_go), -20.0], elbow)
+
+
+## The left hand holds the bomb and the right one types on it.
+func hold_bomb(view: Transform3D, time: float) -> void:
+	held = -1
+	arms[0].show()
+	var eye := view.affine_inverse()
+	_place(0, [_at(Vector3(-0.125, -0.010, 0.085), -16.0, 6.0, 78.0), AROUND_MAGAZINE, SIDE_TWIST], eye * Vector3(-0.26, -0.44, -0.10))
+	# One key after the other, each a little further along.
+	var key := floorf(time * 5.0)
+	var press := sin(fposmod(time * 5.0, 1.0) * PI)
+	var spot := Vector3(0.055 + 0.014 * sin(key * 2.4), 0.095 - 0.016 * press, 0.115 + 0.010 * cos(key * 1.7))
+	_place(1, [_at(spot, 14.0, -24.0, -8.0), POINTING, -10.0], eye * Vector3(0.28, -0.40, -0.02))
 
 
 ## The left hand pulls the pin of a grenade that was at `at`, and leaves with it.

@@ -219,7 +219,9 @@ fn world() -> World {
         block([1040.0, 1536.0], [-1000.0, -968.0]),
         // Mid doors.
         block([-320.0, -240.0], [200.0, 232.0]),
-        block([-80.0, 320.0], [200.0, 232.0]),
+        block([-80.0, 240.0], [200.0, 232.0]),
+        // Too high to climb alone: one stands below, the other sees all of mid.
+        cuboid([240.0, 0.0, 200.0], [320.0, 150.0, 232.0]),
         // Break up the long views across both bases.
         block([-700.0, -668.0], [1150.0, 1408.0]),
         block([668.0, 700.0], [960.0, 1190.0]),

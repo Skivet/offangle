@@ -36,6 +36,8 @@ const SLIDE_ROOM: f32 = 280.0;
 const MEMORY_SECONDS: f32 = 4.0;
 /// Aim trails a target that changes direction by this long.
 const TRACKING_LAG: f32 = 0.12;
+/// They hold a teammate on their shoulders for this long.
+const CARRY_SECONDS: f32 = 20.0;
 /// They fire at wood for this long after someone went behind it.
 const SPAM_SECONDS: f32 = 1.4;
 /// But only if at least this share of the damage gets through.
@@ -108,6 +110,7 @@ pub struct Bot {
     ordered: Option<(Vec3, Option<usize>)>,
     /// The arrival they last shopped for.
     shopped: u32,
+    carried: f32,
 }
 
 impl Bot {
@@ -140,6 +143,7 @@ impl Bot {
             ticks: seed as u32,
             ordered: None,
             shopped: u32::MAX,
+            carried: 0.0,
         }
     }
 
@@ -219,13 +223,29 @@ impl Bot {
             (wish, false, false)
         };
 
+        // Whoever stands on them wants them to stay, but not forever.
+        self.carried = if game.carries_someone(me) {
+            self.carried + TICK
+        } else {
+            (self.carried - TICK).max(0.0)
+        };
+        let carrying = game.carries_someone(me) && self.carried < CARRY_SECONDS;
+        let (wish, duck) = if carrying {
+            self.progress_from = Vec3::INFINITY;
+            input.movement.jump_pressed = false;
+            input.movement.jump_held = false;
+            (Vec3::ZERO, false)
+        } else {
+            (wish, duck)
+        };
+
         let (sin, cos) = self.aim.yaw.sin_cos();
         input.movement = movement::Input {
             forward: wish.dot(Vec3::new(-sin, 0.0, -cos)),
             side: wish.dot(Vec3::new(cos, 0.0, -sin)),
             yaw: self.aim.yaw,
             pitch: self.aim.pitch,
-            duck: duck || input.movement.duck,
+            duck: duck || input.movement.duck && !carrying,
             ..input.movement
         };
         input.aims = vec![(0.0, self.aim)];

@@ -142,6 +142,13 @@ impl Game {
         }
     }
 
+    /// Whether someone has both hands on the bomb. Attackers only ever plant,
+    /// and defenders defuse.
+    pub fn is_planting(&self, who: usize) -> bool {
+        let fighter = &self.fighters[who];
+        fighter.work > 0.0 && fighter.is_alive() && self.is_attacker(who)
+    }
+
     /// The part of `end_tick` that belongs to bomb rounds.
     pub(crate) fn update_rounds(&mut self, level: &Level) {
         let Some(objective) = &level.objective else {

@@ -1,4 +1,4 @@
-use sim::game::{Act, Input, Press, Slot, YOU, step};
+use sim::game::{Act, Input, Press, Slot, Trigger, YOU, step};
 use sim::grenade::Kind;
 use sim::gun::Gun;
 use sim::nav::Nav;
@@ -196,6 +196,84 @@ fn planting_defusing_and_exploding_decide_rounds() {
         (1, Some((0, Reason::OutOfTime)))
     );
     assert!(game.fighters[YOU].is_alive());
+}
+
+/// Planting takes both hands: no gun is ready until it is drawn again.
+#[test]
+fn planting_puts_the_gun_away() {
+    let level = depot();
+    let plant = level.objective.as_ref().unwrap().sites[0].plant;
+    // How long after letting go of the bomb the first shot comes.
+    let first_shot = |attacker: bool, seconds: f64| {
+        let mut game = Game::bomb_rounds(&level, 1, 3, false);
+        let mut inputs = vec![Input::default(); 2];
+        run(&level, &mut game, &inputs, 5.5);
+        let who = if attacker { YOU } else { 1 };
+        if !attacker {
+            game.fighters[YOU].body = State::at(plant);
+            inputs[YOU].using = true;
+            run(&level, &mut game, &inputs, 3.2);
+            inputs[YOU].using = false;
+        }
+        game.fighters[who].body = State::at(plant + Vec3::X * 40.0);
+        // Halfway through a reload, with the sights up and the trigger held.
+        game.fighters[who].pistol.ammo = 3;
+        game.fighters[who].slot = Slot::Pistol;
+        inputs[who].reload = true;
+        run(&level, &mut game, &inputs, 0.2);
+        assert!(game.fighters[who].pistol.reload_left > 0.0);
+        inputs[who].using = true;
+        inputs[who].movement.aim = true;
+        run(&level, &mut game, &inputs, 0.1);
+        assert_eq!(game.is_planting(who), attacker);
+        if attacker {
+            // Nothing but the bomb: no reload, no sights, nothing dropped.
+            inputs[who].presses = vec![Press {
+                at: 0.0,
+                aim: Aim::default(),
+                act: Act::Drop,
+            }];
+            run(&level, &mut game, &inputs, 0.005);
+            inputs[who].presses.clear();
+            run(&level, &mut game, &inputs, 0.5);
+            assert_eq!(game.fighters[who].body.sights, 0.0);
+            inputs[who].reload = false;
+            inputs[who].movement.aim = false;
+            run(&level, &mut game, &inputs, seconds - 0.5);
+            let fighter = &game.fighters[who];
+            assert_eq!((fighter.pistol.reload_left, fighter.pistol.ammo), (0.0, 3));
+            assert_eq!((fighter.body.sights, fighter.slot), (0.0, Slot::Pistol));
+            assert!(game.loose.is_empty());
+        } else {
+            game.fighters[who].pistol.reload_left = 0.0;
+        }
+        inputs[who].reload = false;
+        inputs[who].movement.aim = false;
+        inputs[who].using = false;
+        inputs[who].trigger = Some(Trigger {
+            from: 0.0,
+            until: f32::INFINITY,
+            click_aim: Some(Aim::default()),
+        });
+        let mut waited = 0.0;
+        while game.fighters[who].shots_fired == 0 {
+            run(&level, &mut game, &inputs, 0.005);
+            waited += TICK;
+            assert!(waited < 2.0, "never shot");
+        }
+        (waited, game.rounds.as_ref().unwrap().is_planted())
+    };
+    let (broken_off, planted) = first_shot(true, 1.0);
+    assert!(
+        !planted && (0.29..0.33).contains(&broken_off),
+        "{broken_off}"
+    );
+    let (done, planted) = first_shot(true, 2.95);
+    println!("LAB first shot {broken_off} after breaking off, {done} after planting");
+    assert!(planted && done < 0.33, "{done}");
+    // Whoever defuses keeps the gun at hand.
+    let (defusing, _) = first_shot(false, 0.0);
+    assert!(defusing < 0.05, "{defusing}");
 }
 
 #[test]

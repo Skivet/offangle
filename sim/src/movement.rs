@@ -3,12 +3,12 @@
 
 use crate::portal::{self, Portal, Space, carry_aim};
 use crate::rifle::Aim;
-use crate::{Hull, Tuning};
+use crate::{Hull, Trace, Tuning};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 const HALF_WIDTH: f32 = 16.0;
-const STAND_HEIGHT: f32 = 72.0;
+pub(crate) const STAND_HEIGHT: f32 = 72.0;
 const DUCK_HEIGHT: f32 = 54.0;
 pub const STAND_EYE: f32 = 64.0;
 pub const DUCK_EYE: f32 = 46.0;
@@ -36,6 +36,13 @@ const VAULT_SPEED: f32 = 120.0;
 const VAULT_FORWARD: f32 = 48.0;
 /// Falling faster than this, nobody holds on to a ledge.
 const VAULT_FALL: f32 = -200.0;
+
+/// Nobody can stand on people who move faster than this.
+const STEADY_SPEED: f32 = 60.0;
+/// Feet stay this far above a head, as above any ground.
+const HEAD_GAP: f32 = 1.0 / 32.0;
+/// Heads coming up lift feet that are this little below them.
+const HEAD_LIFT: f32 = 6.0;
 
 /// Leaving a portal in the floor is at least this fast.
 const FLOOR_EXIT_SPEED: f32 = 270.0;
@@ -106,6 +113,8 @@ pub struct State {
     pub pos: Vec3,
     pub vel: Vec3,
     pub on_ground: bool,
+    /// The ground is a teammate.
+    pub on_head: bool,
     pub ducked: bool,
     pub eye_height: f32,
     pub sliding: bool,
@@ -130,6 +139,7 @@ impl State {
             pos,
             vel: Vec3::ZERO,
             on_ground: false,
+            on_head: false,
             ducked: false,
             eye_height: STAND_EYE,
             sliding: false,
@@ -155,6 +165,15 @@ impl State {
     pub fn hull(&self) -> Hull {
         hull(self.ducked)
     }
+
+    /// Where someone else can stand: only on people who keep still with both
+    /// feet on real ground, so there are no towers.
+    pub fn shoulders(&self) -> Option<Vec3> {
+        let steady = self.on_ground && !self.on_head && !self.sliding;
+        let still = self.speed() < STEADY_SPEED && self.vault.is_none();
+        let top = self.eye_height + STAND_HEIGHT - STAND_EYE;
+        (steady && still).then_some(self.pos + Vec3::Y * top)
+    }
 }
 
 fn hull(ducked: bool) -> Hull {
@@ -174,14 +193,33 @@ pub fn step<'a>(
     input: &Input,
     dt: f32,
 ) -> State {
+    step_over(world, &[], tuning, state, input, dt)
+}
+
+/// The same with teammates to stand on: `heads` are the tops of theirs.
+pub fn step_over<'a>(
+    world: impl Into<Space<'a>>,
+    heads: &[Vec3],
+    tuning: &Tuning,
+    state: &State,
+    input: &Input,
+    dt: f32,
+) -> State {
     let mut mover = Mover {
         world: world.into(),
+        heads,
         tuning,
         dt,
         s: *state,
     };
     mover.run(input);
     mover.s
+}
+
+/// Whether someone at `feet` stands over this head.
+fn is_over(feet: Vec3, head: Vec3) -> bool {
+    let away = (feet - head).abs();
+    away.x < HALF_WIDTH * 2.0 && away.z < HALF_WIDTH * 2.0
 }
 
 /// The horizontal direction the keys point in, or zero.
@@ -194,13 +232,59 @@ pub fn wish_dir(input: &Input) -> Vec3 {
 
 struct Mover<'a> {
     world: Space<'a>,
+    /// The tops of the heads that can be stood on.
+    heads: &'a [Vec3],
     tuning: &'a Tuning,
     dt: f32,
     s: State,
 }
 
 impl Mover<'_> {
+    /// Like tracing through the world, except that whoever comes down on a
+    /// teammate's head stops there. From the side and from below they are air.
+    fn trace(&self, start: Vec3, end: Vec3, hull: Hull) -> Trace {
+        let mut trace = self.world.trace(start, end, hull);
+        for head in self.heads {
+            let (above, below) = (start.y - head.y, end.y - head.y);
+            if above < -0.01 || below >= 0.0 || trace.start_solid {
+                continue;
+            }
+            let fraction = (above / (above - below)).max(0.0);
+            let at = start.lerp(end, fraction);
+            if fraction < trace.fraction && is_over(at, *head) {
+                trace.fraction = fraction;
+                trace.end = at.with_y(head.y + HEAD_GAP);
+                trace.normal = Vec3::Y;
+            }
+        }
+        trace
+    }
+
+    /// The head these feet stand on.
+    fn head_below(&self) -> Option<Vec3> {
+        let feet = self.s.pos;
+        let near = |head: &&Vec3| (feet.y - head.y).abs() < 0.1 && is_over(feet, **head);
+        self.heads.iter().find(near).copied()
+    }
+
+    /// Someone who gets up takes along whoever stands on them.
+    fn be_lifted(&mut self) {
+        if self.s.vel.y > 0.0 && !self.s.on_ground {
+            return;
+        }
+        let feet = self.s.pos;
+        let under =
+            |head: &&Vec3| (0.0..HEAD_LIFT).contains(&(head.y - feet.y)) && is_over(feet, **head);
+        if let Some(head) = self.heads.iter().find(under) {
+            let up = feet.with_y(head.y + HEAD_GAP);
+            if !self.world.trace(feet, up, self.s.hull()).hit() {
+                self.s.pos = up;
+            }
+        }
+    }
+
     fn run(&mut self, input: &Input) {
+        self.be_lifted();
         self.duck(input.duck);
         let raise = self.dt / (self.tuning.sights_seconds * input.raise).max(0.01);
         let raise = if input.aim { raise } else { -raise };
@@ -460,7 +544,9 @@ impl Mover<'_> {
             }
         } else if !want && self.s.ducked {
             let lowered = self.s.pos - Vec3::Y * AIR_DUCK_LIFT;
-            if !self.s.on_ground && self.world.is_free(lowered, hull(false)) {
+            let free = self.world.is_free(lowered, hull(false))
+                && !self.trace(self.s.pos, lowered, hull(false)).hit();
+            if !self.s.on_ground && free {
                 self.s.ducked = false;
                 self.shift_feet(-AIR_DUCK_LIFT);
             } else if self.world.is_free(self.s.pos, hull(false)) {
@@ -501,7 +587,7 @@ impl Mover<'_> {
         }
 
         let dest = self.s.pos + self.s.vel * self.dt;
-        if self.world.trace(self.s.pos, dest, self.s.hull()).hit() {
+        if self.trace(self.s.pos, dest, self.s.hull()).hit() {
             self.step_move();
         } else {
             self.s.pos = dest;
@@ -529,7 +615,7 @@ impl Mover<'_> {
                 break;
             }
             let dest = self.s.pos + self.s.vel * time_left;
-            let trace = self.world.trace(self.s.pos, dest, self.s.hull());
+            let trace = self.trace(self.s.pos, dest, self.s.hull());
             if trace.start_solid {
                 self.s.vel = Vec3::ZERO;
                 return;
@@ -571,14 +657,9 @@ impl Mover<'_> {
 
         self.s = start;
         let rise = Vec3::Y * (STEP_HEIGHT + 1.0 / 32.0);
-        self.s.pos = self
-            .world
-            .trace(start.pos, start.pos + rise, start.hull())
-            .end;
+        self.s.pos = self.trace(start.pos, start.pos + rise, start.hull()).end;
         self.slide_move();
-        let down = self
-            .world
-            .trace(self.s.pos, self.s.pos - rise, start.hull());
+        let down = self.trace(self.s.pos, self.s.pos - rise, start.hull());
         self.s.pos = down.end;
 
         let travelled = |s: &State| (s.pos - start.pos).with_y(0.0).length_squared();
@@ -591,13 +672,8 @@ impl Mover<'_> {
     /// Hugs the floor when walking down stairs and slopes.
     fn stay_on_ground(&mut self) {
         let hull = self.s.hull();
-        let top = self
-            .world
-            .trace(self.s.pos, self.s.pos + Vec3::Y * 2.0, hull)
-            .end;
-        let down = self
-            .world
-            .trace(top, self.s.pos - Vec3::Y * STEP_HEIGHT, hull);
+        let top = self.trace(self.s.pos, self.s.pos + Vec3::Y * 2.0, hull).end;
+        let down = self.trace(top, self.s.pos - Vec3::Y * STEP_HEIGHT, hull);
         if down.hit() && !down.start_solid && down.normal.y >= WALKABLE_Y {
             self.s.pos = down.end;
         }
@@ -605,15 +681,15 @@ impl Mover<'_> {
 
     fn find_ground(&mut self) {
         self.s.on_ground = false;
+        self.s.on_head = false;
         if self.s.vel.y > LEAVE_GROUND_SPEED {
             return;
         }
-        let down = self
-            .world
-            .trace(self.s.pos, self.s.pos - Vec3::Y * 2.0, self.s.hull());
+        let down = self.trace(self.s.pos, self.s.pos - Vec3::Y * 2.0, self.s.hull());
         if down.hit() && down.normal.y >= WALKABLE_Y {
             self.s.on_ground = true;
             self.s.pos = down.end;
+            self.s.on_head = self.head_below().is_some();
         }
     }
 }

@@ -35,6 +35,10 @@ impl Target {
         self.health > 0.0
     }
 
+    pub fn is_still(&self) -> bool {
+        self.sweep == 0.0
+    }
+
     /// Position of the feet. Depends only on time, so it is exact at any
     /// moment within a tick.
     pub fn pos(&self, time: f64) -> Vec3 {

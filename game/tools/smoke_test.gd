@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -243,12 +243,16 @@ func _controller_plant() -> void:
 	await _seconds(0.5)
 	await _save("controller_plant")
 	_check("and plants at a site", player.get_work().x > 0.2)
+	var hands: Node3D = root.get_node("Main/Player/Camera/Viewmodel")
+	_check("with the hands on the bomb and no gun", player.is_planting() and hands.bomb.visible and hands.guns.all(func(g: Node3D) -> bool: return not g.visible))
 	for i in 50:
 		if player.get_round().bomb == "planted" or not player.get_fighters()[0].alive:
 			break
 		await _seconds(0.1)
 	_check("until the bomb is down", player.get_round().bomb == "planted")
 	_pad(JOY_BUTTON_X, false)
+	await _seconds(0.5)
+	_check("then the gun comes back up", not hands.bomb.visible and hands.guns.any(func(g: Node3D) -> bool: return g.visible))
 
 
 func _cover() -> void:
@@ -267,6 +271,25 @@ func _cover() -> void:
 			_check("and loses damage (%.0f)" % shots[0].damage, shots[0].damage > 10.0 and shots[0].damage < 30.0)
 			_check("it leaves two holes", shots[0].holes.size() == 4)
 	await _save("cover")
+
+
+func _boost() -> void:
+	menu.play(player.start_practice)
+	# Next to the platform stands a dummy that never moves.
+	for place: Array in [["alone the platform is too high", Vector3(676, 1, 380), 20.0], ["from a head you get onto it", Vector3(676, 74, 410), 100.0]]:
+		player.teleport(place[1], -90.0, 0.0)
+		await _seconds(0.4)
+		if place[2] > 50.0:
+			_check("a head holds you", player.is_on_ground() and player.get_fighters()[0].position.y > 1.5)
+			await _save("boost")
+		_key(KEY_W, true)
+		_key(KEY_SPACE, true)
+		await _seconds(1.0)
+		_key(KEY_SPACE, false)
+		_key(KEY_W, false)
+		await _seconds(0.3)
+		var high := player.get_fighters()[0].position.y as float
+		_check("%s (%.2f m)" % [place[0], high], (high > 2.0) == (place[2] > 50.0))
 
 
 func _loose() -> void:
@@ -985,7 +1008,8 @@ func _rounds() -> void:
 	var pictures := 0
 	var planted := false
 	var ended := false
-	for i in 400:
+	# The longest of 109 measured rounds took 50 seconds.
+	for i in 500:
 		await _seconds(0.1)
 		var now := player.get_round()
 		if now.bomb == "planted" and not planted:

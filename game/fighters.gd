@@ -199,12 +199,13 @@ func _stand(body: Dictionary, now: Dictionary, step: Vector3, moved: float, delt
 ## What someone holds tells you what they are up to. Returns which gun it is, if
 ## any.
 func _show_held(body: Dictionary, now: Dictionary) -> int:
-	body.knife.visible = now.holding == 6
-	var throwing: int = now.holding - 2 if now.holding >= 2 and now.holding <= 5 else -1
+	body.knife.visible = now.holding == 6 and not now.planting
+	body.bomb.visible = now.planting
+	var throwing: int = now.holding - 2 if now.holding >= 2 and now.holding <= 5 and not now.planting else -1
 	for kind in 4:
 		body.grenades[kind].visible = kind == throwing
 	var model := -1
-	if now.empty:
+	if now.empty or now.planting:
 		pass
 	elif now.holding == 1:
 		model = GunModels.PORTAL
@@ -241,7 +242,7 @@ func _pushed(body: Dictionary, now: Dictionary, index: int) -> Vector3:
 func _move_left_hand(body: Dictionary, model: int, reload: float, delta: float) -> void:
 	var arm: LeftArm = body.arm
 	if model < 0:
-		arm.reach(LeftArm.ON_GUARD, 14.0, delta)
+		arm.reach(LeftArm.ON_BOMB if body.bomb.visible else LeftArm.ON_GUARD, 14.0, delta)
 		return
 	var hold: Vector3 = LeftArm.ON_PISTOL if GunModels.is_sidearm(model) else arm.wrist
 	var magazine: Node3D = body.guns[model].get_node("Magazine")
@@ -357,6 +358,11 @@ func _build(index: int) -> Dictionary:
 		gun.add_child(grenade)
 		grenades.append(grenade)
 
+	var bomb: Node3D = preload("res://objective.gd").model(Style.toon(Color(0.95, 0.16, 0.08), Color.BLACK))
+	bomb.transform = Transform3D(Basis.from_euler(Vector3(0.45, 0.0, 0.0)).scaled(Vector3.ONE * 0.7), Vector3(0.05, 1.20, -0.36) - gun.position)
+	bomb.hide()
+	gun.add_child(bomb)
+
 	# Where the left wrist is when the hand is on a gun's magazine and its bolt.
 	var holds: Array[Array] = []
 	for model in models:
@@ -387,7 +393,7 @@ func _build(index: int) -> Dictionary:
 	return {
 		"root": root, "upper": upper, "head": head, "legs": legs, "hip": hip, "gun": gun, "gun_rest": gun.position, "guns": models, "arm": gun.get_node("LeftArm"), "holds": holds, "model": 0, "skin": -1,
 		"knife": knife, "knife_swing": 0.0, "kick": 0.0, "flinch": 0.0, "busy": 0.0,
-		"grenades": grenades, "flash": flash, "toon": toon, "shot_sound": shot_sound,
+		"grenades": grenades, "bomb": bomb, "flash": flash, "toon": toon, "shot_sound": shot_sound,
 		"step_sound": step_sound, "passages": 0, "hidden": false, "fall": null, "in_head": 0.0, "stride": 0.0, "way": 0.0, "turn": 0.0, "backwards": false, "hip_width": boxes[2][1].x / 4.0, "in_air": 0.0, "slide": 0.0, "was_sliding": false, "vaulting": false, "slide_sound": slide_sound, "since_step": 0.0, "reload": -1.0, "glow": 0.0,
 	}
 

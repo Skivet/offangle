@@ -193,6 +193,9 @@ RX 5700 XT:
 - A won round pays 3250, a lost one 1400 and more after several in a row. Kills
   pay 300, with the shotgun 900, the SMG 600, the marksman rifle 200 and the
   knife 1500. Planting and defusing pay 300.
+- Planting takes 3 seconds and both hands. Your gun is away, a reload you had
+  started is lost, and once the bomb is down or you let go, it takes 0.3 seconds
+  to draw it again. Whoever defuses can shoot as soon as they let go.
 - Bullets go through wooden crates and nothing else. Every low crate you see
   planks on is wooden; steel, concrete and everything taller is safe. Through a
   normal crate, the marksman rifle keeps about 75 % of its damage, the rifle and
@@ -225,6 +228,16 @@ RX 5700 XT:
   includes most single crates. You keep your speed but never gain any, you can't
   aim well on the way, and others hear it like running. A short press of the jump
   key is only a jump.
+- You can stand on a teammate's head. They duck, you jump on, they get up, and
+  from there you can climb almost twice as high as alone. It works only while
+  they stay in place: if they walk off or die, you fall. Nobody can stand on a
+  third person, and from the side teammates never block each other. Bots hold
+  still while you stand on them.
+- Places made for this: on Depot, the gap in the wall next to mid doors, the
+  tall crate behind A and the long block at B; on Viaduct, from the plaza
+  straight onto A's terrace, and the tall crates on both sides of the bridge.
+  Whoever is up there is seen from far away, and one blast hits both. In the
+  range, a dummy next to the platform lets you try it alone.
 - A slide starts with a push and slows down from there, over about ten meters. It
   goes further downhill. Holding it to the very end costs time, because you still
   have to get up. The next push is ready after two seconds on foot. Before that,
@@ -246,8 +259,9 @@ RX 5700 XT:
 ## Known limits
 
 - Bots don't chat, and they only pick up guns they happen to walk over. They
-  climb and drop off ledges where it saves a detour, but don't stand on crates. They use the portal gun only from
-  places they worked out before the match, not on the spur of the moment.
+  climb and drop off ledges where it saves a detour, but don't stand on crates
+  or boost each other. They use the portal gun only from places they worked out
+  before the match, not on the spur of the moment.
 - Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
   quality* under Settings, Video helps on slower machines.

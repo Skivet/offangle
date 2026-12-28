@@ -162,6 +162,8 @@ pub fn gray_room() -> World {
         cuboid([-900.0, 0.0, 900.0], [-868.0, 128.0, 1200.0]),
         cuboid([-772.0, 0.0, 900.0], [-740.0, 128.0, 1200.0]),
         cuboid([-868.0, 58.0, 900.0], [-772.0, 128.0, 1200.0]),
+        // A step next to a dummy, to climb onto the platform from its head.
+        cuboid([636.0, 0.0, 444.0], [700.0, 32.0, 500.0]).wooden(),
         // Platform reached by the stairs or the walkable ramp.
         cuboid([700.0, 0.0, 200.0], [1100.0, 128.0, 500.0]),
         ramp([444.0, 0.0, 200.0], [700.0, 128.0, 328.0], Uphill::PosX),
@@ -207,5 +209,7 @@ pub fn targets() -> Vec<Target> {
         Target::standing(vec3(592.0, 0.0, -340.0)),
         Target::strafing(vec3(0.0, 0.0, -350.0), 300.0, 215.0),
         Target::strafing(vec3(0.0, 0.0, -850.0), 450.0, 215.0),
+        // To stand on, next to the platform.
+        Target::standing(vec3(676.0, 0.0, 410.0)),
     ]
 }

@@ -1441,3 +1441,33 @@ fn the_first_click_wins_when_the_other_is_closer() {
 fn the_first_click_wins_when_the_other_is_further() {
     close_calls([20.0, 90.0]);
 }
+
+#[test]
+fn standing_on_a_teammate_is_steady_online() {
+    let people = (0..4).map(|i| person(i, FAR, 144.0)).collect();
+    let mut net = Net::new(rounds(2, 13), people);
+    net.wait_for(Phase::Live);
+    let mate = (1..4).find(|&i| net.team_of(i) == net.team_of(0)).unwrap();
+    let seats = [net.seat_of(0), net.seat_of(mate)];
+    let spot = net.server.game.fighters[seats[1]].body.pos;
+    net.server.game.fighters[seats[1]].body = State::at(spot);
+    net.server.game.fighters[seats[0]].body = State::at(spot + Vec3::Y * 74.0);
+    net.wait(1.0);
+    let before = net.people[0].link.stats.corrections;
+    let mut lowest = f32::INFINITY;
+    for frame in 0..144 * 4 * 3 {
+        let duck = frame / 144 % 2 == 0;
+        net.frame(|who, _| Keys {
+            duck: who == mate && duck,
+            ..Keys::default()
+        });
+        let up = net.people[0].screen.as_ref().unwrap().fighters[YOU].body;
+        lowest = lowest.min(up.pos.y - spot.y);
+        assert!(up.on_head, "fell off at frame {frame}: {up:?}");
+    }
+    let corrections = net.people[0].link.stats.corrections - before;
+    // Down and up again with the one below, without being pulled around.
+    println!("LAB boost: {corrections} corrections, lowest {lowest}");
+    assert!((53.5..54.5).contains(&lowest), "{lowest}");
+    assert!(corrections < 20, "{corrections} corrections");
+}

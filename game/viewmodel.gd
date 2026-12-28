@@ -25,6 +25,10 @@ const DRAW_SECONDS := 0.3
 const THROW_SECONDS := 0.2
 const AFTER_THROW := 0.25
 const GRENADE_SIZE := 0.9
+## The slot while planting, when both hands are on the bomb.
+const BOMB := -1
+const BOMB_AT := Vector3(0.0, -0.20, -0.40)
+const BOMB_SIZE := 0.62
 ## Moves of the hand, as [time from 0 to 1, position, rotation].
 const SLASH := [
 	[0.0, Vector3.ZERO, Vector3.ZERO],
@@ -83,6 +87,8 @@ var skin := -1
 var slide := 0.0
 var slide_sound := AudioStreamPlayer.new()
 var grenades: Array[Node3D] = []
+var bomb: Node3D
+var typed := 0.0
 var slot := 0
 var raise := 1.0
 var raise_seconds := DRAW_SECONDS
@@ -145,6 +151,13 @@ func _ready() -> void:
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(grenade)
 		grenades.append(grenade)
+	bomb = preload("res://objective.gd").model(Style.toon(Color(0.95, 0.16, 0.08), Color.BLACK))
+	# Tilted, so that you see the top.
+	bomb.transform = Transform3D(Basis.from_euler(Vector3(0.55, 0.0, 0.0)).scaled(Vector3.ONE * BOMB_SIZE), Vector3.ZERO)
+	for part: MeshInstance3D in bomb.find_children("*", "MeshInstance3D", true, false):
+		part.material_override.set_shader_parameter("clip_scale", CLIP_SCALE)
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bomb)
 	guns[0].get_node("Muzzle").add_child(muzzle)
 	add_child(hands)
 	hands.dress(People.LOOKS[0], Style.TEAMS[1], CLIP_SCALE)
@@ -222,7 +235,7 @@ func _process(delta: float) -> void:
 	sprint = move_toward(sprint, 1.0 if player.is_sprinting() and slot != 6 else 0.0, delta / 0.15)
 	var carry := smoothstep(0.0, 1.0, sprint) * hip
 	var eye := Vector3(0, -(GunModels.SCOPE_SIGHT if gun == GunModels.MARKSMAN else GunModels.SIGHT), SIGHTS_AT[gun])
-	position = (HELD[gun] if slot in [0, 7] else REST).lerp(eye, sights) + bob * (1.0 - 0.85 * sights)
+	position = (HELD[gun] if slot in [0, 7] else BOMB_AT if slot == BOMB else REST).lerp(eye, sights) + bob * (1.0 - 0.85 * sights)
 	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.22 - carry * 0.04 + dip * (1.0 - 0.85 * sights), kick * 0.055)
 	position += Hands.GUNS[gun].moved * work + Vector3(0, 0.010 * pushed, 0.014 * pulled)
 	# With the sights up the view shows all recoil already, so they stay put.
@@ -253,6 +266,9 @@ func _process(delta: float) -> void:
 	if throwing > 0.0:
 		var share := 1.0 - throwing / THROW_SECONDS
 		hands.hold_one(true, _along(UNDERHAND if low else OVERHAND, share) * _grenade_rest(), transform, smoothstep(0.15, 0.4, share))
+	elif slot == BOMB:
+		typed += delta
+		hands.hold_bomb(transform, typed)
 	elif slot == 6:
 		hands.hold_one(false, knife.transform * knife.get_child(0).transform, transform)
 	elif slot >= 2 and slot <= 5:
@@ -290,7 +306,7 @@ func _land(delta: float) -> void:
 
 ## Arm back while the pin is pulled, and forward when you let go.
 func _throw(delta: float) -> void:
-	var now := player.is_pin_pulled()
+	var now := player.is_pin_pulled() and not player.is_planting()
 	throwing = maxf(throwing - delta, 0.0)
 	since_pin += delta
 	if now and not pin:
@@ -299,7 +315,7 @@ func _throw(delta: float) -> void:
 		# The left button throws far, the right one short and low.
 		low = Input.is_action_pressed("alt_fire") and not Input.is_action_pressed("fire")
 		thrown = slot - 2
-	elif pin and visible and not player.paused and raise >= 1.0:
+	elif pin and visible and not player.paused and raise >= 1.0 and not player.is_planting():
 		# Changing your mind and taking something else isn't a throw.
 		if player.get_slot() == thrown + 2 or player.get_grenades()[thrown] == 0:
 			throwing = THROW_SECONDS
@@ -326,7 +342,7 @@ func _bump(progress: float, moment: float) -> float:
 
 
 func _show_slot(delta: float) -> void:
-	var now := player.get_slot()
+	var now := BOMB if player.is_planting() else player.get_slot()
 	if now != slot:
 		slot = now
 		raise = 0.0
@@ -346,7 +362,7 @@ func _show_slot(delta: float) -> void:
 		raise = 0.0
 		muzzle.reparent(guns[gun].get_node("Muzzle"), false)
 	for number in GunModels.PORTAL:
-		guns[number].visible = number == held and throwing <= 0.0
+		guns[number].visible = number == held and slot != BOMB and throwing <= 0.0
 	portal_gun.visible = slot == 1 and throwing <= 0.0
 	if portal_gun.visible:
 		# It spins up with every portal.
@@ -354,6 +370,7 @@ func _show_slot(delta: float) -> void:
 		portal_gun.get_node("Core").rotation.z -= delta * 0.9
 		portal_gun.get_node("Core").position.y = 0.004 + sin(Time.get_ticks_msec() * 0.0022) * 0.004
 	knife.visible = slot == 6 and throwing <= 0.0
+	bomb.visible = slot == BOMB and throwing <= 0.0
 	for kind in 4:
 		grenades[kind].visible = slot == kind + 2 and throwing <= 0.0
 	var shot := player.get_portal_shot()

@@ -483,8 +483,8 @@ impl Client {
     ) -> glam::Vec3 {
         let before = self.game.fighters[YOU].clone();
         self.game = game;
-        let mut inputs = vec![Input::default(); self.game.fighters.len()];
         for input in unconfirmed {
+            let mut inputs = self.guess_others();
             inputs[YOU] = input.clone();
             self.game = self.run(&inputs, TICK).0;
             self.game.settle();
@@ -532,11 +532,24 @@ impl Client {
         }
     }
 
+    /// What the others may be doing until the server tells. Someone who ducks
+    /// probably stays down, which matters to whoever stands on them.
+    fn guess_others(&self) -> Vec<Input> {
+        let fighters = self.game.fighters.iter();
+        fighters
+            .map(|fighter| {
+                let mut input = Input::default();
+                input.movement.duck = fighter.body.ducked;
+                input
+            })
+            .collect()
+    }
+
     fn inputs(&self, keys: Keys) -> Vec<Input> {
         match &self.crew {
             Some(crew) => crew.inputs(|_| self.input(keys)),
             None => {
-                let mut inputs = vec![Input::default(); self.game.fighters.len()];
+                let mut inputs = self.guess_others();
                 inputs[YOU] = self.input(keys);
                 inputs
             }

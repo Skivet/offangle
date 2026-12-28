@@ -8,7 +8,7 @@ use crate::grenade::{self, Gap, Grenade, Kind, Smoke};
 use crate::gun::Gun;
 use crate::loose::Loose;
 use crate::mark::{MARK_SECONDS, Mark};
-use crate::movement::{self, STAND_EYE, State};
+use crate::movement::{self, STAND_EYE, STAND_HEIGHT, State};
 use crate::past::{MAX_REWIND, Past};
 use crate::portal::{self, Leg, Pair, Space, Wood};
 use crate::random;
@@ -634,6 +634,32 @@ impl Game {
         }
     }
 
+    /// The heads `who` can stand on: those of teammates who keep still, and of
+    /// practice dummies that do.
+    pub fn heads_for(&self, who: usize) -> Vec<Vec3> {
+        let team = self.fighters[who].team;
+        let mates = self.fighters.iter().enumerate();
+        let mates = mates.filter(|(i, f)| *i != who && team.is_some() && f.team == team);
+        let mates = mates.filter(|(_, f)| f.is_alive() && !f.hidden);
+        let dummies = self.targets.iter().filter(|t| t.is_up() && t.is_still());
+        mates
+            .filter_map(|(_, f)| f.body.shoulders())
+            .chain(dummies.map(|t| t.pos(self.time) + Vec3::Y * STAND_HEIGHT))
+            .collect()
+    }
+
+    /// Whether a teammate stands on `who`.
+    pub fn carries_someone(&self, who: usize) -> bool {
+        let Some(head) = self.fighters[who].body.shoulders() else {
+            return false;
+        };
+        self.fighters.iter().enumerate().any(|(i, f)| {
+            let away = f.body.pos - head;
+            let over = away.x.abs().max(away.z.abs()) < 32.0 && away.y.abs() < 8.0;
+            i != who && f.is_alive() && f.body.on_head && over && !self.are_enemies(who, i)
+        })
+    }
+
     /// Where `eye` sees `point`, directly or through portals, unless walls or
     /// smoke are in the way.
     pub fn sight(&self, world: &World, eye: Vec3, point: Vec3) -> Option<Vec3> {
@@ -963,7 +989,15 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
         .as_ref()
         .is_some_and(|r| r.phase == Phase::Freeze && game.time < r.phase_ends);
     let mut inputs = inputs.to_vec();
-    for (input, fighter) in inputs.iter_mut().zip(&game.fighters) {
+    for (who, (input, fighter)) in inputs.iter_mut().zip(&game.fighters).enumerate() {
+        // Both hands are on the bomb, not on a gun.
+        let planting = game.is_planting(who);
+        if planting {
+            input.reload = false;
+            input
+                .presses
+                .retain(|p| !matches!(p.act, Act::Drop | Act::Take));
+        }
         if frozen || fighter.work > 0.0 {
             input.movement = movement::Input {
                 yaw: input.movement.yaw,
@@ -987,7 +1021,7 @@ fn allowed(game: &Game, inputs: &[Input]) -> Vec<Input> {
             });
         }
         let gun = fighter.gun();
-        input.movement.aim &= gun.is_some_and(|w| w.reload_left == 0.0);
+        input.movement.aim &= gun.is_some_and(|w| w.reload_left == 0.0) && !planting;
         // Shooting comes first, without any delay.
         input.movement.sprint &= input.trigger.is_none();
         input.movement.pace = fighter.pace();
@@ -1109,6 +1143,14 @@ pub fn step_with(
         } else {
             0.0
         };
+        if fighter.work > 0.0 && game.is_attacker(i) {
+            // Whatever was in hand is put away, and has to be drawn again.
+            if let Some(gun) = fighter.gun_mut() {
+                gun.cancel_reload();
+            }
+            fighter.ready_at = game.time + dt as f64 + DRAW_SECONDS;
+            fighter.portal_ready_at = fighter.portal_ready_at.max(fighter.ready_at);
+        }
     }
     for who in 0..next.fighters.len() {
         let presses = inputs[who].presses.iter().skip(swung[who]);
@@ -1185,7 +1227,8 @@ fn body_at(
     } else {
         movement::Input::default()
     };
-    movement::step(game.space(world), tuning, &fighter.body, &input, at)
+    let heads = game.heads_for(who);
+    movement::step_over(game.space(world), &heads, tuning, &fighter.body, &input, at)
 }
 
 /// Switches weapon, shoots a portal or throws a grenade.

@@ -8,7 +8,7 @@ const KINDS := {2: "smoke", 3: "flash", 4: "blast"}
 @onready var camera: Camera3D = $"../Player/Camera"
 
 var marks := Node3D.new()
-var bomb := Node3D.new()
+var bomb: Node3D
 var lamp: StandardMaterial3D
 var beep_in := 0.0
 var was := ""
@@ -74,19 +74,26 @@ func _stripe(center: Vector3, size: Vector2, height: float) -> void:
 	marks.add_child(paint)
 
 
-func _build_bomb() -> void:
+## The bomb, with a light on top made of `light`.
+static func model(light: Material) -> Node3D:
+	var made := Node3D.new()
 	var dark := Style.toon(Color(0.20, 0.17, 0.22), Color.BLACK)
+	# A flat case in metal bands with a warning light on top.
+	var metal := Style.toon(Color(0.42, 0.45, 0.54), Color.BLACK, 0.6)
+	Style._loft(made, dark, [[0.0, 0.17, 0.13, 0.0], [0.10, 0.17, 0.13, 0.0], [0.12, 0.14, 0.10, 0.0]], 8)
+	for height: float in [0.0, 0.078]:
+		Style._loft(made, metal, [[height, 0.177, 0.137, 0.0], [height + 0.022, 0.177, 0.137, 0.0]], 8)
+	Style._loft(made, metal, [[0.115, 0.075, 0.075, 0.0], [0.145, 0.055, 0.055, 0.0]], 6)
+	Style._loft(made, light, [[0.12, 0.035, 0.035, 0.0], [0.20, 0.035, 0.035, 0.0], [0.215, 0.022, 0.022, 0.0]], 12)
+	return made
+
+
+func _build_bomb() -> void:
 	lamp = StandardMaterial3D.new()
 	lamp.albedo_color = Color(0.9, 0.1, 0.05)
 	lamp.emission_enabled = true
 	lamp.emission = Color(1.0, 0.15, 0.05)
-	# A flat case in metal bands with a warning light on top.
-	var metal := Style.toon(Color(0.42, 0.45, 0.54), Color.BLACK, 0.6)
-	Style._loft(bomb, dark, [[0.0, 0.17, 0.13, 0.0], [0.10, 0.17, 0.13, 0.0], [0.12, 0.14, 0.10, 0.0]], 8)
-	for height: float in [0.0, 0.078]:
-		Style._loft(bomb, metal, [[height, 0.177, 0.137, 0.0], [height + 0.022, 0.177, 0.137, 0.0]], 8)
-	Style._loft(bomb, metal, [[0.115, 0.075, 0.075, 0.0], [0.145, 0.055, 0.055, 0.0]], 6)
-	Style._loft(bomb, lamp, [[0.12, 0.035, 0.035, 0.0], [0.20, 0.035, 0.035, 0.0], [0.215, 0.022, 0.022, 0.0]], 12)
+	bomb = model(lamp)
 	add_child(bomb)
 
 

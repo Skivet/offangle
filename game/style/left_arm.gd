@@ -11,6 +11,8 @@ const POUCH := Vector3(-0.185, 1.04, -0.205)
 ## a grenade.
 const ON_PISTOL := Vector3(0.062, 1.236, -0.205)
 const ON_GUARD := Vector3(-0.030, 1.235, -0.300)
+## The side of the bomb, while planting it.
+const ON_BOMB := Vector3(-0.085, 1.215, -0.290)
 
 ## The shoulder, the elbow and the wrist as they were modeled.
 var shoulder: Vector3
