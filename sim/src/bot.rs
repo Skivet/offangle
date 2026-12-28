@@ -6,7 +6,7 @@ use crate::game::{Act, Fighter, Game, Input, Press, Slot, Trigger};
 use crate::grenade::Kind;
 use crate::gun::Gun;
 use crate::movement::{self, STAND_EYE};
-use crate::nav::{Door, Nav, Stop, can_walk};
+use crate::nav::{Door, Nav, Stop, can_walk, should_jump};
 use crate::random::Rng;
 use crate::rifle::{ACCURATE_SPEED, Aim, Weapon};
 use crate::rounds::Phase as RoundPhase;
@@ -36,6 +36,14 @@ const SLIDE_ROOM: f32 = 280.0;
 const MEMORY_SECONDS: f32 = 4.0;
 /// Aim trails a target that changes direction by this long.
 const TRACKING_LAG: f32 = 0.12;
+/// They fire at wood for this long after someone went behind it.
+const SPAM_SECONDS: f32 = 1.4;
+/// But only if at least this share of the damage gets through.
+const SPAM_DAMAGE: f32 = 0.3;
+/// With a shotgun they walk up to this close, and beyond the other distance
+/// the pistol does more.
+const SHOTGUN_CLOSE: f32 = 260.0;
+const SHOTGUN_FAR: f32 = 620.0;
 
 #[derive(Clone, Debug)]
 struct Contact {
@@ -50,6 +58,8 @@ struct Contact {
     place: Vec3,
     vel: Vec3,
     eye_height: f32,
+    /// Fires through the wood they hide behind.
+    spam: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -169,7 +179,9 @@ impl Bot {
         self.look_for_enemies(me, level, skill, game);
         self.listen(me, level, ways, game, order.is_some());
 
-        let noticed = |c: &Contact| c.seen_for >= c.reaction && c.unseen_for < 0.25;
+        let through = self.hidden_behind_wood(my, level, game);
+        let noticed =
+            |c: &Contact| c.seen_for >= c.reaction && (c.unseen_for < 0.25 || through.is_some());
         let mut input = Input::default();
         let press = |act| Press {
             at: 0.0,
@@ -180,15 +192,21 @@ impl Bot {
         let fighting = self.contact.as_ref().is_some_and(noticed);
         // An empty gun up close is what the pistol is for.
         let empty = |w: &Weapon| w.ammo == 0 || w.reload_left > 0.4;
+        // Neither is a shotgun of any use from far away.
+        let reach = if my.slot == Slot::Pistol { 0.75 } else { 1.0 } * SHOTGUN_FAR;
+        let away = self.contact.as_ref().map(|c| c.pos.distance(my.body.pos));
+        let too_far = |w: &Weapon| w.gun == Gun::Shotgun && away.is_some_and(|d| d > reach);
         let gun = match &my.main {
-            Some(main) if !(fighting && empty(main) && my.pistol.ammo > 0) => Slot::Main,
+            Some(main) if !(fighting && (empty(main) || too_far(main)) && my.pistol.ammo > 0) => {
+                Slot::Main
+            }
             _ => Slot::Pistol,
         };
         if my.slot != gun && (fighting || !throwing) {
             input.presses.push(press(Act::Switch(gun)));
         }
         let (wish, duck, fire) = if fighting {
-            let moves = self.fight(my, level, tuning, skill, game.time);
+            let moves = self.fight(my, level, tuning, skill, game.time, through);
             let far = |c: &Contact| c.pos.distance(my.body.pos) > SIGHTS_DISTANCE;
             input.movement.aim =
                 matches!(self.phase, Phase::Burst { .. }) && self.contact.as_ref().is_some_and(far);
@@ -243,8 +261,9 @@ impl Bot {
         self.shopped = my.arrivals;
         let luck = self.rng.unit();
         let favorite = match luck {
-            l if l < 0.55 => Gun::Rifle,
-            l if l < 0.8 => Gun::Smg,
+            l if l < 0.5 => Gun::Rifle,
+            l if l < 0.7 => Gun::Smg,
+            l if l < 0.82 => Gun::Shotgun,
             _ => Gun::Marksman,
         };
         if !game.is_competitive() {
@@ -263,8 +282,11 @@ impl Bot {
         // Either enough for a proper gun, or a cheap one, or save up.
         let armed =
             my.main.is_some() || buy(Item::Gun(favorite), 300) || buy(Item::Gun(Gun::Rifle), 0);
-        if !armed && self.rng.chance(0.5) && !buy(Item::Gun(Gun::Smg), 0) {
-            buy(Item::Gun(Gun::Heavy), 0);
+        if !armed && self.rng.chance(0.5) {
+            let close = self.rng.chance(0.4) && buy(Item::Gun(Gun::Shotgun), 0);
+            if !close && !buy(Item::Gun(Gun::Smg), 0) {
+                buy(Item::Gun(Gun::Heavy), 0);
+            }
         }
         let keep = if armed { 0 } else { 1000 };
         let has_portals = my.portal_gun || my.grenades[Kind::Portal as usize] > 0;
@@ -325,6 +347,7 @@ impl Bot {
                     place: body.pos,
                     vel: body.vel,
                     eye_height: body.eye_height,
+                    spam: self.rng.chance(skill.bot_recoil_control),
                 });
                 self.aim_high = self.rng.chance(skill.bot_headshots);
                 // A first glance is off by more than a settled aim.
@@ -423,12 +446,15 @@ impl Bot {
         tuning: &Tuning,
         skill: &BotSkill,
         time: f64,
+        through: Option<Vec3>,
     ) -> (Vec3, bool, bool) {
         let contact = self.contact.clone().expect("fighting someone");
-        let visible = contact.unseen_for == 0.0;
+        let visible = contact.unseen_for == 0.0 || through.is_some();
         let eye = my.body.eye();
         let height = if self.aim_high { 1.0 } else { -13.0 };
         let point = contact.pos + Vec3::Y * (contact.eye_height + height);
+        let point = through.unwrap_or(point);
+        let shotgun = my.gun().is_some_and(|w| w.gun == Gun::Shotgun);
         let distance = point.distance(eye);
         let perfect = Aim::towards(point - eye);
 
@@ -442,7 +468,8 @@ impl Bot {
             .offset(-my.punch() * skill.bot_recoil_control);
         self.turn_towards(wanted, skill.bot_turn_speed);
 
-        let too_fast = my.body.speed() > tuning.max_speed * ACCURATE_SPEED;
+        // A shotgun spreads as much either way.
+        let too_fast = my.body.speed() > tuning.max_speed * ACCURATE_SPEED && !shotgun;
         let sideways = Vec3::Y.cross(point - eye).with_y(0.0).normalize_or_zero();
         match self.phase {
             Phase::Strafe { side, until } => {
@@ -453,7 +480,8 @@ impl Bot {
                 if !can_walk(&level.world, my.body.pos, ahead) {
                     self.phase = Phase::Strafe { side: -side, until };
                 }
-                (sideways * side, false, false)
+                let wish = sideways * side + self.approach(my, level, point, shotgun);
+                (wish.normalize_or_zero(), false, false)
             }
             Phase::Burst {
                 last_shot,
@@ -473,13 +501,14 @@ impl Bot {
                 let brake = if too_fast {
                     -my.body.vel.with_y(0.0).normalize()
                 } else {
-                    Vec3::ZERO
+                    self.approach(my, level, point, shotgun)
                 };
                 let bullets_go = self.aim.offset(my.punch());
                 // Judged by where they think the enemy is, mistakes included.
                 let off_by = bullets_go.degrees_to(perfect.offset(self.mistake)).length();
                 // Roughly the size of a chest, plus some optimism.
-                let close_enough = (12.0 / distance).atan().to_degrees() + 0.8;
+                let fan = my.gun().map_or(0.0, |w| w.gun.stats().fan);
+                let close_enough = (12.0 / distance).atan().to_degrees() + 0.8 + fan * 0.4;
                 let fire = visible && !too_fast && off_by < close_enough;
                 (brake, duck, fire && my.shots_fired < last_shot)
             }
@@ -492,12 +521,51 @@ impl Bot {
             d if d < 900.0 => (3.0, 7.0),
             _ => (1.0, 4.0),
         };
-        let bullets = self.rng.range(few, many) as u32;
+        let (mut bullets, mut pause) = (self.rng.range(few, many) as u32, 0.1);
+        if my.gun().is_some_and(|w| w.gun == Gun::Shotgun) {
+            (bullets, pause) = (bullets.min(2), 0.9);
+        }
         self.phase = Phase::Burst {
             last_shot: my.shots_fired + bullets,
-            until: time + 0.7 + bullets as f64 * 0.1,
+            until: time + 0.7 + bullets as f64 * pause,
             duck: distance > 300.0 && self.rng.chance(0.15),
         };
+    }
+
+    /// The way towards an enemy who is too far away for a shotgun.
+    fn approach(&self, my: &Fighter, level: &Level, point: Vec3, shotgun: bool) -> Vec3 {
+        let way = (point - my.body.pos).with_y(0.0);
+        let dir = way.normalize_or_zero();
+        let free = || can_walk(&level.world, my.body.pos, my.body.pos + dir * 40.0);
+        if shotgun && way.length() > SHOTGUN_CLOSE && free() {
+            dir
+        } else {
+            Vec3::ZERO
+        }
+    }
+
+    /// Where to fire at someone who just went behind wood: at the spot where
+    /// they seem to be, which is only a guess.
+    fn hidden_behind_wood(&self, my: &Fighter, level: &Level, game: &Game) -> Option<Vec3> {
+        let contact = self.contact.as_ref()?;
+        let recent = contact.unseen_for > 0.0 && contact.unseen_for < SPAM_SECONDS;
+        let main = my.main.as_ref().filter(|_| my.slot == Slot::Main)?;
+        if !recent || !contact.spam || my.is_blind(game.time) {
+            return None;
+        }
+        // They run on for a moment, but not through the crate.
+        let ran = contact.vel.with_y(0.0) * contact.unseen_for.min(0.35);
+        let guess = contact.pos + ran + Vec3::Y * (contact.eye_height - 13.0).min(40.0);
+        let eye = my.body.eye();
+        let way = guess - eye;
+        let pierce = main.gun.stats().pierce;
+        let range = way.length();
+        let (path, wood) =
+            game.space(&level.world)
+                .bullet(eye, way.normalize_or_zero(), range, pierce);
+        let reaches = path.legs.len() == 1 && path.legs[0].to.distance(guess) < 4.0;
+        let left = wood.left_at(range);
+        (reaches && (SPAM_DAMAGE..0.999).contains(&left)).then_some(guess)
     }
 
     /// Goes where the team needs this bot, and does what is needed there.
@@ -635,7 +703,10 @@ impl Bot {
                 .find(|&i| can_walk(&level.world, pos, self.route[i].pos));
             self.next_point = shortcut.unwrap_or(self.next_point);
         }
-        let Some(&Stop { pos: point, .. }) = self.route.get(self.next_point) else {
+        let Some(&Stop {
+            pos: point, leap, ..
+        }) = self.route.get(self.next_point)
+        else {
             return Vec3::ZERO;
         };
         let to_point = (point - pos).with_y(0.0);
@@ -647,6 +718,10 @@ impl Bot {
             }
             // The other side is a new route.
             Some(next) if next == self.next_point => false,
+            _ if leap => {
+                let landed = my.body.on_ground && (point.y - pos.y).abs() < 20.0;
+                landed && to_point.length() < 24.0
+            }
             _ => to_point.length() < 20.0,
         };
         if reached {
@@ -654,7 +729,10 @@ impl Bot {
         }
 
         self.glance = self.glance.filter(|(_, until)| time < *until);
-        let look_at = if let Some((at, _)) = self.glance {
+        let look_at = if leap {
+            // Hands and eyes on the ledge.
+            pos + to_point.normalize_or_zero() * 100.0 + Vec3::Y * STAND_EYE
+        } else if let Some((at, _)) = self.glance {
             at
         } else if let Some(contact) = self.contact.as_ref().filter(|c| c.unseen_for < 2.0) {
             contact.pos + Vec3::Y * STAND_EYE
@@ -677,9 +755,13 @@ impl Bot {
         let goal = self.route.last().map_or(pos, |stop| stop.pos);
         // Slowly around the corner of a portal.
         let at_door = door.is_some_and(|i| i <= self.next_point + 1) && to_point.length() < 120.0;
-        let sprint = calm && goal.distance(pos) > SPRINT_DISTANCE && !at_door;
+        let sprint = calm && goal.distance(pos) > SPRINT_DISTANCE && !at_door && !leap;
         input.movement.sprint = sprint;
         let wish = to_point.normalize_or_zero();
+        if leap {
+            input.movement.jump_held = true;
+            input.movement.jump_pressed |= should_jump(&level.world, &my.body, wish);
+        }
         if sprint {
             self.maybe_slide(my, level, wish, time, input);
         }

@@ -245,8 +245,8 @@ RX 5700 XT:
 
 ## Known limits
 
-- Bots don't chat, vault, buy the shotgun or shoot through crates, and they only
-  pick up guns they happen to walk over. They use the portal gun only from
+- Bots don't chat, and they only pick up guns they happen to walk over. They
+  climb and drop off ledges where it saves a detour, but don't stand on crates. They use the portal gun only from
   places they worked out before the match, not on the spur of the moment.
 - Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
