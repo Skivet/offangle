@@ -70,17 +70,18 @@ void fragment() {
 	vec3 low = min(a, b);
 	vec3 high = max(a, b);
 	float start = max(max(low.x, low.y), max(low.z, 0.0));
-	float end = min(high.x, min(high.y, high.z));
+	float far = min(high.x, min(high.y, high.z));
 
-	// Stop at whatever is solid.
+	// Stop at whatever is solid. The steps must not depend on it, or people deep
+	// inside would leave a faint outline on the smoke in front of them.
 	float depth = textureLod(depth_texture, SCREEN_UV, 0.0).r;
 	vec4 solid = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
-	end = min(end, length(solid.xyz / solid.w));
+	float end = min(far, length(solid.xyz / solid.w));
 	if (end <= start) {
 		discard;
 	}
 
-	float step_size = max((end - start) / float(STEPS), 0.03);
+	float step_size = max((far - start) / float(STEPS), 0.03);
 	// A fixed pattern hides the steps without shimmering.
 	float jitter = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
 	float at = start + step_size * jitter;
@@ -90,7 +91,9 @@ void fragment() {
 		vec3 p = eye + dir * at;
 		float density = density_at(p, true);
 		if (density > 0.01) {
-			float taken = 1.0 - exp(-density * 6.0 * step_size);
+			// The last step may be cut short.
+			float thick = clamp(end - at + step_size * jitter, 0.0, step_size);
+			float taken = 1.0 - exp(-density * 6.0 * thick);
 			// Darker where more smoke lies between here and the sun.
 			vec3 sun = vec3(0.35, 0.85, 0.4);
 			float above = density_at(p + sun * 0.35, true) * 0.55 + density_at(p + sun * 0.9, false) * 0.45;

@@ -3,9 +3,9 @@
     blender -b --factory-startup -P game/tools/make_people.py -- game/style/people
 
 Everything is in meters: x to the right, y up, and people look along -z. Each
-file holds the parts that `fighters.gd` moves: Body, Head, Arms, HipL, HipR,
-ShinL and ShinR, each around its own joint. Materials only have names here;
-`people.gd` gives them their colors.
+file holds the parts that `fighters.gd` moves: Body, Head, ArmL, ArmR, HipL,
+HipR, ShinL and ShinR, each around its own joint. ArmL also has bones, for
+reloading. Materials only have names here; `people.gd` gives them their colors.
 
 Points may carry paint, which the shaders read as a vertex color. On skin and
 eyes, red is how much light gets there and green is how little of a second color
@@ -163,17 +163,41 @@ class Person:
                     bmesh.ops.recalc_face_normals(whole, faces=made)
             bmesh.ops.triangulate(whole, faces=whole.faces[:])
             shadow(whole, plain, layer)
+            whole.verts.ensure_lookup_table()
+            carried = [Arm(-1.0).shares(vec(v.co.x, v.co.z, -v.co.y)) for v in whole.verts] if part == "ArmL" else None
             whole.to_mesh(mesh)
             whole.free()
             mesh.color_attributes.active_color_index = 0
             mesh.color_attributes.render_color_index = 0
             mesh.set_sharp_from_angle(angle=math.radians(50))
             total += len(mesh.polygons)
-            bpy.context.scene.collection.objects.link(bpy.data.objects.new(part, mesh))
+            model = bpy.data.objects.new(part, mesh)
+            bpy.context.scene.collection.objects.link(model)
+            if carried:
+                self.bend(model, carried)
         bpy.ops.export_scene.gltf(
             filepath=f"{folder}/{self.name}.glb", export_format="GLB", export_yup=True,
-            export_texcoords=False, export_vertex_color="ACTIVE", export_animations=False, export_apply=False)
+            export_texcoords=False, export_vertex_color="ACTIVE", export_animations=False, export_skins=True, export_apply=False)
         print(f"PERSON {self.name}: {total} triangles")
+
+    def bend(self, model, carried):
+        """Gives the left arm a shoulder, an elbow and a wrist to turn in."""
+        frame = bpy.data.objects.new("LeftArm", bpy.data.armatures.new("LeftArm"))
+        bpy.context.scene.collection.objects.link(frame)
+        bpy.context.view_layer.objects.active = frame
+        bpy.ops.object.mode_set(mode="EDIT")
+        arm = Arm(-1.0)
+        for name, at in zip(Arm.BONES, (arm.a, arm.b, arm.c)):
+            bone = frame.data.edit_bones.new(name)
+            bone.head, bone.tail = (at[0], -at[2], at[1]), (at[0], -at[2] + 0.02, at[1])
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for i, name in enumerate(Arm.BONES):
+            group = model.vertex_groups.new(name=name)
+            for vertex, shares in enumerate(carried):
+                if shares[i] > 0.0:
+                    group.add([vertex], shares[i], "REPLACE")
+        model.parent = frame
+        model.modifiers.new("Armature", "ARMATURE").object = frame
 
 
 def grid(rows, closed):
@@ -474,6 +498,7 @@ def joggers(person, name, side, material="gear", pockets=((-0.165, 0.044, 0.050)
 class Arm:
     """An arm from the shoulder (0) over the elbow (1) to the wrist (2)."""
 
+    BONES = ("Upper", "Fore", "Hand")
     POINTS = {
         1.0: (vec(0.176, 1.405, 0.004), vec(0.268, 1.175, -0.035), vec(0.140, 1.268, -0.165)),
         -1.0: (vec(-0.176, 1.405, 0.004), vec(-0.182, 1.170, -0.215), vec(0.066, 1.292, -0.480)),
@@ -481,6 +506,7 @@ class Arm:
 
     def __init__(self, side):
         self.side = side
+        self.part = "ArmL" if side < 0 else "ArmR"
         self.a, self.b, self.c = self.POINTS[side]
         self.normal = unit(np.cross(self.b - self.a, self.c - self.b)) * side
 
@@ -498,6 +524,14 @@ class Arm:
         front = unit(np.cross(along, self.normal))
         outside = vec(self.side, 0.3, 0)
         return self.normal, front if np.dot(front, outside) > 0 or True else -front
+
+    def shares(self, point):
+        """How much the upper arm, the forearm and the hand carry a point."""
+        # Where the plane halfway between the two halves of the arm is.
+        across = unit(unit(self.b - self.a) + unit(self.c - self.b))
+        lower = smooth(-0.055, 0.055, np.dot(point - self.b, across))
+        hand = smooth(-0.022, 0.012, np.dot(point - self.c, unit(self.c - self.b)))
+        return (1 - lower, lower * (1 - hand), lower * hand)
 
     def skin(self, rows, warp=None):
         return Skin(rows, self.center, self.axes, warp)
@@ -540,8 +574,8 @@ def hands(person, material, back, tips=None):
     palm = Skin([(0, 0.020, 0.026, 0.026), (0.35, 0.024, 0.034, 0.032), (0.8, 0.023, 0.036, 0.034), (1.0, 0.018, 0.030, 0.028)],
                 lambda t: vec(0.148, 1.262, -0.150) * (1 - t) + vec(0.146, 1.318, -0.185) * t,
                 lambda t: (vec(1, 0, 0), unit(vec(0, -0.4, -1))))
-    body(person, "Arms", material, palm, 8, 16, 0.010)
-    plate(person, "Arms", back, palm.around(0.6, PI / 2), [(-0.022, -0.018), (0.022, -0.018), (0.024, 0.014), (-0.018, 0.018)], 0.006, 0.003)
+    body(person, "ArmR", material, palm, 8, 16, 0.010)
+    plate(person, "ArmR", back, palm.around(0.6, PI / 2), [(-0.022, -0.018), (0.022, -0.018), (0.024, 0.014), (-0.018, 0.018)], 0.006, 0.003)
     for i in range(4):
         y = 1.325 - i * 0.0185
         z = -0.196 + i * 0.0050
@@ -549,19 +583,19 @@ def hands(person, material, back, tips=None):
             path = [vec(x + 0.030, y - 0.002, z + 0.010), vec(x + 0.031, y, z - 0.022), vec(x + 0.024, y - 0.001, z - 0.050), vec(x + 0.008, y - 0.004, z - 0.066)]
         else:
             path = [vec(x + 0.030, y, z + 0.008), vec(x + 0.028, y, z - 0.026), vec(x + 0.004, y - 0.001, z - 0.043), vec(x - 0.020, y - 0.002, z - 0.028), vec(x - 0.021, y - 0.003, z - 0.008)]
-        strand(person, "Arms", tips, path, [0.0100, 0.0098, 0.0092, 0.0080, 0.0050][: len(path)], vec(0, 1, 0.01), 0.95, 12, 8, 0)
-    strand(person, "Arms", tips, [vec(x + 0.022, 1.318, -0.165), vec(x - 0.004, 1.330, -0.158), vec(x - 0.022, 1.330, -0.182), vec(x - 0.023, 1.327, -0.208)],
+        strand(person, "ArmR", tips, path, [0.0100, 0.0098, 0.0092, 0.0080, 0.0050][: len(path)], vec(0, 1, 0.01), 0.95, 12, 8, 0)
+    strand(person, "ArmR", tips, [vec(x + 0.022, 1.318, -0.165), vec(x - 0.004, 1.330, -0.158), vec(x - 0.022, 1.330, -0.182), vec(x - 0.023, 1.327, -0.208)],
            [0.0115, 0.0110, 0.0095, 0.0055], vec(0, 1, 0.01), 0.95, 12, 8, 0)
     # Left: the palm below, fingers up the far side, the thumb up the near one.
     palm = Skin([(0, 0.022, 0.018, 0.018), (0.4, 0.034, 0.018, 0.016), (0.85, 0.036, 0.016, 0.014), (1.0, 0.030, 0.012, 0.011)],
                 lambda t: vec(0.070, 1.296, -0.470) * (1 - t) + vec(0.124, 1.312, -0.505) * t,
                 lambda t: (unit(vec(0.2, 0, -1)), unit(vec(-0.25, 1, 0))))
-    body(person, "Arms", material, palm, 8, 16, 0.010)
+    body(person, "ArmL", material, palm, 8, 16, 0.010)
     for i in range(4):
         z = -0.470 - i * 0.0190
         path = [vec(x - 0.012, 1.311, z - 0.004), vec(x + 0.018, 1.312, z - 0.006), vec(x + 0.034, 1.330, z - 0.008), vec(x + 0.032, 1.352, z - 0.006), vec(x + 0.027, 1.362, z - 0.004)]
-        strand(person, "Arms", tips, path, [0.0098, 0.0098, 0.0092, 0.0082, 0.0050], vec(0, 0, -1), 0.95, 12, 8, 0)
-    strand(person, "Arms", tips, [vec(0.078, 1.302, -0.478), vec(x - 0.034, 1.326, -0.492), vec(x - 0.033, 1.346, -0.510), vec(x - 0.030, 1.356, -0.528)],
+        strand(person, "ArmL", tips, path, [0.0098, 0.0098, 0.0092, 0.0082, 0.0050], vec(0, 0, -1), 0.95, 12, 8, 0)
+    strand(person, "ArmL", tips, [vec(0.078, 1.302, -0.478), vec(x - 0.034, 1.326, -0.492), vec(x - 0.033, 1.346, -0.510), vec(x - 0.030, 1.356, -0.528)],
            [0.0120, 0.0110, 0.0095, 0.0055], vec(0, 0.3, 1), 0.95, 12, 8, 0)
 
 
@@ -1038,15 +1072,15 @@ def warden():
         arm = Arm(side)
         sleeve = wrinkled([(-0.25, 0.050, 0.050, 0.050), (0.0, 0.064, 0.064, 0.064), (0.5, 0.060, 0.060, 0.060), (1.0, 0.054, 0.056, 0.054), (1.35, 0.053, 0.053, 0.053), (1.9, 0.040, 0.040, 0.040)],
                           folds([(0.75, 0.16, 2, 0), (1.15, 0.14, 2, 1)], 0.0028), arm.center, arm.axes)
-        body(p, "Arms", "cloth", sleeve, 34, 24)
+        body(p, arm.part, "cloth", sleeve, 34, 24)
         # One big shoulder plate, an elbow pad, and a guard on the forearm.
         out = arm.outside(0.1)
         shoulder = arm.skin([(-0.26, 0.056, 0.056, 0.056), (-0.05, 0.076, 0.076, 0.076), (0.25, 0.080, 0.080, 0.080), (0.52, 0.074, 0.074, 0.074)])
-        sheet(p, "Arms", "team", shoulder, -0.20, 0.34, out - 1.25, out + 1.25, 0.002, 0.013, 9, 22, lambda a, o=out: -0.05 * (abs(a - o) / 1.25) ** 2)
-        sheet(p, "Arms", "dark", sleeve, 0.58, 0.68, lift=0.0030, thick=0.006, rows=1, sides=28)
-        plate(p, "Arms", "dark", sleeve.around(1.0, 0.0), [(-0.032, -0.040), (0.032, -0.040), (0.040, 0.0), (0.032, 0.040), (-0.032, 0.040), (-0.040, 0.0)], 0.014, 0.006)
-        sheet(p, "Arms", "plate", sleeve, 1.36, 1.80, arm.outside(1.6) - 1.5, arm.outside(1.6) + 1.5, lambda t, a: 0.011 - 0.004 * (t - 1.32), 0.010, 6, 24)
-        sheet(p, "Arms", "dark", sleeve, 1.80, 1.90, lift=0.003, thick=0.007, rows=2, sides=28)
+        sheet(p, arm.part, "team", shoulder, -0.20, 0.34, out - 1.25, out + 1.25, 0.002, 0.013, 9, 22, lambda a, o=out: -0.05 * (abs(a - o) / 1.25) ** 2)
+        sheet(p, arm.part, "dark", sleeve, 0.58, 0.68, lift=0.0030, thick=0.006, rows=1, sides=28)
+        plate(p, arm.part, "dark", sleeve.around(1.0, 0.0), [(-0.032, -0.040), (0.032, -0.040), (0.040, 0.0), (0.032, 0.040), (-0.032, 0.040), (-0.040, 0.0)], 0.014, 0.006)
+        sheet(p, arm.part, "plate", sleeve, 1.36, 1.80, arm.outside(1.6) - 1.5, arm.outside(1.6) + 1.5, lambda t, a: 0.011 - 0.004 * (t - 1.32), 0.010, 6, 24)
+        sheet(p, arm.part, "dark", sleeve, 1.80, 1.90, lift=0.003, thick=0.007, rows=2, sides=28)
     hands(p, "dark", "plate")
 
     for name, side in (("L", -1.0), ("R", 1.0)):
@@ -1138,16 +1172,16 @@ def specter():
         arm = Arm(side)
         sleeve = wrinkled([(-0.25, 0.046, 0.046, 0.046), (0.0, 0.062, 0.062, 0.062), (0.4, 0.062, 0.062, 0.062), (0.9, 0.060, 0.064, 0.060), (1.25, 0.066, 0.070, 0.066), (1.50, 0.066, 0.068, 0.066), (1.62, 0.046, 0.046, 0.046)],
                           folds([(0.72, 0.17, 2, 0), (1.12, 0.15, 2, 1), (1.50, 0.10, 3, 0)], 0.0040), arm.center, arm.axes)
-        body(p, "Arms", "cloth", sleeve, 44, 28)
+        body(p, arm.part, "cloth", sleeve, 44, 28)
         out = arm.outside(0.2)
         cuff = arm.skin([(1.56, 0.046, 0.046, 0.046), (1.74, 0.042, 0.042, 0.042), (1.92, 0.034, 0.034, 0.034), (2.02, 0.030, 0.030, 0.030)])
-        body(p, "Arms", "dark", cuff, 10, 24, 0.004)
-        sheet(p, "Arms", "light", cuff, 1.660, 1.678, lift=0.0030, thick=0.005, rows=1, sides=28)
-        sheet(p, "Arms", "team", sleeve, -0.18, 0.22, out - 0.95, out + 0.95, 0.010, 0.010, 7, 20, lambda a, o=out: -0.08 * (abs(a - o) / 0.95) ** 2)
+        body(p, arm.part, "dark", cuff, 10, 24, 0.004)
+        sheet(p, arm.part, "light", cuff, 1.660, 1.678, lift=0.0030, thick=0.005, rows=1, sides=28)
+        sheet(p, arm.part, "team", sleeve, -0.18, 0.22, out - 0.95, out + 0.95, 0.010, 0.010, 7, 20, lambda a, o=out: -0.08 * (abs(a - o) / 0.95) ** 2)
         # A band that catches the light.
-        sheet(p, "Arms", "trim", sleeve, 0.545, 0.590, lift=0.0020, thick=0.004, rows=1, sides=30)
+        sheet(p, arm.part, "trim", sleeve, 0.545, 0.590, lift=0.0020, thick=0.004, rows=1, sides=30)
         if side < 0:
-            pouch(p, "Arms", "plate", sleeve.around(0.74, out), 0.026, 0.024, 0.012, flap="dark")
+            pouch(p, arm.part, "plate", sleeve.around(0.74, out), 0.026, 0.024, 0.012, flap="dark")
     hands(p, "dark", "plate")
 
     for name, side in (("L", -1.0), ("R", 1.0)):
@@ -1265,31 +1299,31 @@ def vesper():
             # A wide sleeve with a knitted cuff, and arrows printed down it.
             sleeve = wrinkled([(-0.25, 0.046, 0.046, 0.046), (0.0, 0.061, 0.061, 0.061), (0.4, 0.063, 0.063, 0.063), (0.9, 0.062, 0.065, 0.062), (1.25, 0.062, 0.065, 0.062), (1.58, 0.058, 0.058, 0.058), (1.72, 0.044, 0.044, 0.044)],
                               folds([(0.70, 0.17, 2, 0), (1.05, 0.13, 2, 1), (1.40, 0.11, 3, 2), (1.60, 0.09, 4, 0)], 0.0046), arm.center, arm.axes)
-            body(p, "Arms", "cloth", sleeve, 50, 30)
+            body(p, arm.part, "cloth", sleeve, 50, 30)
             for k in range(4):
-                sheet(p, "Arms", "dark", sleeve, 0.36 + k * 0.125, 0.425 + k * 0.125, out - 0.62, out + 0.62, 0.0012, 0.003, 2, 16, lambda a, o=out: 0.10 * (1 - abs(a - o) / 0.62))
+                sheet(p, arm.part, "dark", sleeve, 0.36 + k * 0.125, 0.425 + k * 0.125, out - 0.62, out + 0.62, 0.0012, 0.003, 2, 16, lambda a, o=out: 0.10 * (1 - abs(a - o) / 0.62))
             cuff = arm.skin([(1.66, 0.041, 0.041, 0.041), (1.80, 0.039, 0.039, 0.039), (1.90, 0.036, 0.036, 0.036), (2.02, 0.029, 0.029, 0.029)])
-            body(p, "Arms", "cloth", cuff, 10, 24, 0.004)
-            sheet(p, "Arms", "dark", cuff, 1.86, 1.95, lift=0.0030, thick=0.006, rows=2, sides=28)
+            body(p, arm.part, "cloth", cuff, 10, 24, 0.004)
+            sheet(p, arm.part, "dark", cuff, 1.86, 1.95, lift=0.0030, thick=0.006, rows=2, sides=28)
         else:
             # The other arm is a machine: plates around a thin core.
             sleeve = wrinkled([(-0.25, 0.044, 0.044, 0.044), (0.0, 0.060, 0.060, 0.060), (0.35, 0.066, 0.066, 0.066), (0.52, 0.064, 0.064, 0.064)], folds([(0.35, 0.14, 3, 0)], 0.0036), arm.center, arm.axes)
-            body(p, "Arms", "cloth", sleeve, 16, 28)
-            sheet(p, "Arms", "dark", sleeve, 0.44, 0.53, lift=0.004, thick=0.010, rows=2, sides=30)
+            body(p, arm.part, "cloth", sleeve, 16, 28)
+            sheet(p, arm.part, "dark", sleeve, 0.44, 0.53, lift=0.004, thick=0.010, rows=2, sides=30)
             core = arm.skin([(0.30, 0.034, 0.034, 0.034), (0.85, 0.029, 0.029, 0.029), (1.0, 0.034, 0.034, 0.034), (1.15, 0.030, 0.030, 0.030), (1.95, 0.024, 0.024, 0.024)])
-            body(p, "Arms", "metal", core, 26, 20, 0.004)
+            body(p, arm.part, "metal", core, 26, 20, 0.004)
             upper = arm.skin([(0.54, 0.046, 0.046, 0.046), (0.66, 0.051, 0.051, 0.051), (0.88, 0.043, 0.043, 0.043)])
             lower = arm.skin([(1.18, 0.042, 0.042, 0.042), (1.34, 0.052, 0.052, 0.052), (1.60, 0.048, 0.048, 0.048), (1.86, 0.036, 0.036, 0.036)])
-            sheet(p, "Arms", "light", core, 1.30, 1.66, lift=0.006, thick=0.006, rows=2, sides=20)
+            sheet(p, arm.part, "light", core, 1.30, 1.66, lift=0.006, thick=0.006, rows=2, sides=20)
             for half in (0.0, PI):
-                sheet(p, "Arms", "plate", upper, 0.56, 0.86, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18)
-                sheet(p, "Arms", "plate", lower, 1.20, 1.50, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18, lambda a, o=out + half: 0.05 * (abs(a - o) / 1.36) ** 2)
-                sheet(p, "Arms", "plate", lower, 1.54, 1.84, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18, lambda a, o=out + half: 0.05 * (abs(a - o) / 1.36) ** 2)
+                sheet(p, arm.part, "plate", upper, 0.56, 0.86, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18)
+                sheet(p, arm.part, "plate", lower, 1.20, 1.50, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18, lambda a, o=out + half: 0.05 * (abs(a - o) / 1.36) ** 2)
+                sheet(p, arm.part, "plate", lower, 1.54, 1.84, out + half - 1.36, out + half + 1.36, 0.0, 0.009, 6, 18, lambda a, o=out + half: 0.05 * (abs(a - o) / 1.36) ** 2)
             middle, axis = arm.center(1.0), arm.normal
             for radius, half, color in ((0.037, 0.030, "dark"), (0.026, 0.037, "metal"), (0.012, 0.040, "light")):
-                strand(p, "Arms", color, [middle - axis * half, middle, middle + axis * half], [radius] * 3, unit(np.cross(axis, vec(0, 1, 0.2))), 1.0, 4, 20, 0)
+                strand(p, arm.part, color, [middle - axis * half, middle, middle + axis * half], [radius] * 3, unit(np.cross(axis, vec(0, 1, 0.2))), 1.0, 4, 20, 0)
         # Shoulder pads in the team's color.
-        sheet(p, "Arms", "team", sleeve, -0.18, 0.20, out - 0.95, out + 0.95, 0.009, 0.010, 7, 20, lambda a, o=out: -0.08 * (abs(a - o) / 0.95) ** 2)
+        sheet(p, arm.part, "team", sleeve, -0.18, 0.20, out - 0.95, out + 0.95, 0.009, 0.010, 7, 20, lambda a, o=out: -0.08 * (abs(a - o) / 0.95) ** 2)
     hands(p, "dark", "plate")
 
     for name, side in (("L", -1.0), ("R", 1.0)):

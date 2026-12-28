@@ -11,8 +11,8 @@ It is an early version, and everything may still change.
 
 | | |
 |---|---|
-| ![An orange portal that shows the other end of the street](docs/images/portals.jpg) | **Portals.** People, bullets, grenades, smoke and sight all go through, and everyone can use everyone's. Blasts destroy them. |
-| ![A green portal with a view of site B behind the wall](docs/images/portal-pair.jpg) | **Portal pairs.** Two grenades that belong together. Throw one over a wall now and the other when you need it. |
+| ![An orange portal opening in a ring of glowing triangles, with the other end of the street behind it](docs/images/portals.jpg) | **Portals.** People, bullets, grenades, smoke and sight all go through, and everyone can use everyone's. Blasts destroy them. |
+| ![A green portal with a view of site B behind the wall, and the other half in the hand](docs/images/portal-pair.jpg) | **Portal pairs.** Two grenades that belong together. Throw one over a wall now and the other when you need it. |
 | ![Smoke with a large hole blown into its front](docs/images/smoke.jpg) | **Smoke** fills the space it lands in, pours through portals, and is torn open by blasts. |
 | ![The gun held at an angle during a slide](docs/images/slide.jpg) | **Movement.** Counter-strafing and air-strafing as in Counter-Strike, plus a slide out of a sprint. Good hops are rewarded, within limits. |
 | ![The shop with its prices before a round](docs/images/shop.jpg) | **Bomb rounds** with points to spend, and bots on both sides that follow a team plan. |
@@ -113,7 +113,8 @@ button under Buttons.
 - **Steps**: running carries 28 meters, sprinting and sliding 45. Walking and
   ducking are silent. If you hear your own steps, others can, too.
 - **Reloading** carries 13 meters: the magazine comes out, a new one goes in,
-  and the bolt closes. Each gun has its own shot, and the smaller the gun, the
+  and the bolt closes. You can see it, too: the other hand goes down to the belt
+  for the new magazine. Each gun has its own shot, and the smaller the gun, the
   higher the clicks.
 - **Walls** muffle sounds, and what is behind you sounds a little duller.
 - **Portals** let sound through. It comes out of the opening, as far away as it

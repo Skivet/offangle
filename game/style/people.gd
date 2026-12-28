@@ -33,10 +33,11 @@ static var _parts := {}
 
 ## Puts a person onto the joints that `fighters.gd` moves: `upper` turns with
 ## the body, `head` looks around, `gun` carries both arms, and each leg swings
-## from the hip and bends at a child called Shin.
+## from the hip and bends at a child called Shin. The left arm is a `LeftArm`
+## with that name.
 static func build(upper: Node3D, head: Node3D, legs: Array[Node3D], gun: Node3D, hip: float, look: Dictionary, team: Color) -> Array[ShaderMaterial]:
 	var colors := materials(look, team)
-	var joints := {"Body": upper, "Head": head, "Arms": gun}
+	var joints := {"Body": upper, "Head": head, "ArmL": gun, "ArmR": gun}
 	for i in 2:
 		var shin := Node3D.new()
 		shin.name = "Shin"
@@ -44,16 +45,23 @@ static func build(upper: Node3D, head: Node3D, legs: Array[Node3D], gun: Node3D,
 		legs[i].add_child(shin)
 		joints["HipL" if i == 0 else "HipR"] = legs[i]
 		joints["ShinL" if i == 0 else "ShinR"] = shin
-	var meshes := _meshes(look.name)
+	var parts := _meshes(look.name)
 	for part: String in joints:
 		var model := MeshInstance3D.new()
-		model.mesh = meshes[part]
+		var whole: Node3D = model
+		if part == "ArmL":
+			model.free()
+			whole = LeftArm.make(parts[part], parts.Skin, parts.Bones)
+			whole.name = "LeftArm"
+			model = whole.get_child(0)
+		else:
+			model.mesh = parts[part]
 		for surface in model.mesh.get_surface_count():
 			model.set_surface_override_material(surface, colors[model.mesh.surface_get_material(surface).resource_name])
 		# The arms are modeled around the feet, like the body.
-		if part == "Arms":
-			model.position = -gun.position
-		joints[part].add_child(model)
+		if joints[part] == gun:
+			whole.position = -gun.position
+		joints[part].add_child(whole)
 	var all: Array[ShaderMaterial] = []
 	all.assign(colors.values())
 	return all
@@ -65,6 +73,12 @@ static func _meshes(character: String) -> Dictionary:
 		var scene: Node = MODELS[character].instantiate()
 		for model: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 			parts[String(model.name)] = model.mesh
+			if model.skin:
+				var bones: Skeleton3D = model.get_parent()
+				parts.Skin = model.skin
+				parts.Bones = {}
+				for bone in bones.get_bone_count():
+					parts.Bones[bones.get_bone_name(bone)] = bones.get_bone_global_rest(bone)
 		scene.free()
 		_parts[character] = parts
 	return _parts[character]

@@ -646,6 +646,7 @@ func _grenades() -> void:
 	await _save("smoke_blooming")
 	await _seconds(1.5)
 	await _save("smoke_full")
+	await _smoke_hides()
 	player.teleport(Vector3(0, 1, -300), 0.0, 0.0)
 	_tap(KEY_1)
 	await _seconds(0.5)
@@ -1110,6 +1111,35 @@ func _mouse(pressed: bool, button := MOUSE_BUTTON_LEFT) -> void:
 func _frames(count: int) -> void:
 	for i in count:
 		await process_frame
+
+
+## Whoever stands in smoke must not change a single pixel in front of them.
+func _smoke_hides() -> void:
+	Engine.time_scale = 0.0
+	var box := MeshInstance3D.new()
+	box.mesh = BoxMesh.new()
+	box.mesh.size = Vector3(0.5, 1.7, 0.5)
+	root.add_child(box)
+	box.position = player.get_smoke_spots()[0] + Vector3(0, 0.95, 0)
+	var eye := Camera3D.new()
+	root.add_child(eye)
+	eye.look_at_from_position(box.position + Vector3(0, 0.4, 7.0), box.position)
+	eye.make_current()
+	var pictures: Array[Image] = []
+	for there: bool in [false, true]:
+		box.visible = there
+		await _frames(4)
+		await RenderingServer.frame_post_draw
+		var picture := root.get_texture().get_image()
+		var part := picture.get_size() / 4
+		picture = picture.get_region(Rect2i(picture.get_size() / 2 - part / 2, part))
+		picture.convert(Image.FORMAT_RGB8)
+		pictures.append(picture)
+	_check("smoke hides whoever is in it", pictures[0].compute_image_metrics(pictures[1], true).max <= 2.0)
+	box.queue_free()
+	eye.queue_free()
+	player.get_node("Camera").make_current()
+	Engine.time_scale = 1.0
 
 
 func _save(picture: String) -> void:
