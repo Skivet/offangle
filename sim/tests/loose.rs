@@ -149,7 +149,7 @@ fn the_dead_leave_what_cost_points() {
     victim.main.as_mut().unwrap().ammo = 4;
     victim.pistol = Weapon::new(Gun::Heavy);
     victim.portal_gun = true;
-    victim.portals_left = 3;
+    victim.portal_charged_at = [50.0, 60.0];
     victim.slot = Slot::Main;
     scene.kill(2, 0);
     // The killer has no gun and stands close, so they may already have some.
@@ -160,12 +160,12 @@ fn the_dead_leave_what_cost_points() {
         assert_eq!(killer.slot, Slot::Pistol, "switched during a fight");
     }
     if killer.portal_gun {
-        things.push(Thing::PortalGun(killer.portals_left));
+        things.push(Thing::PortalGun(killer.portal_charged_at));
     }
     assert_eq!(things.len(), 3);
     for thing in [
         Thing::Gun(Gun::Marksman, 4),
-        Thing::PortalGun(3),
+        Thing::PortalGun([50.0, 60.0]),
         Thing::Gun(Gun::Heavy, 7),
     ] {
         assert!(things.contains(&thing), "{thing:?} is missing: {things:?}");
@@ -216,22 +216,22 @@ fn taking_a_gun_leaves_the_old_one() {
 }
 
 #[test]
-fn a_portal_gun_keeps_its_portals() {
+fn a_portal_gun_is_no_faster_in_other_hands() {
     let mut scene = Scene::new(true);
     scene.game.fighters[0].points = 12_000;
     scene.act(0, Act::Shop(Item::PortalGun));
     scene.act(0, Act::Switch(Slot::PortalGun));
-    scene.game.fighters[0].portals_left = 2;
+    scene.game.fighters[0].portal_charged_at = [50.0, 60.0];
     let mate = scene.game.fighters[1].body.pos;
     let aim = scene.towards(0, mate + Vec3::Y * 40.0);
     scene.act_aiming(0, Act::Drop, aim);
     assert!(!scene.game.fighters[0].portal_gun);
     scene.wait(1.5);
     assert!(scene.game.fighters[1].portal_gun);
-    assert_eq!(scene.game.fighters[1].portals_left, 2);
-    // A new one is a full one.
+    assert_eq!(scene.game.fighters[1].portal_charged_at, [50.0, 60.0]);
+    // A new one is charged.
     scene.act(0, Act::Shop(Item::PortalGun));
-    assert_eq!(scene.game.fighters[0].portals_left, 6);
+    assert_eq!(scene.game.fighters[0].portal_charged_at, [0.0; 2]);
 }
 
 #[test]

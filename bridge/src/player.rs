@@ -1065,11 +1065,16 @@ impl Player {
             .collect()
     }
 
-    /// How many portals the gun can still open; -1 is endless.
+    /// Seconds until each end of the portal gun's pair is charged again.
     #[func]
-    fn get_portals_left(&self) -> i64 {
-        let left = self.now.fighters[YOU].portals_left as i64;
-        self.now.portal_limit.map_or(-1, |_| left)
+    fn get_portal_waits(&self) -> Vector2 {
+        let wait = |end| self.now.fighters[YOU].portal_wait(end, self.now.time) as f32;
+        Vector2::new(wait(0), wait(1))
+    }
+
+    #[func]
+    fn get_portal_recharge() -> f32 {
+        sim::game::PORTAL_RECHARGE as f32
     }
 
     /// Every portal, with the place and direction of its other end if open.

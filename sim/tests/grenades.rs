@@ -1,4 +1,4 @@
-use sim::game::{Act, Input, Press, Slot, step};
+use sim::game::{Act, Input, PORTAL_RECHARGE, Press, Slot, step};
 use sim::grenade::{Cloud, Grenade, Kind, SMOKE_SECONDS, cell_at, cell_center};
 use sim::portal::{Space, place};
 use sim::rifle::Aim;
@@ -384,19 +384,20 @@ fn a_destroyed_portal_never_closes_around_someone() {
     assert!(game.portals[0][0].is_none(), "stays open afterwards");
 }
 
-#[test]
-fn rounds_limit_how_many_portals_open() {
-    let level = sim::Map::Depot.load();
+/// Shoots portals and tells when which one opened. `end` picks the one to try.
+fn portals_opened(
+    mut game: Game,
+    level: &sim::Level,
+    end: fn(usize) -> usize,
+) -> Vec<(f64, usize)> {
     let tuning = Tuning::default();
-    let mut game = Game::bomb_rounds(&level, 1, 4, false);
-    let mut opened = 0;
-    let mut before = game.portals[0];
-    for tick in 0..128 * 24 {
-        let mut inputs = vec![Input::default(); 2];
-        // After the freeze, one shot per second in different directions.
-        if tick > 128 * 6 && tick % 128 == 0 {
+    let mut opened = Vec::new();
+    // Three shots a second in different directions.
+    for tick in 0..128 * 45 {
+        let mut inputs = vec![Input::default(); game.fighters.len()];
+        if tick % 43 == 0 {
             let aim = looking(tick as f32 * 0.6, 0.0);
-            let act = Act::Portal((tick / 128) % 2);
+            let act = Act::Portal(end(tick / 43));
             inputs[0].aims = vec![(0.0, aim)];
             inputs[0].presses.push(Press {
                 at: 0.001,
@@ -404,13 +405,53 @@ fn rounds_limit_how_many_portals_open() {
                 act,
             });
         }
-        game = step(&level, &tuning, &game, &inputs, TICK).0;
-        game.end_tick(&level);
-        opened += (game.portals[0] != before) as u32;
-        before = game.portals[0];
+        let before = game.portals[0];
+        game = step(level, &tuning, &game, &inputs, TICK).0;
+        game.end_tick(level);
+        for end in 0..2 {
+            if game.portals[0][end] != before[end] {
+                opened.push((game.time, end));
+            }
+        }
     }
-    assert_eq!((opened, game.fighters[0].portals_left), (6, 0));
-    assert!(game.fighters[0].portal_shots > 6, "tried more often");
+    opened
+}
+
+#[test]
+fn portals_recharge_once_they_connect() {
+    let level = sim::Map::Depot.load();
+    let mut game = Game::bomb_rounds(&level, 1, 4, false);
+    while game.rounds.as_ref().unwrap().phase != sim::rounds::Phase::Live {
+        let inputs = vec![Input::default(); 2];
+        game = step(&level, &Tuning::default(), &game, &inputs, TICK).0;
+        game.end_tick(&level);
+    }
+
+    let opened = portals_opened(game.clone(), &level, |n| n % 2);
+    println!("LAB opened {opened:.1?}");
+    // The first pair at once, and then as many as anyone likes, but slowly.
+    assert!(opened.len() >= 8, "{opened:?}");
+    let connected = opened.iter().position(|o| o.1 != opened[0].1).unwrap();
+    assert!(opened[connected].0 - opened[0].0 < 2.0);
+    for end in 0..2 {
+        let mut times: Vec<f64> = opened.iter().filter(|o| o.1 == end).map(|o| o.0).collect();
+        times.retain(|t| *t >= opened[connected].0);
+        times.insert(0, opened[connected].0);
+        times.dedup();
+        for two in times.windows(2) {
+            let wait = two[1] - two[0];
+            assert!(wait > PORTAL_RECHARGE - 0.02, "{end}: {times:?}");
+            assert!(wait < PORTAL_RECHARGE + 4.0, "{end}: {times:?}");
+        }
+    }
+
+    // One end alone leads nowhere, so correcting it is free.
+    let alone = portals_opened(game, &level, |_| 0);
+    assert!(alone.len() > 40, "{}", alone.len());
+    // And so is everything in practice.
+    let practice = Game::practice(&level);
+    let free = portals_opened(practice, &level, |n| n % 2);
+    assert!(free.len() > 40, "{}", free.len());
 }
 
 /// Throws the grenade in hand and waits until it went off.

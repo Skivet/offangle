@@ -28,8 +28,8 @@ const LOOK: f32 = 22.0;
 pub enum Thing {
     /// With the bullets left in it.
     Gun(Gun, u32),
-    /// With the portals it can still open.
-    PortalGun(u8),
+    /// With the moments its two ends are charged again.
+    PortalGun([f64; 2]),
 }
 
 impl Thing {
@@ -101,7 +101,7 @@ impl Fighter {
             Slot::Pistol if self.pistol.gun != Gun::Pistol => {
                 Some(Thing::Gun(self.pistol.gun, self.pistol.ammo))
             }
-            Slot::PortalGun if self.portal_gun => Some(Thing::PortalGun(self.portals_left)),
+            Slot::PortalGun if self.portal_gun => Some(Thing::PortalGun(self.portal_charged_at)),
             _ => None,
         }
     }
@@ -116,7 +116,7 @@ impl Fighter {
             }
             Slot::PortalGun => {
                 self.portal_gun = false;
-                self.portals_left = 0;
+                self.portal_charged_at = [0.0; 2];
             }
             _ => self.pistol = Weapon::new(Gun::Pistol),
         }
@@ -129,9 +129,9 @@ impl Fighter {
                 self.main = Some(Weapon::found(gun, ammo));
                 self.kept = Some(gun);
             }
-            Thing::PortalGun(portals) => {
+            Thing::PortalGun(charged_at) => {
                 self.portal_gun = true;
-                self.portals_left = portals;
+                self.portal_charged_at = charged_at;
             }
         }
     }
@@ -140,7 +140,7 @@ impl Fighter {
     fn wants(&self, thing: Thing) -> bool {
         match (self.droppable(thing.slot()), thing) {
             (Some(Thing::Gun(own, ammo)), Thing::Gun(gun, more)) => own != gun || more > ammo,
-            (Some(Thing::PortalGun(own)), Thing::PortalGun(more)) => more > own,
+            (Some(Thing::PortalGun(_)), Thing::PortalGun(_)) => false,
             _ => true,
         }
     }

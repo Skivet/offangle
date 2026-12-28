@@ -538,7 +538,10 @@ impl Tactics {
                     return doing(lineup.from, lineup.lands, Task::Throw(*lineup));
                 }
                 Job::Shoot { shots, .. } => {
-                    let next = shots.iter().find(|s| game.portals[who][s.end].is_none());
+                    let ready = |end| game.fighters[who].portal_wait(end, game.time) == 0.0;
+                    let next = shots
+                        .iter()
+                        .find(|s| game.portals[who][s.end].is_none() && ready(s.end));
                     if let Some(shot) = next {
                         return doing(shot.from, shot.at, Task::Open(*shot));
                     }

@@ -193,7 +193,6 @@ impl Game {
             return;
         }
         let most = self.loadout;
-        let portals = self.portal_limit.unwrap_or(0);
         let fighter = &mut self.fighters[who];
         if !competitive {
             if matches!(item, Item::Gun(_)) && !fighter.has(item, &most) {
@@ -220,9 +219,5 @@ impl Game {
         fighter.points -= price;
         fighter.bought.push(item);
         fighter.give(item);
-        // The one before may have gone to a teammate with all its portals.
-        if item == Item::PortalGun {
-            fighter.portals_left = portals;
-        }
     }
 }

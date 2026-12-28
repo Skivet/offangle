@@ -228,6 +228,8 @@ func _process(delta: float) -> void:
 	var zoom := player.get_sights_zoom()
 	camera.fov = Settings.zoomed_fov(sights, zoom)
 	crosshair.sights = sights
+	var waits := player.get_portal_waits() / Player.get_portal_recharge()
+	crosshair.charge = Vector2.ONE - waits if slot == 1 else Vector2.ONE
 	# Through a scope you see no gun.
 	crosshair.scope = zoom > 2.0 and sights > 0.85 and player.get_fighters()[player.get_watched()].alive
 	visible = visible and not crosshair.scope

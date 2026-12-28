@@ -183,9 +183,12 @@ RX 5700 XT:
 - The portal gun shoots through open portals, too: the new end opens where the
   shot comes out and lands. Aim at an open portal to reach a place you can only
   see through it. A single end without its partner stops the shot.
-- In bomb rounds, the portal gun opens six portals per round. Only one pair of
-  them is open at a time, and moving an end counts as another one. Other modes
-  have no limit.
+- The portal gun never runs out, but it recharges. As soon as its two portals
+  connect, each color needs 10 seconds until you can place it again, and moving
+  one of them later costs only that one. A single portal without its partner can
+  be moved freely. Half a ring on each side of the crosshair shows how far they
+  are. Only one pair per gun is open at a time. A gun you pass on keeps
+  recharging where it was, and practice has no wait at all.
 - In competitive bomb rounds, everything but the pistol and the knife costs
   points: heavy pistol 700, SMG 1300, shotgun 1500, rifle 2700, marksman rifle
   3200, portal gun 4750, smoke 300, flash 200, blast 300, portal pair 1500. You
@@ -208,7 +211,7 @@ RX 5700 XT:
   it. A gun bought for someone else leaves you your own, but what you gave away
   can't be returned for points.
 - The dead drop everything but the small pistol and their grenades, with the
-  bullets and portals that were left. You can swap your gun for one you look at.
+  bullets that were left. You can swap your gun for one you look at.
   Whatever is on the ground when a round ends is gone.
 - Whoever has the bomb throws it by holding the same key for a quarter of a
   second, or at once with the knife, a grenade or the small pistol in hand. It

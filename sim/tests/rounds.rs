@@ -490,7 +490,7 @@ fn points_buy_guns_that_survivors_keep() {
     duel.until(Phase::Freeze);
     let you = duel.game.fighters[YOU].clone();
     assert_eq!(you.main.as_ref().unwrap().gun, Gun::Rifle);
-    assert!(you.portal_gun && you.portals_left == 6 && you.grenades[0] == 1);
+    assert!(you.portal_gun && you.grenades[0] == 1);
     assert_eq!(you.points, 1250 + 1400);
     // Swapping the gun that was kept, and changing your mind.
     duel.game.fighters[YOU].points = 5000;

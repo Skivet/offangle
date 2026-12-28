@@ -8,6 +8,13 @@ var scope := false:
 			scope = value
 			queue_redraw()
 
+## How far the two ends of the portal gun are charged, while it is in hand.
+var charge := Vector2.ONE:
+	set(value):
+		if value != charge:
+			charge = value
+			queue_redraw()
+
 var sights := 0.0:
 	set(value):
 		if value != sights:
@@ -75,6 +82,21 @@ func _draw() -> void:
 	if s.crosshair_outline:
 		_draw_lines(s, 1.0, Color(0, 0, 0, 0.75 * s.crosshair_color.a))
 	_draw_lines(s, 0.0, s.crosshair_color)
+	_draw_charge()
+
+
+## Half a ring on each side, blue and orange, that fills from the bottom.
+func _draw_charge() -> void:
+	var center := (size / 2.0).floor()
+	for end in 2:
+		if charge[end] >= 1.0:
+			continue
+		var color: Color = preload("res://portals.gd").COLORS[end]
+		var way := 1.0 if end == 0 else -1.0
+		var from := PI / 2.0 + way * 0.25
+		var length := way * (PI - 0.5)
+		draw_arc(center, 34.0, from, from + length, 32, Color(0, 0, 0, 0.45), 5.0, true)
+		draw_arc(center, 34.0, from, from + length * charge[end], 32, color, 3.0, true)
 
 
 func _draw_scope() -> void:

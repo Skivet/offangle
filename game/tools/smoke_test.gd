@@ -1023,7 +1023,6 @@ func _portal_blast() -> void:
 	_mouse(false)
 	await _seconds(0.4)
 	_check("a portal to destroy", player.get_portals().size() == 1)
-	_check("no limit in practice", player.get_portals_left() == -1)
 	_tap(KEY_7)
 	await _seconds(0.5)
 	_mouse(true, MOUSE_BUTTON_RIGHT)
@@ -1037,8 +1036,23 @@ func _portal_blast() -> void:
 	_check("the blast destroyed it", player.get_portals().is_empty())
 	menu.play(player.start_rounds.bind(5, 4, false, false))
 	await _seconds(0.5)
-	_check("six portals per round", player.get_portals_left() == 6)
-	await _save("portal_limit")
+	while player.get_round().phase != "live":
+		await _seconds(0.1)
+	_tap(KEY_4)
+	await _seconds(0.45)
+	_mouse(true)
+	_mouse(false)
+	await _seconds(0.4)
+	_check("one end alone costs nothing", player.get_portals().size() >= 1 and player.get_portal_waits() == Vector2.ZERO)
+	player.teleport(player.get_fighters()[0].position / 0.0254, 100.0, 0.0)
+	await _seconds(0.2)
+	_mouse(true, MOUSE_BUTTON_RIGHT)
+	_mouse(false, MOUSE_BUTTON_RIGHT)
+	await _seconds(1.0)
+	var waits := player.get_portal_waits()
+	var ring: Vector2 = root.get_node("Main/Sight/Crosshair").charge
+	_check("a pair recharges (%.1f s)" % waits.x, waits.x > 8.0 and waits.y > 8.0 and ring.x < 0.2 and ring.y < 0.2)
+	await _save("portal_recharge")
 
 
 func _throws() -> void:

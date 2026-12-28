@@ -5,7 +5,7 @@ extends PanelContainer
 
 const NAMES := ["Heavy pistol", "SMG", "Shotgun", "Rifle", "Marksman rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair"]
 const HINTS := ["One careful shot to the head kills. Replaces the pistol", "Fast, strong up close", "One shot clears a room, useless across a street", "Good at everything", "Slow, two hits kill at any distance",
-	"Six portals each round", "Blocks the view. You can carry two", "Blinds", "Hurts, and destroys portals", "Two halves to throw, one portal each"]
+	"As many pairs as you like, one every 10 seconds", "Blocks the view. You can carry two", "Blinds", "Hurts, and destroys portals", "Two halves to throw, one portal each"]
 const ICONS := ["heavy", "smg", "shotgun", "rifle", "marksman", "portal_gun", "smoke", "flash", "blast", "portal_pair"]
 const GUNS := 5
 const CARD := Vector2(224, 164)

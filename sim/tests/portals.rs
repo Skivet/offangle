@@ -363,7 +363,6 @@ fn the_portal_gun_shoots_through_portals() {
     // Portals never change around someone who is stuck, so both stand free.
     game.fighters[0].body = State::at(Vec3::new(0.0, 0.05, 200.0));
     game.fighters[1].body = State::at(Vec3::new(300.0, 0.05, 300.0));
-    game.fighters[0].portals_left = 2;
     let eye = game.fighters[0].body.eye();
     // In through the north wall, out of the east wall, looking west from there.
     let entry = shoot(&level.world, [0.0, 50.0, 0.0], [0.0, 0.0, -1.0]);

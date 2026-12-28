@@ -27,8 +27,8 @@ pub const MAX_PRESSES: usize = 16;
 pub const MAX_AIMS: usize = 48;
 /// More than there are, so new ones don't change the rules.
 const MAX_SKINS: u8 = 64;
-/// One pair: every portal is a decision.
-const PORTALS_PER_ROUND: u8 = 6;
+/// Each end of the gun's pair recharges this long after it connected.
+pub const PORTAL_RECHARGE: f64 = 10.0;
 /// Points for a kill with a blast.
 const BLAST_REWARD: u32 = 300;
 /// Blasts destroy portals up to this far away.
@@ -322,8 +322,8 @@ pub struct Fighter {
     pub slot: Slot,
     /// How many of each kind of grenade are left.
     pub grenades: [u8; 4],
-    /// Portals the gun can still open, where that is limited.
-    pub portals_left: u8,
+    /// When the portal gun can open its first and second portal again.
+    pub portal_charged_at: [f64; 2],
     pub portal_shots: u32,
     /// Where the last portal shot went, and whether a portal opened.
     pub portal_shot: Option<(usize, Vec3, bool)>,
@@ -374,7 +374,7 @@ impl Fighter {
             arrived_at: 0.0,
             slot: Slot::Main,
             grenades: [0; 4],
-            portals_left: 0,
+            portal_charged_at: [0.0; 2],
             portal_shots: 0,
             portal_shot: None,
             swings: 0,
@@ -500,6 +500,11 @@ impl Fighter {
         }
     }
 
+    /// Seconds until the portal gun can open this end again.
+    pub fn portal_wait(&self, end: usize, time: f64) -> f64 {
+        (self.portal_charged_at[end] - time).max(0.0)
+    }
+
     /// Too dazzled to make anything out.
     pub fn is_blind(&self, time: f64) -> bool {
         // The last moments are blurry rather than blind.
@@ -536,8 +541,8 @@ pub struct Game {
     /// Portals hit by a blast, as owner and end. They close as soon as nobody
     /// stands in them.
     pub doomed: Vec<(usize, usize)>,
-    /// Portals everyone's gun may open per life or round; `None` is endless.
-    pub portal_limit: Option<u8>,
+    /// How long portal guns recharge, in seconds.
+    pub portal_recharge: f64,
     pub flying: Vec<Grenade>,
     pub smokes: Vec<Smoke>,
     pub gaps: Vec<Gap>,
@@ -578,6 +583,7 @@ impl Game {
     pub fn practice(level: &Level) -> Self {
         Self {
             endless: true,
+            portal_recharge: 0.0,
             ..Self::new(level, 1, None)
         }
     }
@@ -591,7 +597,6 @@ impl Game {
     /// In a `competitive` match, everything but the pistol costs points.
     pub fn bomb_rounds(level: &Level, team_size: usize, first_to: u32, competitive: bool) -> Self {
         let mut game = Self::new(level, team_size * 2, None);
-        game.portal_limit = Some(PORTALS_PER_ROUND);
         for (i, fighter) in game.fighters.iter_mut().enumerate() {
             fighter.team = Some(i / team_size);
         }
@@ -613,7 +618,7 @@ impl Game {
             targets: level.targets.clone(),
             portals: vec![[None; 2]; fighters * 2],
             doomed: Vec::new(),
-            portal_limit: None,
+            portal_recharge: PORTAL_RECHARGE,
             flying: Vec::new(),
             smokes: Vec::new(),
             gaps: Vec::new(),
@@ -989,7 +994,7 @@ impl Game {
         fighter.fallen = None;
         fighter.slot = Slot::Main;
         fighter.grenades = self.loadout;
-        fighter.portals_left = self.portal_limit.unwrap_or(0);
+        fighter.portal_charged_at = [0.0; 2];
         fighter.arrived_at = self.time;
         fighter.blind_until = 0.0;
         fighter.protected_until = self.time + PROTECTED_SECONDS;
@@ -1387,16 +1392,24 @@ fn act(
             if time < next.fighters[who].portal_ready_at || !next.fighters[who].portal_gun {
                 return;
             }
-            let limited = next.portal_limit.is_some();
             // Like everything else, the shot goes through portals on its way.
             let path = next.space(world).ray(body.eye(), aim.dir(), MAX_RANGE);
             let last = path.legs[path.legs.len() - 1];
-            let opened = (!limited || next.fighters[who].portals_left > 0)
+            let before = next.portals[who];
+            let opened = next.fighters[who].portal_wait(end, time) == 0.0
                 && open_portal(world, next, who, end, last.from, path.dir);
+            let charged_at = time + next.portal_recharge;
             let fighter = &mut next.fighters[who];
+            // One end alone leads nowhere and can be moved freely. A new pair
+            // costs both ends, moving one of them only that one.
+            if opened && before[1 - end].is_some() {
+                fighter.portal_charged_at[end] = charged_at;
+                if before[end].is_none() {
+                    fighter.portal_charged_at[1 - end] = charged_at;
+                }
+            }
             fighter.portal_ready_at = time + PORTAL_SECONDS;
             fighter.portal_shots += 1;
-            fighter.portals_left -= (limited && opened) as u8;
             fighter.portal_shot = Some((end, last.to, opened));
             fighter.protected_until = 0.0;
         }

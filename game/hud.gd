@@ -473,8 +473,13 @@ func _show_slots() -> void:
 			row.gun = gun
 			set_icon(row.picture, GUN_ICONS[gun])
 		row.name.text = STRIP_NAMES[slot] if gun < 0 else GUN_NAMES[gun]
-		var left: int = grenades[slot - 2] if slot >= 2 and slot < 6 else player.get_portals_left() if slot == 1 else -1
+		var left: int = grenades[slot - 2] if slot >= 2 and slot < 6 else -1
 		row.count.text = "" if left < 0 else "×%d" % left
+		if slot == 1:
+			# Until both ends are charged again.
+			var waits := player.get_portal_waits()
+			var wait := maxf(waits.x, waits.y)
+			row.count.text = "%d s" % ceili(wait) if wait > 0.0 else ""
 		row.key.text = Settings.hint("slot_%d" % (slot + 1))
 		row.key.get_parent().visible = row.key.text != ""
 	var playing: bool = player.get_watched() == 0 and player.get_fighters()[0].alive
