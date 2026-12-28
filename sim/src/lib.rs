@@ -17,6 +17,7 @@ pub mod grenade;
 pub mod gun;
 pub mod loose;
 pub mod mark;
+pub mod mates;
 pub mod movement;
 pub mod nav;
 pub mod past;

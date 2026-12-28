@@ -8,6 +8,7 @@ use crate::grenade::{self, Gap, Grenade, Kind, Smoke};
 use crate::gun::Gun;
 use crate::loose::Loose;
 use crate::mark::{MARK_SECONDS, Mark};
+use crate::mates;
 use crate::movement::{self, STAND_EYE, STAND_HEIGHT, State};
 use crate::past::{MAX_REWIND, Past};
 use crate::portal::{self, Leg, Pair, Space, Wood};
@@ -905,7 +906,12 @@ impl Game {
                         .map(|image| image.distance(p))
                 });
                 if let Some(distance) = seen {
-                    let damage = grenade::blast_damage(distance);
+                    let share = if self.are_mates(owner, i) {
+                        mates::BLAST_SHARE
+                    } else {
+                        1.0
+                    };
+                    let damage = grenade::blast_damage(distance) * share;
                     if damage > 0.0 {
                         hurt(self, owner, i, damage, pos, self.time, BLAST_REWARD);
                     }
@@ -1291,7 +1297,10 @@ fn act(
             }
             fighter.knife_ready_at = time + pause;
             fighter.protected_until = 0.0;
-            let bodies = everyone(world, tuning, game, next, inputs, past, who, press.at);
+            let mut bodies = everyone(world, tuning, game, next, inputs, past, who, press.at);
+            bodies.retain(
+                |(victim, _)| !matches!(victim, Victim::Fighter(i) if next.are_mates(who, *i)),
+            );
             let space = game.space(world);
             // The blade is wide: straight ahead first, then to the sides.
             let cuts = [0.0, 8.0, -8.0, 16.0, -16.0].into_iter();
@@ -1463,7 +1472,8 @@ fn open_portal(
     safe
 }
 
-/// Everyone `who` could hit, where they are at this moment of the tick.
+/// Everyone `who` could hit, where they are at this moment of the tick:
+/// enemies, themselves, and sometimes teammates.
 #[allow(clippy::too_many_arguments)]
 fn everyone(
     world: &World,
@@ -1476,6 +1486,7 @@ fn everyone(
     at: f32,
 ) -> Vec<(Victim, Pose)> {
     let time = game.time + at as f64;
+    let here = body_at(world, tuning, game, inputs, who, at).pos;
     let targets = next
         .targets
         .iter()
@@ -1493,8 +1504,7 @@ fn everyone(
         .fighters
         .iter()
         .enumerate()
-        // Bullets pass teammates.
-        .filter(|(i, f)| f.is_alive() && (*i == who || next.are_enemies(who, *i)))
+        .filter(|(i, f)| f.is_alive() && next.can_hurt(who, *i))
         .map(|(i, _)| {
             let sees = inputs[who].sees.filter(|_| i != who);
             let seen = sees.and_then(|sees| {
@@ -1509,6 +1519,11 @@ fn everyone(
                 .aim_at(at)
                 .map_or(game.fighters[i].aim, |a| a.turned(body.turn));
             (Victim::Fighter(i), pose(&body, aim))
+        })
+        // Whoever stands inside a teammate shoots past them.
+        .filter(|(victim, pose)| {
+            let mate = matches!(victim, Victim::Fighter(i) if next.are_mates(who, *i));
+            !(mate && mates::touching(here, pose.feet))
         });
     targets.chain(fighters).collect()
 }
@@ -1648,6 +1663,11 @@ fn strike(
                 (damage, !next.targets[i].is_up())
             }
             Victim::Fighter(i) => {
+                let share = if next.are_mates(who, i) {
+                    mates::BULLET_SHARE
+                } else {
+                    1.0
+                };
                 let blow = Blow {
                     who: i,
                     hit: Hit {
@@ -1655,7 +1675,7 @@ fn strike(
                         part,
                         ..blow.hit
                     },
-                    damage: base * part.damage_scale(),
+                    damage: base * part.damage_scale() * share,
                     from: leg.from,
                     ..blow
                 };
@@ -1683,7 +1703,8 @@ pub(crate) fn hurt(
     time: f64,
     reward: u32,
 ) -> (f32, bool) {
-    let harmless = by != who && !game.are_enemies(by, who);
+    let harmless = !game.can_hurt(by, who);
+    let mate = game.are_mates(by, who);
     let no_respawn = game.fighters[who].team.is_some();
     let victim = &mut game.fighters[who];
     if harmless || victim.is_protected(time) {
@@ -1705,7 +1726,10 @@ pub(crate) fn hurt(
     } else {
         time + RESPAWN_SECONDS
     };
-    if by != who {
+    if mate {
+        let killer = &mut game.fighters[by];
+        killer.points = killer.points.saturating_sub(mates::KILL_COST);
+    } else if by != who {
         game.fighters[by].kills += 1;
         if game.is_competitive() {
             game.fighters[by].earn(reward);

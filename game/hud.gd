@@ -240,6 +240,8 @@ func _decide(end: Dictionary) -> void:
 ## Who killed you, and whether you were just too slow.
 func _about_death(fighters: Array, you: Dictionary) -> Array:
 	var lines := [["#line", "Killed by %s" % (_name_of(fighters[you.killer]) if you.killer >= 0 else "?")]]
+	if you.killer > 0 and fighters[you.killer].get("friend", false):
+		lines[0][1] += ", your teammate"
 	if you.late_by > 0.0:
 		lines.append(["#small", "Your last shot was %d ms late" % maxi(roundi(you.late_by), 1)])
 	elif you.late_by < 0.0:
@@ -542,14 +544,16 @@ func _add_kill(fighters: Array, killer: int, victim: int, part: String) -> void:
 	var style := chip(5, 0.68)
 	style.content_margin_left = 14
 	style.content_margin_right = 14
+	var teams := not player.get_round().is_empty()
+	var ours := func(index: int) -> bool: return index == 0 or fighters[index].friend
+	var mate: bool = teams and killer >= 0 and killer != victim and ours.call(killer) == ours.call(victim)
 	if killer == 0 or victim == 0:
 		style.set_border_width_all(2)
-		style.border_color = ACCENT if killer == 0 and victim != 0 else RED
+		style.border_color = ACCENT if killer == 0 and victim != 0 and not mate else RED
 	line.add_theme_stylebox_override("panel", style)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	line.add_child(row)
-	var teams := not player.get_round().is_empty()
 	var who := func(index: int) -> void:
 		var name := plain(19, _color_of(index, fighters[index], teams), STRONG)
 		name.text = fighters[index].name
@@ -570,6 +574,10 @@ func _add_kill(fighters: Array, killer: int, victim: int, part: String) -> void:
 	if part == "head":
 		row.add_child(HeadMark.new())
 	who.call(victim)
+	if mate:
+		var tag := plain(15, RED, STRONG)
+		tag.text = "TEAMMATE"
+		row.add_child(tag)
 	feed.add_child(line)
 	if feed.get_child_count() > 6:
 		feed.get_child(0).queue_free()

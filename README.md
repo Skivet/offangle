@@ -253,8 +253,13 @@ RX 5700 XT:
   bots exactly where it looks thick. Blasts push it aside for a moment.
 - Bots slide, buy portal pairs and take routes through them. One of their plans
   is built around it. They also use the portal gun if they can afford it.
-- There is no friendly fire, but your own blast hurts you and flashes blind
-  everyone.
+- Your own blast hurts you, and flashes blind everyone.
+- In competitive bomb rounds, you can hurt teammates. Bullets stop at them and
+  do a third of their damage, blasts do half. Killing one costs 300 points and
+  doesn't count as a kill. You get a red warning instead of a hit marker. Bots
+  step aside rather than shoot past you. Knives never hurt teammates, whoever
+  stands right inside a teammate shoots past them, and it ends with the round.
+  Everywhere else, bullets go through teammates without hurting them.
 
 ## Known limits
 

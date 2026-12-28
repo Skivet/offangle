@@ -131,7 +131,9 @@ func _on_swung(info: Dictionary) -> void:
 
 
 func _on_hit(info: Dictionary) -> void:
-	if info.shooter == 0 and info.damage > 0.0:
+	# Hitting a teammate is nothing to cheer about.
+	var mate: bool = info.fighter > 0 and player.get_fighters()[info.fighter].friend
+	if info.shooter == 0 and info.damage > 0.0 and not mate:
 		if info.part == "head":
 			Sound.play("headshot", -4.0)
 		else:

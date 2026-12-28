@@ -210,7 +210,23 @@ impl Bot {
             input.presses.push(press(Act::Switch(gun)));
         }
         let (wish, duck, fire) = if fighting {
-            let moves = self.fight(my, level, tuning, skill, game.time, through);
+            let mut moves = self.fight(my, level, tuning, skill, game.time, through);
+            // With a teammate in front, step aside instead of shooting.
+            let range = self
+                .contact
+                .as_ref()
+                .map_or(0.0, |c| c.pos.distance(my.body.pos));
+            let dir = self.aim.offset(my.punch()).dir();
+            if moves.2
+                && let Some(side) = game.mate_in_the_way(me, dir, range)
+            {
+                moves.2 = false;
+                // `fight` counts sides the other way round.
+                self.phase = Phase::Strafe {
+                    side: -side,
+                    until: game.time + 0.3,
+                };
+            }
             let far = |c: &Contact| c.pos.distance(my.body.pos) > SIGHTS_DISTANCE;
             input.movement.aim =
                 matches!(self.phase, Phase::Burst { .. }) && self.contact.as_ref().is_some_and(far);

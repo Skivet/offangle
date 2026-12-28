@@ -66,7 +66,7 @@ impl Game {
     pub(crate) fn land(&mut self, blow: Blow, lead: f32) -> (f32, bool) {
         let Blow { by, who, at, .. } = blow;
         let victim = &self.fighters[who];
-        let harmless = by != who && !self.are_enemies(by, who);
+        let harmless = !self.can_hurt(by, who);
         if harmless || victim.is_protected(at) || self.lost_before(by, blow.click).is_some() {
             return (0.0, false);
         }

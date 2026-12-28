@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -271,6 +271,47 @@ func _cover() -> void:
 			_check("and loses damage (%.0f)" % shots[0].damage, shots[0].damage > 10.0 and shots[0].damage < 30.0)
 			_check("it leaves two holes", shots[0].holes.size() == 4)
 	await _save("cover")
+
+
+## Hurting a teammate: less than an enemy, with a warning and no hit marker.
+func _mates() -> void:
+	for competitive: bool in [true, false]:
+		menu.play(player.start_rounds.bind(2, 4, competitive, false))
+		await _seconds(0.5)
+		while player.get_round().phase != "live":
+			await _seconds(0.1)
+		var mate := -1
+		for i in player.get_fighters().size():
+			if player.get_fighters()[i].friend:
+				mate = i
+		var full: float = player.get_fighters()[mate].health
+		var warned := false
+		# They walk about, so try from all sides.
+		for i in 24:
+			var at: Vector3 = player.get_fighters()[mate].position / 0.0254
+			var side := Vector3(0, 0, 70).rotated(Vector3.UP, i * TAU / 8.0)
+			player.teleport(at + side + Vector3.UP, rad_to_deg(i * TAU / 8.0), -14.0)
+			await _seconds(0.05)
+			_mouse(true)
+			await _seconds(0.03)
+			_mouse(false)
+			await _seconds(0.07)
+			if player.get_fighters()[mate].health < full:
+				var marker: Control = root.get_node("Main/Sight/Hitmarker")
+				warned = marker.mate and marker.details.text.begins_with("TEAMMATE")
+				await _save("mates")
+				break
+			if not player.get_fighters()[mate].alive or player.get_round().phase != "live":
+				break
+		var lost: float = full - player.get_fighters()[mate].health
+		if competitive:
+			_check("a bullet hurts a teammate a little (%.0f)" % lost, lost > 1.0 and lost < 50.0)
+			_check("and you are told", warned)
+		else:
+			_check("casual rounds have none of that", lost == 0.0)
+	var hud: Node = root.get_node("Main/Hud")
+	var two := [{"name": "me"}, {"name": "pal", "friend": true}]
+	_check("a teammate's kill is called that", hud._about_death(two, {"killer": 1, "late_by": 0.0})[0][1] == "Killed by pal, your teammate")
 
 
 func _boost() -> void:
