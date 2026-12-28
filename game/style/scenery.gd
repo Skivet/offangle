@@ -25,6 +25,8 @@ func _ready() -> void:
 	_build_air()
 	_build_skyline()
 	player.game_started.connect(_dress_walls)
+	# For the start screen.
+	_dress_walls.call_deferred()
 
 
 func _build_air() -> void:

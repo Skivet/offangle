@@ -11,6 +11,8 @@ var color := Color.WHITE
 
 func _ready() -> void:
 	details.text = ""
+	details.label_settings.font = ScaledLayer.STRONG
+	details.label_settings.outline_color = Color(ScaledLayer.INK, 0.6)
 	player.hit.connect(_on_hit)
 
 

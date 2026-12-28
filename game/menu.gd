@@ -5,10 +5,19 @@ const Crosshair := preload("res://crosshair.gd")
 
 @onready var player: Player = $"../Player"
 @onready var tuning: ScaledLayer = $"../Tuning"
+@onready var viewmodel: Node3D = $"../Player/Camera/Viewmodel"
 
-var shade := TextureRect.new()
+const SideButton := preload("res://side_button.gd")
+const Choice := preload("res://choice.gd")
+const Toggle := preload("res://toggle.gd")
+
+var shade := ColorRect.new()
+var blur := ShaderMaterial.new()
 var side := VBoxContainer.new()
 var page := PanelContainer.new()
+## Which page is open, to mark it on the side.
+var current := ""
+var opening: Tween
 var in_game := false
 var restart := Callable()
 var was_over := false
@@ -19,6 +28,7 @@ var binding := ""
 var binding_button: Button
 ## The two teams to pick from: yours first, each with a button and who is in it.
 var team_buttons: Array[Button] = []
+var team_names: Array[Label] = []
 var team_lists: Array[Label] = []
 var team_note: Label
 var updates: HTTPRequest = preload("res://updates.gd").new()
@@ -26,23 +36,19 @@ var updates: HTTPRequest = preload("res://updates.gd").new()
 
 func _ready() -> void:
 	root.theme = _theme()
-	# Dark behind the menu, clear towards the city.
-	var fall := Gradient.new()
-	fall.colors = PackedColorArray([Color(0.04, 0.05, 0.10, 0.92), Color(0.05, 0.06, 0.12, 0.62), Color(0.05, 0.06, 0.12, 0.30)])
-	fall.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-	var image := GradientTexture2D.new()
-	image.gradient = fall
-	shade.texture = image
-	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	blur.shader = preload("res://style/blur.gdshader")
+	blur.set_shader_parameter("amount", 0.0)
+	shade.material = blur
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(shade)
-	side.position = Vector2(110, 150)
-	side.custom_minimum_size.x = 360
-	side.add_theme_constant_override("separation", 10)
+	side.position = Vector2(84, 96)
+	side.custom_minimum_size.x = 330
+	side.add_theme_constant_override("separation", 2)
 	root.add_child(side)
-	page.position = Vector2(560, 90)
-	page.custom_minimum_size = Vector2(860, 0)
-	page.add_theme_stylebox_override("panel", frame(32))
+	page.position = Vector2(500, 84)
+	page.custom_minimum_size = Vector2(960, 0)
+	page.add_theme_stylebox_override("panel", frame(36))
+	page.visibility_changed.connect(_on_page_changed)
 	root.add_child(page)
 
 	add_child(updates)
@@ -99,6 +105,9 @@ func play(start: Callable) -> void:
 func _process(_delta: float) -> void:
 	if team_note and team_note.is_visible_in_tree():
 		_fill_teams()
+	# Nothing in the way of the city before a game starts.
+	if root.visible and not in_game:
+		viewmodel.hide()
 	if connecting or online:
 		_watch_connection()
 	elif in_game and player.is_match_over() and not was_over:
@@ -167,41 +176,81 @@ func _unhandled_input(event: InputEvent) -> void:
 		player.return_to_spawn()
 
 
+func _on_page_changed() -> void:
+	if not page.visible:
+		current = ""
+	if opening:
+		opening.kill()
+	opening = create_tween().set_parallel().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	opening.tween_property(blur, "shader_parameter/amount", 1.0 if page.visible else 0.0, 0.16).from_current()
+	if page.visible:
+		page.modulate.a = 0.0
+		page.position.x = 520
+		opening.tween_property(page, "modulate:a", 1.0, 0.12)
+		opening.tween_property(page, "position:x", 500.0, 0.16)
+	_mark_side()
+
+
+func _mark_side() -> void:
+	for button in side.get_children():
+		if button is SideButton:
+			button.current = current != "" and button.text == current
+
+
 func _fill_side() -> void:
 	_clear(side)
-	var name := title(66)
+	var name := title(58)
 	name.text = "OFFANGLE"
 	side.add_child(name)
 	var line := ColorRect.new()
 	line.color = ACCENT
-	line.custom_minimum_size = Vector2(0, 2)
+	line.custom_minimum_size = Vector2(56, 4)
+	line.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	side.add_child(line)
-	_space(side, 30)
+	_space(side, 34)
 	if was_over:
 		side.add_child(_button("Play again", func() -> void: play(restart), true))
+		_space(side, 18)
 	elif in_game:
 		side.add_child(_button("Resume", resume, true))
+		_space(side, 18)
 	if online:
 		if not player.get_round().is_empty():
-			side.add_child(_button("Change team", _show_teams))
-		side.add_child(_button("Leave server", _leave))
-	side.add_child(_button("Play online", _show_online))
-	side.add_child(_button("Bomb rounds", _show_rounds, not in_game))
-	side.add_child(_button("Deathmatch", _show_deathmatch))
-	side.add_child(_button("Practice range", func() -> void: play(player.start_practice)))
-	side.add_child(_button("Practice throws", func() -> void: play(player.start_throw_practice)))
-	side.add_child(_button("Settings", _show_settings))
-	_space(side, 26)
-	side.add_child(_button("Quit", func() -> void: get_tree().quit()))
-	var version := label(16, Color(1, 1, 1, 0.45))
-	version.text = "Version %s" % ProjectSettings.get_setting("application/config/version")
-	side.add_child(version)
+			_side_button("Change team", _show_teams)
+		_side_button("Leave server", _leave)
+		_space(side, 18)
+	side.add_child(caption("Play"))
+	_space(side, 4)
+	_side_button("Play online", _show_online)
+	_side_button("Bomb rounds", _show_rounds)
+	_side_button("Deathmatch", _show_deathmatch)
+	_space(side, 18)
+	side.add_child(caption("Practice"))
+	_space(side, 4)
+	_side_button("Range", func() -> void: play(player.start_practice))
+	_side_button("Throws", func() -> void: play(player.start_throw_practice))
+	_space(side, 18)
+	_side_button("Settings", _show_settings)
+	_side_button("Quit", func() -> void: get_tree().quit())
+	_space(side, 22)
 	if updates.newer:
 		side.add_child(_button("Get version %s" % updates.newer, updates.open_page, true))
+		_space(side, 10)
+	var version := plain(15, Color(DIM, 0.7))
+	version.text = "Version %s" % ProjectSettings.get_setting("application/config/version")
+	side.add_child(version)
+	_mark_side()
+
+
+func _side_button(text: String, action: Callable) -> void:
+	var button := SideButton.new()
+	button.text = text
+	button.pressed.connect(action)
+	side.add_child(button)
 
 
 func _show_rounds() -> void:
-	var rows := _new_page("Bomb rounds", "Attackers plant the bomb at A or B, defenders stop them. No respawns until\nthe next round, and the teams swap sides at half time.")
+	var rows := _new_page("Bomb rounds", "Attackers plant the bomb at A or B, defenders stop them. No respawns until the next\nround, and the teams swap sides at half time.")
 	_choice(rows, "Guns", "competitive", ["Cost points you earn", "Free to pick"], [true, false])
 	_number(rows, "Players per team", "team_size", 1, 5, 1, "%d")
 	_choice(rows, "Difficulty", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
@@ -211,8 +260,7 @@ func _show_rounds() -> void:
 		play(func() -> void:
 			player.set_difficulty(Settings.values.difficulty)
 			player.start_rounds(Settings.values.team_size, Settings.values.first_to, Settings.values.competitive, watch))
-	rows.add_child(_button("Start", start.bind(false), true))
-	rows.add_child(_button("Just watch the bots", start.bind(true)))
+	_side_by_side(rows, [_button("Start", start.bind(false), true), _button("Just watch the bots", start.bind(true))])
 
 
 func _show_deathmatch() -> void:
@@ -232,17 +280,36 @@ func _show_teams(first := false) -> void:
 	var rows := _new_page("Pick your team", "" if first else "You take a bot's place there, with its points.")
 	team_buttons.clear()
 	team_lists.clear()
+	team_names.clear()
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 16)
+	rows.add_child(cards)
 	for change: bool in [false, true]:
-		var button := _button("", func() -> void:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var style := box(Color(1, 1, 1, 0.05), 22, 8)
+		style.border_width_top = 3
+		style.border_color = ENEMY if change else FRIEND
+		card.add_theme_stylebox_override("panel", style)
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", 6)
+		card.add_child(column)
+		column.add_child(caption("Other team" if change else "Your team", ENEMY if change else FRIEND))
+		var side_name := title(30)
+		column.add_child(side_name)
+		team_names.append(side_name)
+		var list := plain(19, DIM)
+		list.custom_minimum_size.y = 148
+		column.add_child(list)
+		team_lists.append(list)
+		var button := _button("Switch to this team" if change else "Play in this team", func() -> void:
 			player.change_team(change)
 			resume(), not change)
-		rows.add_child(button)
+		column.add_child(button)
 		team_buttons.append(button)
-		var list := label(19, Color(1, 1, 1, 0.75))
-		rows.add_child(list)
-		team_lists.append(list)
-		_space(rows, 8)
-	team_note = label(17, Color(1, 1, 1, 0.65))
+		cards.add_child(card)
+	_space(rows, 4)
+	team_note = plain(17, DIM)
 	rows.add_child(team_note)
 	team_note.set_meta("first", first)
 	_fill_teams()
@@ -264,11 +331,11 @@ func _fill_teams() -> void:
 			people[team].append(fighters[i].name)
 	for team in 2:
 		var side_name := "Attackers" if now.attacking == (team == 0) else "Defenders"
-		team_buttons[team].text = "%s%s" % [side_name, "  (your team)" if team == 0 else ""]
+		team_names[team].text = side_name
 		var names := people[team].duplicate()
 		if bots[team]:
 			names.append("1 bot" if bots[team] == 1 else "%d bots" % bots[team])
-		team_lists[team].text = ", ".join(names)
+		team_lists[team].text = "\n".join(names)
 	var note := "Both teams attack in one half and defend in the other."
 	if player.get_connection().get("changing_team", false):
 		note = "You change teams as soon as you can. Pick your own team to stay."
@@ -282,7 +349,7 @@ func _fill_teams() -> void:
 func _show_online(trouble := "") -> void:
 	var rows := _new_page("Play online", "Got an invite? Copy it, then press the button. The game remembers it.")
 	if trouble:
-		var text := label(21, Color(1.0, 0.45, 0.35))
+		var text := plain(21, Color(1.0, 0.45, 0.35))
 		text.text = trouble
 		rows.add_child(text)
 	var known: bool = Settings.values.address != ""
@@ -311,14 +378,12 @@ func _show_online(trouble := "") -> void:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_child(buttons)
 	_space(rows, 18)
-	var heading := label(26)
-	heading.text = "Or open a server on this computer"
-	rows.add_child(heading)
+	rows.add_child(caption("Or open a server on this computer"))
 	_choice(rows, "Mode", "host_mode", ["Bomb rounds", "Deathmatch"], [0, 1])
 	_choice(rows, "Guns in bomb rounds", "competitive", ["Cost points you earn", "Free to pick"], [true, false])
 	_choice(rows, "Bots", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
 	_text(rows, "Password", "host_password", "none: anyone can join", 64, true)
-	var note := label(17, Color(1, 1, 1, 0.65))
+	var note := plain(17, DIM)
 	note.text = "Uses the sizes set under Bomb rounds and Deathmatch, and closes when you leave.\nFriends on your network join at: %s" % ", ".join(_own_addresses())
 	rows.add_child(note)
 	rows.add_child(_button("Open and join", _host))
@@ -357,13 +422,11 @@ func _own_addresses() -> PackedStringArray:
 
 func _show_settings(tab := "Mouse") -> void:
 	var rows := _new_page("Settings")
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 10)
-	for title: String in ["Mouse", "Keys", "Crosshair", "Video", "Sound"]:
-		var button := _button(title, func() -> void: _show_settings(title), title == tab)
-		button.custom_minimum_size = Vector2(150, 0)
-		button.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		tabs.add_child(button)
+	var titles := ["Mouse", "Keys", "Crosshair", "Video", "Sound"]
+	var tabs := Choice.new()
+	tabs.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	tabs.setup(titles, titles.find(tab))
+	tabs.chosen.connect(func(index: int) -> void: _show_settings(titles[index]))
 	rows.add_child(tabs)
 	_space(rows, 8)
 	match tab:
@@ -373,7 +436,7 @@ func _show_settings(tab := "Mouse") -> void:
 		"Keys":
 			var keys := GridContainer.new()
 			keys.columns = 2
-			keys.add_theme_constant_override("h_separation", 24)
+			keys.add_theme_constant_override("h_separation", 40)
 			keys.add_theme_constant_override("v_separation", 4)
 			for action: Array in Settings.ACTIONS:
 				keys.add_child(_bind_row(action[0], action[1]))
@@ -504,18 +567,20 @@ func _take_bind(event: InputEvent) -> void:
 func _new_page(title: String, subtitle := "") -> VBoxContainer:
 	_clear(page)
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 12)
-	var heading := title(40)
+	rows.add_theme_constant_override("separation", 10)
+	var heading := title(42)
 	heading.text = title
 	rows.add_child(heading)
 	if subtitle:
-		var text := label(19, Color(1, 1, 1, 0.65))
+		var text := plain(19, DIM)
 		text.text = subtitle
 		rows.add_child(text)
-	_space(rows, 8)
+	_space(rows, 10)
 	page.add_child(rows)
 	page.reset_size()
+	current = "Change team" if title == "Pick your team" else title
 	page.show()
+	_mark_side()
 	return rows
 
 
@@ -534,20 +599,33 @@ func _space(parent: Node, height: float) -> void:
 func _button(text: String, action: Callable, strong := false) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.focus_mode = Control.FOCUS_NONE
+	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	button.pressed.connect(action)
 	if strong:
-		button.add_theme_stylebox_override("normal", slanted(ACCENT, 14))
-		button.add_theme_stylebox_override("hover", slanted(ACCENT.lightened(0.2), 14))
-		button.add_theme_color_override("font_color", Color(0.08, 0.06, 0.03))
-		button.add_theme_color_override("font_hover_color", Color(0.08, 0.06, 0.03))
+		button.add_theme_stylebox_override("normal", box(ACCENT, 13))
+		button.add_theme_stylebox_override("hover", box(ACCENT.lightened(0.35), 13))
+		button.add_theme_stylebox_override("pressed", box(ACCENT.darkened(0.2), 13))
+		for state: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+			button.add_theme_color_override(state, Color(0.06, 0.07, 0.04))
 	return button
 
 
+func _side_by_side(parent: Node, buttons: Array) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	for button: Control in buttons:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(button)
+	parent.add_child(row)
+
+
+## A setting: its name on the left, what changes it on the right.
 func _row(parent: Node, title: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
+	row.custom_minimum_size.y = 42
 	row.add_theme_constant_override("separation", 14)
-	var text := label(21)
+	var text := plain(20)
 	text.text = title
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(text)
@@ -562,11 +640,13 @@ func _number(parent: Node, title: String, key: String, low: float, high: float, 
 	slider.max_value = high
 	slider.step = step
 	slider.value = Settings.values[key]
-	slider.custom_minimum_size.x = 300
+	slider.custom_minimum_size.x = 340
+	slider.focus_mode = Control.FOCUS_NONE
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var entry := LineEdit.new()
 	entry.text = format % Settings.values[key]
-	entry.custom_minimum_size.x = 84
+	entry.custom_minimum_size.x = 86
+	entry.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	entry.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	slider.value_changed.connect(func(value: float) -> void:
 		Settings.put(key, value)
@@ -589,64 +669,92 @@ func _text(parent: Node, title: String, key: String, hint: String, longest: int,
 	entry.placeholder_text = hint
 	entry.max_length = longest
 	entry.secret = secret
-	entry.custom_minimum_size.x = 398
+	entry.custom_minimum_size.x = 440
+	entry.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	entry.text_changed.connect(func(text: String) -> void: Settings.put(key, text.strip_edges()))
 	row.add_child(entry)
 
 
 func _toggle(parent: Node, title: String, key: String) -> void:
 	var row := _row(parent, title)
-	var check := CheckButton.new()
-	check.button_pressed = Settings.values[key]
+	var check := Toggle.new()
+	check.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	check.set_pressed_no_signal(Settings.values[key])
 	check.toggled.connect(func(on: bool) -> void: Settings.put(key, on))
 	row.add_child(check)
 
 
 func _choice(parent: Node, title: String, key: String, names: Array, options: Array) -> void:
 	var row := _row(parent, title)
-	var picker := OptionButton.new()
-	picker.custom_minimum_size.x = 200
-	for text: String in names:
-		picker.add_item(text)
-	picker.selected = options.find(Settings.values[key])
-	picker.item_selected.connect(func(index: int) -> void: Settings.put(key, options[index]))
+	var picker := Choice.new()
+	picker.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	picker.setup(names, options.find(Settings.values[key]))
+	picker.chosen.connect(func(index: int) -> void: Settings.put(key, options[index]))
 	row.add_child(picker)
 
 
 func _bind_row(action: String, title: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	var text := label(18)
+	var text := plain(18, Color(0.88, 0.91, 0.98))
 	text.text = title
-	text.custom_minimum_size.x = 200
+	text.custom_minimum_size.x = 244
 	row.add_child(text)
 	var button := Button.new()
 	button.text = Settings.bind_name(action)
 	button.custom_minimum_size.x = 180
 	button.add_theme_font_size_override("font_size", 17)
-	button.add_theme_stylebox_override("normal", box(Color(1, 1, 1, 0.08), 6))
+	button.focus_mode = Control.FOCUS_NONE
+	button.add_theme_stylebox_override("normal", box(Color(1, 1, 1, 0.08), 5, 5))
+	button.add_theme_stylebox_override("hover", box(Color(1, 1, 1, 0.17), 5, 5))
+	button.add_theme_stylebox_override("pressed", box(Color(1, 1, 1, 0.24), 5, 5))
 	button.pressed.connect(func() -> void:
 		binding = action
-		button.text = "press a key")
+		button.text = "press a key"
+		button.add_theme_stylebox_override("normal", box(ACCENT, 5, 5))
+		button.add_theme_color_override("font_color", Color(0.06, 0.07, 0.04)))
 	row.add_child(button)
 	return row
 
 
 func _theme() -> Theme:
 	var theme := Theme.new()
-	theme.default_font_size = 21
-	theme.set_font("font", "Button", FONT)
-	theme.set_stylebox("normal", "Button", slanted(Color(1, 1, 1, 0.07), 14))
-	theme.set_stylebox("hover", "Button", slanted(Color(1, 1, 1, 0.16), 14))
-	theme.set_stylebox("pressed", "Button", slanted(Color(ACCENT, 0.5), 14))
+	theme.default_font = TEXT
+	theme.default_font_size = 20
+	theme.set_font("font", "Button", STRONG)
+	theme.set_font_size("font_size", "Button", 20)
+	theme.set_color("font_color", "Button", Color.WHITE)
+	theme.set_stylebox("normal", "Button", box(Color(1, 1, 1, 0.08), 13))
+	theme.set_stylebox("hover", "Button", box(Color(1, 1, 1, 0.17), 13))
+	theme.set_stylebox("pressed", "Button", box(Color(1, 1, 1, 0.24), 13))
 	theme.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	theme.set_stylebox("normal", "OptionButton", box(Color(1, 1, 1, 0.08), 8))
-	theme.set_stylebox("hover", "OptionButton", box(Color(1, 1, 1, 0.16), 8))
-	theme.set_stylebox("normal", "LineEdit", box(Color(0, 0, 0, 0.35), 6))
-	var bar := box(Color(1, 1, 1, 0.14), 0, 3)
-	bar.content_margin_top = 3
-	bar.content_margin_bottom = 3
+	var field := box(Color(0, 0, 0, 0.35), 7, 6)
+	field.content_margin_left = 12
+	field.set_border_width_all(1)
+	field.border_color = Color(1, 1, 1, 0.12)
+	theme.set_stylebox("normal", "LineEdit", field)
+	var active := field.duplicate()
+	active.border_color = ACCENT
+	theme.set_stylebox("focus", "LineEdit", active)
+	theme.set_color("font_placeholder_color", "LineEdit", Color(DIM, 0.6))
+	theme.set_color("caret_color", "LineEdit", ACCENT)
+	theme.set_color("selection_color", "LineEdit", Color(ACCENT, 0.3))
+	var bar := box(Color(1, 1, 1, 0.14), 0, 2)
+	bar.content_margin_top = 2
+	bar.content_margin_bottom = 2
 	theme.set_stylebox("slider", "HSlider", bar)
-	var filled := box(ACCENT, 0, 3)
+	var filled := box(ACCENT, 0, 2)
 	theme.set_stylebox("grabber_area", "HSlider", filled)
 	theme.set_stylebox("grabber_area_highlight", "HSlider", filled)
+	theme.set_icon("grabber", "HSlider", _knob(9.0, Color.WHITE))
+	theme.set_icon("grabber_highlight", "HSlider", _knob(11.0, Color.WHITE))
 	return theme
+
+
+## A smooth round knob for sliders.
+func _knob(radius: float, color: Color) -> ImageTexture:
+	var image := Image.create_empty(24, 24, false, Image.FORMAT_RGBA8)
+	for x in 24:
+		for y in 24:
+			var away := Vector2(x - 11.5, y - 11.5).length()
+			image.set_pixel(x, y, Color(color, clampf(radius - away + 0.5, 0.0, 1.0)))
+	return ImageTexture.create_from_image(image)

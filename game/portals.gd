@@ -17,6 +17,11 @@ const LIVE_LAYER := 13
 ## shader what to leave out.
 const FIRST_CAMERA_LAYER := 14
 const CAMERAS := 6
+## A portal's picture only covers the part of the screen it needs. It grows and
+## shrinks in steps, as each new size takes time to set up.
+const STEPS := 8
+## Around it, in shares of the screen's height, for glow from beyond the edge.
+const MARGIN := 0.05
 
 @onready var player: Player = $"../Player"
 @onready var camera: Camera3D = $"../Player/Camera"
@@ -47,7 +52,7 @@ func _ready() -> void:
 		viewport.add_child(eye)
 		add_child(viewport)
 		eye.current = true
-		cameras.append({"viewport": viewport, "eye": eye})
+		cameras.append({"viewport": viewport, "eye": eye, "steps": Vector2i.ZERO})
 	camera.cull_mask = (1 << 10) - 1
 	camera.set_cull_mask_value(LIVE_LAYER, true)
 	shoot_sound = _sound("portal", -9.0)
@@ -135,21 +140,55 @@ func _aim_cameras(portals: Array) -> void:
 		var exit: Transform3D = portal.exit
 		var through: Transform3D = exit * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO) * portal.place.affine_inverse()
 
-		var size := Vector2i(Vector2(screen) * quality)
+		var step := Vector2i((Vector2(screen) / STEPS).ceil())
+		var window := _window(portal.place, screen, step, cameras[i].steps)
+		cameras[i].steps = window.size / step
+		var size := Vector2i(Vector2(window.size) * quality)
 		if viewport.size != size:
 			viewport.size = size
 		viewport.msaa_3d = get_viewport().msaa_3d
 		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		var view: Camera3D = cameras[i].eye
-		view.fov = camera.fov
-		view.far = camera.far
 		view.global_transform = through * camera.global_transform
-		view.near = _distance_to_exit(view, exit)
+		var near := _distance_to_exit(view, exit)
+		# The window's part of the full view, in meters at that distance.
+		var pixel := 2.0 * near * tan(deg_to_rad(camera.fov) / 2.0) / screen.y
+		var center := Vector2(window.position) + Vector2(window.size) / 2.0 - Vector2(screen) / 2.0
+		view.set_frustum(window.size.y * pixel, Vector2(center.x, -center.y) * pixel, near, camera.far)
 
 		var normal := exit.basis.z
 		planes[i] = Vector4(normal.x, normal.y, normal.z, normal.dot(exit.origin))
-		shown[portal.key].tube_material.set_shader_parameter("view", viewport.get_texture())
+		var tube_material: ShaderMaterial = shown[portal.key].tube_material
+		tube_material.set_shader_parameter("view", viewport.get_texture())
+		tube_material.set_shader_parameter("window", Vector4(window.position.x, window.position.y, window.size.x, window.size.y)
+				/ Vector4(screen.x, screen.y, screen.x, screen.y))
 	walls.set_shader_parameter("exit_plane", planes)
+
+
+## The part of the screen that shows a portal, in pixels. `had` is how many steps
+## it was wide and high before.
+func _window(place: Transform3D, screen: Vector2i, step: Vector2i, had: Vector2i) -> Rect2i:
+	var low := Vector2.INF
+	var high := -Vector2.INF
+	for corner: Vector2 in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
+		var at := place * Vector3(corner.x * HALF.x, corner.y * HALF.y, 0)
+		# Too close for all of it to be in front of the eye.
+		if (at - camera.global_position).dot(-camera.global_basis.z) < 0.15:
+			return Rect2i(Vector2i.ZERO, step * STEPS)
+		var spot := camera.unproject_position(at)
+		low = low.min(spot)
+		high = high.max(spot)
+	var margin := Vector2.ONE * MARGIN * screen.y
+	low = (low - margin).clamp(Vector2.ZERO, screen)
+	high = (high + margin).clamp(Vector2.ZERO, screen)
+	var needed := Vector2i(((high - low) / Vector2(step)).ceil()).clampi(1, STEPS)
+	# Don't go back and forth between two sizes.
+	for axis in 2:
+		if had[axis] == needed[axis] + 1:
+			needed[axis] = had[axis]
+	var size := needed * step
+	var first := Vector2i((low + high) / 2.0) - size / 2
+	return Rect2i(first.clamp(Vector2i.ZERO, step * STEPS - size), size)
 
 
 ## Starting the picture at the exit keeps out people standing behind it.

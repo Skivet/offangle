@@ -35,10 +35,24 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Bomb {
     Carried(usize),
-    Dropped { pos: Vec3, by: usize, at: f64 },
-    Planted { pos: Vec3, site: usize, at: f64 },
-    Defused { pos: Vec3 },
-    Exploded { pos: Vec3 },
+    Dropped {
+        pos: Vec3,
+        by: usize,
+        at: f64,
+    },
+    Planted {
+        pos: Vec3,
+        site: usize,
+        at: f64,
+    },
+    Defused {
+        pos: Vec3,
+    },
+    Exploded {
+        pos: Vec3,
+    },
+    /// What defenders know until they see it or it is planted.
+    Hidden,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,7 +228,7 @@ impl Game {
                     }
                 }
             }
-            Bomb::Defused { .. } | Bomb::Exploded { .. } => {}
+            Bomb::Defused { .. } | Bomb::Exploded { .. } | Bomb::Hidden => {}
         }
     }
 

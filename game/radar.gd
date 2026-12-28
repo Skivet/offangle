@@ -2,8 +2,8 @@ extends Control
 ## The map from above: walls, teammates, enemies your team can see, smokes and
 ## the bomb. North is always up, so positions are easy to call out.
 
-const FRIEND := Color(0.4, 0.7, 1.0)
-const ENEMY := Color(1.0, 0.3, 0.25)
+const FRIEND := ScaledLayer.FRIEND
+const ENEMY := ScaledLayer.RED
 
 var player: Player
 var shapes: Array[Rect2] = []
@@ -34,12 +34,12 @@ func _spot(at: Vector3) -> Vector2:
 func _draw() -> void:
 	if player.get_round().is_empty():
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.06, 0.07, 0.13, 0.78))
+	draw_style_box(ScaledLayer.frame(0), Rect2(Vector2.ZERO, size))
 	for shape in shapes:
 		var from := _spot(Vector3(shape.position.x, 0, shape.position.y))
 		var to := _spot(Vector3(shape.end.x, 0, shape.end.y))
-		draw_rect(Rect2(from, to - from), Color(0.44, 0.49, 0.66, 0.8))
-	var font := get_theme_default_font()
+		draw_rect(Rect2(from, to - from), Color(0.34, 0.39, 0.56, 0.75))
+	var font := ScaledLayer.FONT
 	for site: Array in sites:
 		var middle := _spot((site[1] + site[2]) / 2.0)
 		var corner := _spot(site[1])

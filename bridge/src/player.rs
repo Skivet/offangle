@@ -638,6 +638,7 @@ impl Player {
             Bomb::Planted { pos, at, .. } => ("planted", pos, -1, at + BOMB_SECONDS - time),
             Bomb::Defused { pos } => ("defused", pos, -1, -1.0),
             Bomb::Exploded { pos } => ("exploded", pos, -1, -1.0),
+            Bomb::Hidden => ("hidden", sim::Vec3::ZERO, -1, -1.0),
         };
         let phase = match rounds.phase {
             Phase::Freeze => "freeze",

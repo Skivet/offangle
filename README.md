@@ -41,12 +41,14 @@ Godot reports missing sounds or an unknown `Player` type.
   other. You can overrule your team's plan. "Just watch the bots" shows how
   they do it.
 - **Deathmatch**: everyone against everyone.
-- **Practice throws**: the bomb map with marked throws. Stand in a ring, put
-  the crosshair on the dot, throw. While you hold a grenade, a line shows where
-  it will go.
-- **Practice range**: dummies, a movement course, and endless grenades.
+- **Throws**, under Practice: the bomb map with marked throws. Stand in a ring,
+  put the crosshair on the dot, throw. While you hold a grenade, a line shows
+  where it will go.
+- **Range**, under Practice: dummies, a movement course, and endless grenades.
 
-All keys can be changed under Settings.
+![The start screen, with the modes on the left and the city behind them](docs/images/menu.jpg)
+
+All keys can be changed under Settings. Esc opens the menu during a game.
 
 | Key | Action |
 |---|---|
@@ -69,6 +71,21 @@ All keys can be changed under Settings.
 | Tab | Scoreboard |
 | T / V | Practice: back to the start / clear bullet holes |
 | F1 | Live tuning panel |
+
+## On the screen
+
+![A bomb round: score at the top, map on the left, weapons on the right](docs/images/round.jpg)
+
+- **Top**: the time and both scores, with a mark for everyone who is still alive.
+  Your team is blue, the other one orange-red. The middle turns red once the bomb
+  is planted.
+- **Left**: the map of the level, with your team and the enemies it sees. Health
+  is at the bottom, and your points above it in competitive rounds.
+- **Right**: who killed whom and with what. A yellow target stands for a
+  headshot. Below that is everything you carry, with its key, and your ammo.
+- **Tab** shows kills, deaths, your team's points and, online, everyone's ping.
+- To hide the small numbers at the top left, turn off *Show speed, spread and
+  fps* under Settings, Video.
 
 ## Find your way
 
@@ -165,9 +182,9 @@ docker compose up -d --build
   places with someone who wants to switch, too.
 - The server only tells you where an enemy is if you could see or hear them now
   or within a quarter of a second. Smoke doesn't count as cover for this, so a
-  modified game could still see through smoke. It could also tell who carries the
-  bomb and where a dropped one lies. Right after a new portal opens, enemies
-  behind it appear one round trip later.
+  modified game could still see through smoke. Defenders only learn where the
+  bomb is when they could see it. Right after a new portal opens, enemies behind
+  it appear one round trip later.
 - Set a password for a server that strangers can reach. It is never sent, only a
   proof of knowing it. Eight wrong ones lock an address out for a minute. The
   rest of the traffic is not encrypted.
@@ -193,6 +210,11 @@ docker compose up -d --build
   - `style/`: the look of everything. `scenery` builds the city and the signs,
     `style` people, skins and grenades. `gun_models.gd` builds the guns. All of
     it is made in code, so there are no model files.
+  - `scaled_layer.gd`: colors, fonts and building blocks that the menu and the
+    display share. `menu`, `hud`, `score_bar`, `scoreboard`, `shop` and `radar`
+    use them.
+  - `icons/`: the weapon pictures, drawn from the real models. After changing a
+    gun, run `godot --path game -s tools/make_icons.gd`.
 - `docs/images/`: the pictures on this page.
 
 ## Test

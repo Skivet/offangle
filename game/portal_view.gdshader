@@ -6,7 +6,9 @@ render_mode unshaded, cull_front, shadows_disabled;
 // invisible, and stepping through never clips.
 
 uniform sampler2D view : source_color, filter_linear, repeat_disable;
+// The part of the screen that the picture covers: its corner and size.
+uniform vec4 window = vec4(0.0, 0.0, 1.0, 1.0);
 
 void fragment() {
-	ALBEDO = texture(view, SCREEN_UV).rgb;
+	ALBEDO = texture(view, (SCREEN_UV - window.xy) / window.zw).rgb;
 }

@@ -5,7 +5,7 @@ use net::{Link, Mode, Server, Settings, Status};
 use sim::game::{Slot, YOU};
 use sim::random::Rng;
 use sim::rifle::Aim;
-use sim::rounds::Phase;
+use sim::rounds::{Bomb, Phase};
 use sim::{BotSkill, Client, Game, Keys, Shot, State, TICK, Vec3};
 use std::net::SocketAddr;
 
@@ -1034,5 +1034,65 @@ fn clicks_right_after_a_stutter_count() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn defenders_must_find_the_bomb() {
+    let people = (0..2).map(|i| person(i, GOOD, 100.0)).collect();
+    let mut net = Net::new(rounds(5, 13), people);
+    net.wait_for(Phase::Live);
+    net.wait(0.5);
+    let attacks = |net: &Net, who: usize| net.server.game.is_attacker(net.seat_of(who));
+    let attacker = (0..2).find(|&i| attacks(&net, i)).unwrap();
+    let defender = 1 - attacker;
+    let shown = |net: &Net, who: usize| {
+        let screen = net.people[who].screen.as_ref().unwrap();
+        screen.rounds.as_ref().unwrap().bomb
+    };
+    // Carried by someone.
+    assert!(matches!(shown(&net, attacker), Bomb::Carried(_)));
+    assert_eq!(shown(&net, defender), Bomb::Hidden);
+
+    // Dropped at one end of the map, with the defender at the other.
+    let far = net.server.game.fighters[net.seat_of(defender)].body.pos;
+    let pos = net.server.game.fighters[net.seat_of(attacker)].body.pos;
+    let seat = net.seat_of(defender);
+    let drop = |net: &mut Net| {
+        let game = &mut net.server.game;
+        for (i, fighter) in game.fighters.iter_mut().enumerate() {
+            // Nobody picks it up or ends the round.
+            fighter.health = 100.0;
+            if i != seat {
+                fighter.body.pos = far + Vec3::X * 60.0;
+            }
+        }
+        game.rounds.as_mut().unwrap().bomb = Bomb::Dropped {
+            pos,
+            by: 0,
+            at: game.time,
+        };
+    };
+    for _ in 0..100 {
+        drop(&mut net);
+        net.wait(0.01);
+    }
+    assert!(matches!(shown(&net, attacker), Bomb::Dropped { .. }));
+    assert_eq!(shown(&net, defender), Bomb::Hidden);
+    // Standing next to it.
+    for _ in 0..100 {
+        drop(&mut net);
+        net.server.game.fighters[seat].body = State::at(pos + Vec3::X * 90.0);
+        net.wait(0.01);
+    }
+    assert!(matches!(shown(&net, defender), Bomb::Dropped { .. }));
+    // Everyone hears a planted one.
+    net.server.game.fighters[seat].body = State::at(far);
+    let game = &mut net.server.game;
+    let at = game.time;
+    game.rounds.as_mut().unwrap().bomb = Bomb::Planted { pos, site: 0, at };
+    net.wait(0.5);
+    for who in 0..2 {
+        assert!(matches!(shown(&net, who), Bomb::Planted { .. }));
     }
 }

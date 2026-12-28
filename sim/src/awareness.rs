@@ -15,6 +15,7 @@ pub const HEAR_STEPS: f32 = 1100.0;
 const AHEAD: f32 = 0.25;
 /// And for stepping this far out of cover.
 const ASIDE: f32 = 40.0;
+const AROUND: [Vec3; 4] = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z];
 
 /// Where someone could soon be, without passing through walls.
 fn moved(world: &World, from: Vec3, by: Vec3) -> Vec3 {
@@ -32,11 +33,6 @@ impl Game {
         if them.is_alive() && you.pos.distance(them.body.pos) < HEAR_STEPS * loudness(them) {
             return true;
         }
-        let aside = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|side| side * ASIDE);
-        let eye = you.eye();
-        let mut eyes = vec![eye, moved(world, eye, you.vel * AHEAD)];
-        eyes.extend(aside.map(|side| moved(world, eye, side)));
-
         let chest = them.body.pos + Vec3::Y * 40.0;
         let head = them.body.eye() + Vec3::Y * 6.0;
         let ahead = them.body.vel * AHEAD;
@@ -47,9 +43,17 @@ impl Game {
             moved(world, chest, ahead),
             moved(world, head, ahead),
         ];
-        points.extend(aside.map(|side| moved(world, chest, side)));
-        points.extend(aside.map(|side| moved(world, head, side)));
+        points.extend(AROUND.map(|side| moved(world, chest, side * ASIDE)));
+        points.extend(AROUND.map(|side| moved(world, head, side * ASIDE)));
+        self.could_see(world, who, &points)
+    }
 
+    /// Whether `who` could see one of these points, now or in a moment.
+    pub fn could_see(&self, world: &World, who: usize, points: &[Vec3]) -> bool {
+        let you = &self.fighters[who].body;
+        let eye = you.eye();
+        let mut eyes = vec![eye, moved(world, eye, you.vel * AHEAD)];
+        eyes.extend(AROUND.map(|side| moved(world, eye, side * ASIDE)));
         let space = self.space(world);
         eyes.iter()
             .any(|eye| points.iter().any(|p| space.sight(*eye, *p).is_some()))

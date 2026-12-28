@@ -5,8 +5,8 @@ use crate::protocol::*;
 use sim::crew::Crew;
 use sim::game::{Act, Input, Press, Trigger, step_with};
 use sim::past::Past;
-use sim::rounds::Phase;
-use sim::{BotSkill, Game, Level, Map, Shot, TICK, TICK_RATE, Tuning};
+use sim::rounds::{Bomb, Phase};
+use sim::{BotSkill, Game, Level, Map, Shot, TICK, TICK_RATE, Tuning, Vec3};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::net::{IpAddr, SocketAddr};
@@ -91,6 +91,8 @@ struct Peer {
     packets: u32,
     /// Until which tick each fighter is known to this player.
     known_until: Vec<u32>,
+    /// The same for a bomb that someone dropped.
+    bomb_until: u32,
 }
 
 pub struct Server {
@@ -277,6 +279,7 @@ impl Server {
             heard: self.tick,
             packets: 0,
             known_until: vec![0; self.game.fighters.len()],
+            bomb_until: 0,
         });
         self.send(address, &FromServer::Welcome { session });
     }
@@ -453,6 +456,7 @@ impl Server {
         }
         for peer in &mut self.peers {
             peer.known_until.fill(0);
+            peer.bomb_until = 0;
         }
         self.think();
         self.news
@@ -476,6 +480,12 @@ impl Server {
                 self.peers[index].known_until[other] = self.tick + KNOWN_TICKS;
             }
         }
+        if let Some(Bomb::Dropped { pos, .. }) = game.rounds.as_ref().map(|r| r.bomb) {
+            let points = [pos + Vec3::Y * 2.0, pos + Vec3::Y * 10.0];
+            if eyes.iter().any(|&eye| game.could_see(world, eye, &points)) {
+                self.peers[index].bomb_until = self.tick + KNOWN_TICKS;
+            }
+        }
     }
 
     /// The game as a player may know it.
@@ -485,6 +495,17 @@ impl Server {
             if self.game.are_enemies(peer.seat, other) {
                 let hidden = peer.known_until[other] <= self.tick;
                 game.fighters[other].conceal(hidden);
+            }
+        }
+        let attacks = self.game.is_attacker(peer.seat);
+        if let Some(rounds) = game.rounds.as_mut().filter(|_| !attacks) {
+            let hidden = match rounds.bomb {
+                Bomb::Carried(_) => true,
+                Bomb::Dropped { .. } => peer.bomb_until <= self.tick,
+                _ => false,
+            };
+            if hidden {
+                rounds.bomb = Bomb::Hidden;
             }
         }
         game.seen_by(peer.seat)
@@ -575,6 +596,7 @@ impl Peer {
         self.missed.clear();
         self.rescued = Input::default();
         self.known_until.fill(0);
+        self.bomb_until = 0;
     }
 
     fn listen(&mut self, now: u32, have: u32, first: u32, inputs: Vec<Input>) {

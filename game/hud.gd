@@ -1,23 +1,33 @@
 extends ScaledLayer
 ## Health, ammo, timer, kill feed, damage direction and scoreboard.
 
-const RED := Color(1.0, 0.35, 0.3)
-const COLUMNS := 6
+const ScoreBar := preload("res://score_bar.gd")
+const Scoreboard := preload("res://scoreboard.gd")
+## In the order of the number keys.
+const STRIP := [0, 7, 6, 1, 2, 3, 4, 5]
+const STRIP_NAMES := ["", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol"]
+const MAIN_NAMES := ["Rifle", "SMG", "Marksman rifle"]
 
 @onready var player: Player = $"../Player"
 @onready var camera: Camera3D = $"../Player/Camera"
+@onready var menu: ScaledLayer = $"../Menu"
 
-var stats := label(17)
-var health := label(44)
+var stats := label(15, Color(0.86, 0.89, 0.97))
+var health := label(64, Color.WHITE, FONT)
 var health_bar := Control.new()
-var ammo := label(44)
-var clock := label(30)
-var message := label(34)
+var ammo := label(64, Color.WHITE, FONT)
+var ammo_rest := label(26, DIM, STRONG)
+var reload_bar := ProgressBar.new()
+var score := ScoreBar.new()
+## What the round is about, below the score.
+var banner := VBoxContainer.new()
+## What to do right now, below the crosshair.
+var prompt := VBoxContainer.new()
 var feed := VBoxContainer.new()
-var board := PanelContainer.new()
-var board_rows := GridContainer.new()
+var board := Scoreboard.new()
 var hurt_view := Control.new()
-var slots := label(20)
+var strip := VBoxContainer.new()
+var strip_rows := {}
 var blind := ColorRect.new()
 var ring_sound := AudioStreamPlayer.new()
 var was_blind := 0.0
@@ -25,7 +35,7 @@ var radar := Control.new()
 var names := Control.new()
 var work_bar := ProgressBar.new()
 var shop := PanelContainer.new()
-var points := label(24, ACCENT)
+var points := label(26, ACCENT, FONT)
 var last_points := -1
 var earned := 0
 var earned_for := 0.0
@@ -56,39 +66,49 @@ func _ready() -> void:
 	names.draw.connect(_draw_names)
 	root.add_child(names)
 	radar.set_script(preload("res://radar.gd"))
-	_place(radar, Control.PRESET_TOP_LEFT, Vector2(20, 20), Vector2(300, 300))
+	_place(radar, Control.PRESET_TOP_LEFT, Vector2(24, 24), Vector2(290, 290))
 	radar.setup(player)
-	work_bar.show_percentage = false
-	work_bar.add_theme_stylebox_override("background", box(Color(0, 0, 0, 0.5), 4))
-	work_bar.add_theme_stylebox_override("fill", box(Color(1.0, 0.62, 0.2), 4))
-	_place(work_bar, Control.PRESET_CENTER, Vector2(-160, 90), Vector2(320, 12))
-	_place(stats, Control.PRESET_TOP_LEFT, Vector2(20, 14))
-	_place(health, Control.PRESET_BOTTOM_LEFT, Vector2(32, -104))
-	_place(health_bar, Control.PRESET_BOTTOM_LEFT, Vector2(36, -42), Vector2(280, 12))
-	health_bar.draw.connect(_draw_health)
-	_place(ammo, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -84), Vector2(300, 60))
-	ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(slots, Control.PRESET_BOTTOM_RIGHT, Vector2(-332, -340), Vector2(300, 240))
-	slots.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(clock, Control.PRESET_CENTER_TOP, Vector2(-400, 14), Vector2(800, 40))
-	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_place(message, Control.PRESET_CENTER, Vector2(-500, 120), Vector2(1000, 90))
-	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_place(feed, Control.PRESET_TOP_RIGHT, Vector2(-520, 20), Vector2(500, 0))
-	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(stats, Control.PRESET_TOP_LEFT, Vector2(26, 20))
+	stats.add_theme_constant_override("line_spacing", 1)
 
-	board.add_theme_stylebox_override("panel", frame())
-	board_rows.columns = COLUMNS
-	board_rows.add_theme_constant_override("h_separation", 40)
-	board_rows.add_theme_constant_override("v_separation", 8)
-	board.add_child(board_rows)
-	board.hide()
+	_place(health, Control.PRESET_BOTTOM_LEFT, Vector2(36, -126))
+	_place(health_bar, Control.PRESET_BOTTOM_LEFT, Vector2(38, -44), Vector2(300, 10))
+	health_bar.draw.connect(_draw_health)
+	_place(points, Control.PRESET_BOTTOM_LEFT, Vector2(38, -158))
+
+	var rounds := HBoxContainer.new()
+	rounds.alignment = BoxContainer.ALIGNMENT_END
+	rounds.add_theme_constant_override("separation", 10)
+	ammo_rest.size_flags_vertical = Control.SIZE_SHRINK_END
+	ammo_rest.custom_minimum_size.y = 46
+	rounds.add_child(ammo)
+	rounds.add_child(ammo_rest)
+	_place(rounds, Control.PRESET_BOTTOM_RIGHT, Vector2(-336, -126), Vector2(300, 80))
+	_bar(reload_bar, ACCENT)
+	_place(reload_bar, Control.PRESET_BOTTOM_RIGHT, Vector2(-186, -42), Vector2(150, 6))
+	strip.alignment = BoxContainer.ALIGNMENT_END
+	strip.add_theme_constant_override("separation", 3)
+	_place(strip, Control.PRESET_BOTTOM_RIGHT, Vector2(-336, -540), Vector2(300, 400))
+	for slot: int in STRIP:
+		_add_to_strip(slot)
+
+	_place(score, Control.PRESET_CENTER_TOP, Vector2(-400, 22), Vector2(800, 64))
+	banner.alignment = BoxContainer.ALIGNMENT_BEGIN
+	banner.add_theme_constant_override("separation", 2)
+	_place(banner, Control.PRESET_CENTER_TOP, Vector2(-600, 100), Vector2(1200, 110))
+	prompt.add_theme_constant_override("separation", 8)
+	_place(prompt, Control.PRESET_CENTER, Vector2(-500, 150), Vector2(1000, 90))
+	_bar(work_bar, GOLD)
+	_place(work_bar, Control.PRESET_CENTER, Vector2(-150, 122), Vector2(300, 8))
+	_place(feed, Control.PRESET_TOP_RIGHT, Vector2(-524, 24), Vector2(500, 0))
+	feed.add_theme_constant_override("separation", 5)
+
 	root.add_child(board)
+	board.setup(player)
 
 	shop.set_script(preload("res://shop.gd"))
 	root.add_child(shop)
 	shop.setup(player)
-	_place(points, Control.PRESET_BOTTOM_LEFT, Vector2(32, -142))
 
 	ring_sound.stream = load("res://sounds/ring.wav")
 	ring_sound.volume_db = -12.0
@@ -100,8 +120,15 @@ func _ready() -> void:
 	player.game_started.connect(_on_game_started)
 
 
+func _bar(bar: ProgressBar, color: Color) -> void:
+	bar.show_percentage = false
+	bar.add_theme_stylebox_override("background", box(Color(INK, 0.7), 0, 3))
+	bar.add_theme_stylebox_override("fill", box(color, 0, 3))
+
+
 func _place(control: Control, preset: Control.LayoutPreset, offset: Vector2, area := Vector2.ZERO) -> void:
 	root.add_child(control)
+	control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	control.set_anchors_preset(preset)
 	control.offset_left = offset.x
 	control.offset_top = offset.y
@@ -121,25 +148,31 @@ func _on_game_started() -> void:
 
 
 func _process(delta: float) -> void:
+	# An open menu needs the whole screen.
+	root.visible = not menu.root.visible
 	var fighters := player.get_fighters()
 	var you := fighters[0]
 
 	stats.visible = Settings.values.show_stats
 	if stats.visible:
-		stats.text = "%d fps\n%d u/s %s\nspread %.2f°\nlast stop %d ms" % [
+		stats.text = "%d fps      %d u/s%s\nspread %.2f°      stop %d ms" % [
 			Engine.get_frames_per_second(), roundi(player.get_speed()),
-			"" if player.is_on_ground() else "air", player.get_spread(),
+			"" if player.is_on_ground() else " air", player.get_spread(),
 			roundi(player.get_last_stop_ms()),
 		]
 		var line := player.get_connection()
 		if line.state == "playing":
-			stats.text += "\nping %d ms\nothers shown %d ms late\n%d%% lost" % [
+			stats.text += "\nping %d ms      view %d ms      lost %d%%" % [
 				roundi(line.ping), maxi(roundi(line.view_delay), 0), roundi(line.lost * 100.0)]
 	health.text = "%d" % ceili(you.health)
 	health_bar.queue_redraw()
 	health.modulate = RED if you.health <= 30.0 else Color.WHITE
-	ammo.text = "reloading" if player.get_reload_progress() >= 0.0 else "%d / %d" % [player.get_ammo(), player.get_magazine()]
-	ammo.modulate = RED if player.get_ammo() <= player.get_magazine() / 6 else Color.WHITE
+	var reloading := player.get_reload_progress()
+	ammo.text = str(player.get_ammo())
+	ammo_rest.text = "/ %d" % player.get_magazine()
+	ammo.modulate = Color(1, 1, 1, 0.35) if reloading >= 0.0 else RED if player.get_ammo() <= player.get_magazine() / 6 else Color.WHITE
+	reload_bar.max_value = 1.0
+	reload_bar.value = reloading
 	_show_points(delta)
 
 	_show_slots()
@@ -150,7 +183,7 @@ func _process(delta: float) -> void:
 	was_blind = blindness
 
 	var now := player.get_round()
-	stats.position.y = 14 if now.is_empty() else 330
+	stats.position.y = 20 if now.is_empty() else 324
 	names.queue_redraw()
 	_feed_deaths(fighters)
 	var work := player.get_work()
@@ -158,28 +191,75 @@ func _process(delta: float) -> void:
 	work_bar.max_value = maxf(work.y, 0.1)
 	work_bar.value = work.x
 
-	message.text = ""
 	var left := player.get_time_left()
+	score.visible = left >= 0.0 or not now.is_empty()
 	if now.is_empty():
-		clock.visible = left >= 0.0
-		clock.text = "%s     %d kills" % [_time(left), you.kills]
-		if player.is_match_over():
-			var winner: int = player.get_ranking()[0]
-			message.text = "You win!" if winner == 0 else "%s wins" % fighters[winner].name
-		elif not you.alive:
-			var killer: String = fighters[you.killer].name if you.killer >= 0 else "?"
-			message.text = "Killed by %s\nback in %.1f" % [killer, maxf(you.respawn_in, 0.0)]
+		_show_deathmatch(fighters, left)
 	else:
 		_show_round(now, fighters, work)
 
-	board.visible = player.is_match_over() or Input.is_action_pressed("scoreboard") and (left >= 0.0 or not now.is_empty())
-	if board.visible:
-		_fill_board(fighters)
+	if player.is_match_over() or Input.is_action_pressed("scoreboard") and score.visible:
+		board.refresh(delta)
+	else:
+		board.hide()
+	prompt.visible = not board.visible and not shop.visible
 
 	_track_damage(you, delta)
 
 
-## Four slanted parts, 25 health each.
+func _show_deathmatch(fighters: Array, left: float) -> void:
+	var you: Dictionary = fighters[0]
+	if left >= 0.0:
+		score.show_state({"time": _time(left), "below": "1 kill" if you.kills == 1 else "%d kills" % you.kills, "urgent": false})
+	var over := player.is_match_over()
+	var winner: int = player.get_ranking()[0]
+	_say(banner, [["#title", "Victory" if winner == 0 else "%s wins" % fighters[winner].name, ACCENT if winner == 0 else Color.WHITE]] if over else [])
+	if you.alive or over:
+		_say(prompt, [])
+	else:
+		_say(prompt, [["#line", "Killed by %s" % (fighters[you.killer].name if you.killer >= 0 else "?")], ["#small", "Back in %.1f" % maxf(you.respawn_in, 0.0)]])
+
+
+## Fills the banner or the prompt with lines, only when they change. A line has
+## a style, a text in which @action stands for the key to press, and maybe a
+## color.
+func _say(place: VBoxContainer, lines: Array) -> void:
+	var known := str(lines)
+	if place.get_meta("said", "") == known:
+		return
+	place.set_meta("said", known)
+	for child in place.get_children():
+		place.remove_child(child)
+		child.queue_free()
+	for line: Array in lines:
+		var color: Color = line[2] if line.size() > 2 else Color.WHITE
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 8)
+		for word: String in line[1].split("|"):
+			if word.begins_with("@"):
+				row.add_child(key_cap(Settings.bind_name(word.trim_prefix("@")), 17))
+				continue
+			var text := label({"#title": 44, "#line": 24, "#small": 18}[line[0]], color if line[0] != "#small" else Color(0.86, 0.89, 0.97), FONT if line[0] == "#title" else STRONG)
+			text.text = word
+			row.add_child(text)
+		if line[0] == "#title":
+			place.add_child(row)
+			continue
+		# Small text needs something calm behind it.
+		var back := PanelContainer.new()
+		back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var style := chip(6, 0.62)
+		style.content_margin_left = 16
+		style.content_margin_right = 16
+		back.add_theme_stylebox_override("panel", style)
+		back.add_child(row)
+		place.add_child(back)
+
+
+## Four parts, 25 health each.
 func _draw_health() -> void:
 	var left: float = player.get_fighters()[0].health / 25.0
 	var part := Vector2(health_bar.size.x / 4.0 - 4.0, health_bar.size.y)
@@ -200,74 +280,117 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 	for i in fighters.size():
 		if fighters[i].alive:
 			alive[0 if i == 0 or fighters[i].friend else 1] += 1
-	var middle := "BOMB" if now.bomb == "planted" else _time(now.time_left)
-	clock.visible = true
-	clock.text = "%d    %s    %d\n%d v %d" % [now.wins, middle, now.losses, alive[0], alive[1]]
-	if player.get_connection().get("changing_team", false):
-		clock.text += "\nYou change teams before the next round"
-	clock.modulate = RED if now.bomb == "planted" else Color.WHITE
+	var planted: bool = now.bomb == "planted"
+	var team := fighters.size() / 2
+	score.show_state({"time": "BOMB" if planted and now.phase == "live" else _time(now.time_left), "below": "Round %d" % now.number, "urgent": planted and now.phase == "live",
+		"wins": [now.wins, now.losses], "alive": alive, "teams": [team, team]})
 
 	var you: Dictionary = fighters[0]
+	var about := []
+	var tip := []
 	match now.phase:
 		"freeze":
-			message.text = "Round %d — %s%s\nTeam plan: %s   (change: %s = A, %s = B)     %s: %s" % [
-				now.number, "attack" if now.attacking else "defend",
-				", you have the bomb" if now.bomb_carrier == 0 else "", now.plan,
-				Settings.bind_name("call_a"), Settings.bind_name("call_b"),
-				Settings.bind_name("buy"), "buy" if player.is_competitive() else "pick a gun"]
+			about = [["#title", "Attack" if now.attacking else "Defend", GOLD if now.attacking else FRIEND],
+				["#small", "%s      |@call_a|go to A   |@call_b|go to B   |@buy|%s" % [now.plan, "buy" if player.is_competitive() else "pick a gun"]]]
+			if now.bomb_carrier == 0:
+				tip = [["#line", "You have the bomb", GOLD]]
 		"live":
 			if not you.alive:
 				var watched: int = player.get_watched()
-				message.text = "Killed by %s" % fighters[you.killer].name if watched == 0 else \
-						"Watching %s (click for next)" % fighters[watched].name
+				tip = [["#line", "Killed by %s" % fighters[you.killer].name]] if watched == 0 else \
+						[["#line", "Watching %s" % fighters[watched].name], ["#small", "|@fire|next"]]
 			elif work.y > 0.0 and work.x == 0.0:
-				message.text = "Hold %s to %s" % [Settings.bind_name("use"), "plant the bomb" if now.attacking else "defuse"]
+				tip = [["#line", "Hold |@use|to %s" % ("plant the bomb" if now.attacking else "defuse")]]
 			elif now.bomb_carrier == 0:
-				message.text = "You have the bomb"
+				tip = [["#small", "You have the bomb"]]
 		"after", "over":
-			var why: String = {"eliminated": "everyone is down", "exploded": "the bomb exploded",
-				"defused": "the bomb was defused", "time": "time ran out"}.get(now.reason, "")
-			message.text = "%s — %s" % ["Round won" if now.won else "Round lost", why]
+			var why: String = {"eliminated": "Everyone is down", "exploded": "The bomb exploded",
+				"defused": "The bomb was defused", "time": "Time ran out"}.get(now.reason, "")
+			about = [["#title", "Round won" if now.won else "Round lost", ACCENT if now.won else ENEMY], ["#small", why]]
 			if now.phase == "over":
-				message.text = "%s  %d : %d" % ["Victory!" if now.wins > now.losses else "Defeat", now.wins, now.losses]
+				var ahead: bool = now.wins > now.losses
+				about = [["#title", "Victory" if ahead else "Defeat", ACCENT if ahead else ENEMY], ["#small", "%d : %d" % [now.wins, now.losses]]]
+	if player.get_connection().get("changing_team", false):
+		about.append(["#small", "You change teams before the next round"])
+	_say(banner, about)
+	_say(prompt, tip)
 
 
 ## Teammates' names and the bomb, visible through walls.
 func _draw_names() -> void:
-	var font := names.get_theme_default_font()
+	var font := STRONG
 	var scale_to_layer := root.size / get_viewport().get_visible_rect().size
 	var mark := func(at: Vector3, text: String, color: Color) -> void:
 		if not camera.is_position_behind(at):
 			var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
 			var spot := camera.unproject_position(at) * scale_to_layer - Vector2(width / 2.0, 0)
-			names.draw_string_outline(font, spot, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, Color(0, 0, 0, 0.6))
+			names.draw_string_outline(font, spot, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 5, Color(INK, 0.55))
 			names.draw_string(font, spot, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)
 	var fighters := player.get_fighters()
 	for i in fighters.size():
 		if fighters[i].friend and fighters[i].alive and i != player.get_watched():
-			mark.call(fighters[i].position + Vector3.UP * 2.1, fighters[i].name, Color(0.6, 0.8, 1.0, 0.9))
+			mark.call(fighters[i].position + Vector3.UP * 2.1, fighters[i].name, Color(FRIEND.lerp(Color.WHITE, 0.4), 0.9))
 	var now := player.get_round()
 	if not now.is_empty() and (now.bomb == "planted" or now.attacking and now.bomb == "dropped"):
-		mark.call(now.bomb_at + Vector3.UP * 0.5, "BOMB", Color(1.0, 0.6, 0.15))
+		mark.call(now.bomb_at + Vector3.UP * 0.5, "BOMB", GOLD)
+
+
+## One line of the weapons at the right: name, picture, count and key.
+func _add_to_strip(slot: int) -> void:
+	var back := PanelContainer.new()
+	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	back.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 10)
+	back.add_child(row)
+	var name := label(17, Color.WHITE, STRONG)
+	row.add_child(name)
+	var picture := icon(SLOT_ICONS[slot], 27)
+	row.add_child(picture)
+	var count := label(17, Color.WHITE, STRONG)
+	count.custom_minimum_size.x = 24
+	row.add_child(count)
+	var key := key_cap("", 14)
+	key.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(key)
+	strip.add_child(back)
+	strip_rows[slot] = {"back": back, "name": name, "picture": picture, "count": count, "key": key.get_child(0), "held": null}
 
 
 func _show_slots() -> void:
 	var grenades := player.get_grenades()
-	var lines := PackedStringArray()
-	var main := player.get_main_gun()
-	for i: int in [0, 7, 6, 1, 2, 3, 4, 5]:
-		var grenade := i >= 2 and i < 6
-		var left: int = grenades[i - 2] if grenade else player.get_portals_left() if i == 1 else -1
-		var count := "" if left < 0 else "  ×%d" % left
-		if player.carries(i):
-			var held := "▸ " if player.get_slot() == i else ""
-			lines.append("%s%s%s   %s" % [held, [["Rifle", "SMG", "Marksman rifle"][maxi(main, 0)], "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol"][i], count,
-				Settings.bind_name("slot_%d" % (i + 1))])
-	slots.text = "\n".join(lines)
+	var main := maxi(player.get_main_gun(), 0)
+	for slot: int in STRIP:
+		var row: Dictionary = strip_rows[slot]
+		row.back.visible = player.carries(slot)
+		if not row.back.visible:
+			continue
+		var held := player.get_slot() == slot
+		if held != row.held:
+			row.held = held
+			row.name.visible = held
+			row.back.modulate.a = 1.0 if held else 0.85
+			var style := box(Color(INK, 0.74 if held else 0.38), 4, 6)
+			style.content_margin_left = 14
+			style.border_width_right = 3 if held else 0
+			style.border_color = ACCENT
+			row.back.add_theme_stylebox_override("panel", style)
+		if slot == 0 and row.get("main", -1) != main:
+			row.main = main
+			set_icon(row.picture, MAIN_ICONS[main])
+		row.name.text = STRIP_NAMES[slot] if slot else MAIN_NAMES[main]
+		var left: int = grenades[slot - 2] if slot >= 2 and slot < 6 else player.get_portals_left() if slot == 1 else -1
+		row.count.text = "" if left < 0 else "×%d" % left
+		row.key.text = Settings.bind_name("slot_%d" % (slot + 1))
 	var playing: bool = player.get_watched() == 0 and player.get_fighters()[0].alive
-	ammo.visible = player.get_gun() >= 0 and playing
-	slots.visible = playing
+	var shoots := player.get_gun() >= 0 and playing
+	ammo.visible = shoots
+	ammo_rest.visible = shoots
+	reload_bar.visible = shoots and player.get_reload_progress() >= 0.0
+	strip.visible = playing
 	health.visible = playing
+	health_bar.visible = playing
 
 
 ## The points, and what was just earned.
@@ -279,7 +402,7 @@ func _show_points(delta: float) -> void:
 		earned_for = 2.5
 	last_points = now
 	earned_for -= delta
-	points.text = "%d points%s" % [now, "   +%d" % earned if earned_for > 0.0 else ""]
+	points.text = "%d%s" % [now, "   +%d" % earned if earned_for > 0.0 else " points"]
 
 
 func _track_damage(you: Dictionary, delta: float) -> void:
@@ -321,15 +444,39 @@ func _feed_deaths(fighters: Array) -> void:
 
 
 func _add_kill(fighters: Array, killer: int, victim: int, part: String) -> void:
-	var line := label(20)
-	var how: String = {"head": "◎", "blast": "✸"}.get(part, "▸")
-	line.text = "%s %s" % [how, fighters[victim].name] if killer < 0 or killer == victim else \
-			"%s  %s  %s" % [fighters[killer].name, how, fighters[victim].name]
-	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	if killer == 0:
-		line.modulate = ACCENT
-	elif victim == 0:
-		line.modulate = RED
+	var line := PanelContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var style := chip(5, 0.68)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	if killer == 0 or victim == 0:
+		style.set_border_width_all(2)
+		style.border_color = ACCENT if killer == 0 and victim != 0 else RED
+	line.add_theme_stylebox_override("panel", style)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	line.add_child(row)
+	var teams := not player.get_round().is_empty()
+	var who := func(index: int) -> void:
+		var name := plain(19, _color_of(index, fighters[index], teams), STRONG)
+		name.text = fighters[index].name
+		row.add_child(name)
+	if killer >= 0 and killer != victim:
+		who.call(killer)
+	var how: Dictionary = fighters[maxi(killer, 0)]
+	if part == "blast":
+		row.add_child(icon("blast", 24))
+	elif how.hidden:
+		# Nobody saw what it was.
+		var arrow := plain(19, DIM, STRONG)
+		arrow.text = "›"
+		row.add_child(arrow)
+	else:
+		row.add_child(icon(MAIN_ICONS[maxi(how.gun, 0)] if how.holding == 0 else SLOT_ICONS[how.holding], 24))
+	if part == "head":
+		row.add_child(HeadMark.new())
+	who.call(victim)
 	feed.add_child(line)
 	if feed.get_child_count() > 6:
 		feed.get_child(0).queue_free()
@@ -339,34 +486,23 @@ func _add_kill(fighters: Array, killer: int, victim: int, part: String) -> void:
 	fade.tween_callback(line.queue_free)
 
 
-func _fill_board(fighters: Array) -> void:
-	var online: bool = player.get_connection().state == "playing"
-	var rows := [["", "Name", "Kills", "Deaths", "Points" if player.is_competitive() else "", "Ping" if online else ""]]
-	var colors: Array[Color] = [Color(1, 1, 1, 0.55)]
-	var ranking := player.get_ranking()
-	for place in ranking.size():
-		var fighter: Dictionary = fighters[ranking[place]]
-		var ping := "" if not online else "bot" if fighter.bot else "%d" % fighter.ping
-		rows.append([str(place + 1), fighter.name, str(fighter.kills), str(fighter.deaths),
-				str(fighter.points) if player.is_competitive() and fighter.points >= 0 else "", ping])
-		colors.append(_team_color(ranking[place], fighter))
-	while board_rows.get_child_count() < rows.size() * COLUMNS:
-		var cell := label(22)
-		cell.custom_minimum_size.x = 220 if board_rows.get_child_count() % COLUMNS == 1 else 60
-		board_rows.add_child(cell)
-	for i in board_rows.get_child_count():
-		var cell: Label = board_rows.get_child(i)
-		cell.visible = i < rows.size() * COLUMNS
-		if cell.visible:
-			cell.text = rows[i / COLUMNS][i % COLUMNS]
-			cell.modulate = colors[i / COLUMNS]
-	board.reset_size()
-	board.position = Vector2((root.size.x - board.size.x) / 2.0, root.size.y * 0.2)
-
-
-func _team_color(index: int, fighter: Dictionary) -> Color:
+func _color_of(index: int, fighter: Dictionary, teams: bool) -> Color:
 	if index == 0:
 		return ACCENT
-	if player.get_round().is_empty():
+	if not teams:
 		return Color.WHITE
-	return Color(0.6, 0.8, 1.0) if fighter.friend else Color(1.0, 0.6, 0.55)
+	return FRIEND if fighter.friend else ENEMY
+
+
+## Marks a kill by a headshot.
+class HeadMark extends Control:
+	func _init() -> void:
+		custom_minimum_size = Vector2(20, 24)
+
+	func _draw() -> void:
+		var middle := size / 2.0
+		draw_arc(middle, 7.0, 0, TAU, 24, GOLD, 2.0, true)
+		draw_circle(middle, 2.5, GOLD, true, -1.0, true)
+		for i in 4:
+			var out := Vector2.from_angle(i * PI / 2.0)
+			draw_line(middle + out * 5.0, middle + out * 10.0, GOLD, 2.0)
