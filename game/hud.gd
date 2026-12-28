@@ -221,7 +221,7 @@ func _show_deathmatch(fighters: Array, left: float) -> void:
 	if you.alive or over:
 		_say(prompt, _offer_gun([]))
 	else:
-		_say(prompt, [["#line", "Killed by %s" % (fighters[you.killer].name if you.killer >= 0 else "?")], ["#small", "Back in %.1f" % maxf(you.respawn_in, 0.0)]])
+		_say(prompt, [["#line", "Killed by %s" % (_name_of(fighters[you.killer]) if you.killer >= 0 else "?")], ["#small", "Back in %.1f" % maxf(you.respawn_in, 0.0)]])
 
 
 ## Shows who won, and plays it once.
@@ -235,6 +235,11 @@ func _decide(end: Dictionary) -> void:
 			var tune := create_tween()
 			tune.tween_interval(end.get("after", 0.0))
 			tune.tween_callback(Sound.play.bind("won" if end.color == ACCENT else "lost", -5.0))
+
+
+## Someone's name for use in `_say`, where a bar would start a key.
+func _name_of(fighter: Dictionary) -> String:
+	return fighter.name.replace("|", "\u00a6")
 
 
 ## Fills the banner or the prompt with lines, only when they change. A line has
@@ -324,8 +329,8 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 		"live":
 			if not you.alive:
 				var watched: int = player.get_watched()
-				tip = [["#line", "Killed by %s" % fighters[you.killer].name]] if watched == 0 else \
-						[["#line", "Watching %s" % fighters[watched].name], ["#small", "|@fire|next"]]
+				tip = [["#line", "Killed by %s" % _name_of(fighters[you.killer])]] if watched == 0 else \
+						[["#line", "Watching %s" % _name_of(fighters[watched])], ["#small", "|@fire|next"]]
 			elif work.y > 0.0 and work.x == 0.0:
 				tip = [["#line", "Hold |@use|to %s" % ("plant the bomb" if now.attacking else "defuse")]]
 			elif now.bomb_carrier == 0:

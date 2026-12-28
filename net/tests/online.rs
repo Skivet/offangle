@@ -1331,3 +1331,35 @@ fn dropped_guns_reach_a_teammate_and_stay_secret_until_seen() {
         assert_eq!(screen.fighters[0].slot, Slot::Main, "{name}");
     }
 }
+
+#[test]
+fn names_and_chat_cannot_hide_or_smear() {
+    use net::protocol::{clean_name, clean_text};
+    for blank in [
+        "",
+        "  ",
+        "\u{3164}",
+        "\u{2800}\u{2800}",
+        "\u{200B}\n",
+        "\u{E0041}",
+    ] {
+        assert_eq!(clean_name(blank), "Player", "{blank:?}");
+    }
+    assert_eq!(clean_name("\u{1B}[31mred\u{7}"), "[31mred");
+    assert_eq!(clean_text("a\u{61C}\u{2066}b\u{AD}c", 100), "abc");
+    let smeared = format!("Z{}o", "\u{301}".repeat(60));
+    assert_eq!(clean_text(&smeared, 100), "Z\u{301}\u{301}o");
+    // What people really write stays as it is.
+    for text in [
+        "Zoë",
+        "Đặng Ngọc",
+        "e\u{302}\u{301}",
+        "Ünal",
+        "Дима",
+        "小明",
+        "🎯 gg",
+        "<b>|@x|%s",
+    ] {
+        assert_eq!(clean_text(text, 100), text);
+    }
+}

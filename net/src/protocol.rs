@@ -151,16 +151,32 @@ pub fn unpack<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     postcard::from_bytes(bytes).ok()
 }
 
-/// Invisible characters, which can garble or reorder the text around them.
+/// Characters that look like nothing, or garble or reorder the text around them.
 fn is_odd(c: char) -> bool {
-    let invisible = matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}');
+    let invisible = matches!(c,
+        '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}');
     c.is_control() || invisible
+}
+
+/// Accents that are put on top of the letter before them.
+fn is_accent(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36F}' | '\u{483}'..='\u{489}' | '\u{1AB0}'..='\u{1AFF}'
+        | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
 }
 
 /// Keeps text short and printable.
 pub fn clean_text(text: &str, length: usize) -> String {
+    // Real languages need two accents at most. More would cover other lines.
+    let mut accents = 0;
+    let mut fits = |c: &char| {
+        accents = if is_accent(*c) { accents + 1 } else { 0 };
+        accents <= 2
+    };
     let text: String = text.chars().filter(|c| !is_odd(*c)).collect();
-    let text: String = text.trim().chars().take(length).collect();
+    let text: String = text.trim().chars().filter(&mut fits).take(length).collect();
     text.trim_end().into()
 }
 
