@@ -52,6 +52,9 @@ pub struct Stats {
     pub fan: f32,
     /// Damage to the head, times the usual.
     pub head: f32,
+    /// How many units of wood a bullet gets through. It loses its damage evenly
+    /// on the way.
+    pub pierce: f32,
 }
 
 const RIFLE: Stats = Stats {
@@ -74,6 +77,7 @@ const RIFLE: Stats = Stats {
     pellets: 1,
     fan: 0.0,
     head: 1.0,
+    pierce: 160.0,
 };
 
 const SMG: Stats = Stats {
@@ -91,6 +95,7 @@ const SMG: Stats = Stats {
     zoom: 1.2,
     raise: 0.8,
     sights_pace: 1.5,
+    pierce: 100.0,
     ..RIFLE
 };
 
@@ -110,6 +115,7 @@ const MARKSMAN: Stats = Stats {
     raise: 1.7,
     sights_pace: 0.7,
     sights_still: 0.05,
+    pierce: 260.0,
     ..RIFLE
 };
 
@@ -129,6 +135,7 @@ const PISTOL: Stats = Stats {
     zoom: 1.15,
     raise: 0.7,
     sights_pace: 1.5,
+    pierce: 90.0,
     ..RIFLE
 };
 
@@ -146,6 +153,7 @@ const HEAVY: Stats = Stats {
     bloom: 5.0,
     raise: 0.85,
     sights_pace: 1.3,
+    pierce: 160.0,
     ..PISTOL
 };
 
@@ -170,6 +178,7 @@ const SHOTGUN: Stats = Stats {
     fan: 3.5,
     // Or a single stray one would kill from far away.
     head: 0.5,
+    pierce: 0.0,
     ..RIFLE
 };
 

@@ -193,6 +193,12 @@ RX 5700 XT:
 - A won round pays 3250, a lost one 1400 and more after several in a row. Kills
   pay 300, with the shotgun 900, the SMG 600, the marksman rifle 200 and the
   knife 1500. Planting and defusing pay 300.
+- Bullets go through wooden crates and nothing else. Every low crate you see
+  planks on is wooden; steel, concrete and everything taller is safe. Through a
+  normal crate, the marksman rifle keeps about 75 % of its damage, the rifle and
+  the heavy pistol 60 %, the SMG 35 % and the pistol 30 %, and the shotgun's
+  pellets stay in the wood. More wood costs more. Practice has a crate of each
+  kind with a dummy behind it.
 - In casual bomb rounds and everywhere else, guns are free to pick.
 - Guns can change hands in bomb rounds. You throw the one you hold to where you
   look, and a teammate without a main gun or portal gun catches it by touching
@@ -239,9 +245,9 @@ RX 5700 XT:
 
 ## Known limits
 
-- Bots don't chat, vault or buy the shotgun, and they only pick up guns they
-  happen to walk over. They use the portal gun only from places they worked out
-  before the match, not on the spur of the moment.
+- Bots don't chat, vault, buy the shotgun or shoot through crates, and they only
+  pick up guns they happen to walk over. They use the portal gun only from
+  places they worked out before the match, not on the spur of the moment.
 - Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
   quality* under Settings, Video helps on slower machines.

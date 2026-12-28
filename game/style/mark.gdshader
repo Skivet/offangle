@@ -20,7 +20,7 @@ varying vec3 world;
 varying vec2 spot;
 // How far the surface goes on to the right, left, up and down.
 varying flat vec4 room;
-// Metal or not, a random number, and how hot it still is.
+// Metal (1), wood (0.5) or stone, a random number, and how hot it still is.
 varying flat vec3 made;
 
 void vertex() {
@@ -54,7 +54,12 @@ void fragment() {
 	float a = atan(spot.y, spot.x) + luck;
 	float blur = max(fwidth(r), 0.01);
 	vec3 tone = vec3(1.0);
-	if (made.r > 0.5) {
+	if (made.r > 0.25 && made.r < 0.75) {
+		// Pale splinters along the grain, and the hole.
+		float edge = 0.56 + 0.26 * abs(cos(a - luck)) * (0.6 + 0.4 * sin(a * 17.0 + luck * 3.0)) + 0.06 * sin(a * 9.0);
+		tone = mix(tone, vec3(1.75, 1.60, 1.35), 1.0 - smoothstep(edge - blur, edge + blur, r));
+		tone = mix(tone, vec3(0.07), 1.0 - smoothstep(0.42 - blur, 0.42 + blur, r));
+	} else if (made.r > 0.5) {
 		// Soot, a rim of bare metal, and the hole.
 		tone *= mix(0.45, 1.0, smoothstep(0.45, 0.95, r + 0.08 * sin(a * 5.0 + luck)));
 		float rim = 0.62 + 0.05 * sin(a * 3.0 + luck * 5.0);

@@ -16,7 +16,9 @@ var tracers: Array[MeshInstance3D] = []
 var next_tracer := 0
 var sparks: Array[CPUParticles3D] = []
 var next_spark := 0
-var metal: Array[AABB] = []
+## Everything that isn't stone, and what it is.
+var boxes: Array[AABB] = []
+var made: Array[int] = []
 var shells := Shells.new()
 var marks := Marks.new()
 var dust := Dust.new()
@@ -43,8 +45,8 @@ func _ready() -> void:
 	player.hit.connect(_on_hit)
 	player.swung.connect(_on_swung)
 	player.game_started.connect(clear_holes)
-	player.game_started.connect(_find_metal)
-	_find_metal()
+	player.game_started.connect(_find_materials)
+	_find_materials()
 
 
 func _process(delta: float) -> void:
@@ -85,15 +87,27 @@ func _on_shot(info: Dictionary) -> void:
 	if info.target >= 0 or info.fighter >= 0:
 		_spark(info.to, (info.legs[-2] - info.to).normalized(), Color(1.0, 0.45, 0.3))
 	elif info.normal != Vector3.ZERO:
-		var ringing := _is_metal(info.to)
-		marks.add(info.to, info.normal, ringing)
-		if ringing:
-			_spark(info.to, info.normal, Color(2.2, 1.5, 0.7), 1.5)
-		else:
-			_spark(info.to, info.normal, Color(0.30, 0.28, 0.33), 0.7)
-			dust.chip(info.to, info.normal)
-		if info.pellet % 3 == 0:
-			Sound.play_at("impact_metal" if ringing else "impact", info.to, -6.0, 3.0, randf_range(0.92, 1.08), 30.0)
+		_mark_surface(info.to, info.normal, info.pellet % 3 == 0)
+	for i in range(0, info.holes.size(), 2):
+		_mark_surface(info.holes[i], info.holes[i + 1], i == 0 and info.pellet % 3 == 0)
+
+
+func _mark_surface(at: Vector3, normal: Vector3, heard: bool) -> void:
+	var made_of := _what_is(at)
+	marks.add(at, normal, made_of)
+	match made_of:
+		Marks.METAL:
+			_spark(at, normal, Color(2.2, 1.5, 0.7), 1.5)
+		Marks.WOOD:
+			_spark(at, normal, Color(0.85, 0.62, 0.36), 0.8)
+			dust.chip(at, normal)
+		_:
+			_spark(at, normal, Color(0.30, 0.28, 0.33), 0.7)
+			dust.chip(at, normal)
+	if heard:
+		# Wood sounds hollow.
+		var pitch := randf_range(0.92, 1.08) * (0.6 if made_of == Marks.WOOD else 1.0)
+		Sound.play_at("impact_metal" if made_of == Marks.METAL else "impact", at, -6.0, 3.0, pitch, 30.0)
 
 
 ## The shell comes out when the bolt is back, on the shotgun a moment later.
@@ -182,18 +196,23 @@ func _hear_bullet(from: Vector3, to: Vector3) -> void:
 		Sound.play_at("flyby", nearest, -4.0, 1.6, randf_range(0.93, 1.07))
 
 
-## Containers and posts ring; streets, buildings and concrete blocks don't.
-func _is_metal(at: Vector3) -> bool:
-	return metal.any(func(box: AABB) -> bool: return box.has_point(at))
-
-
-func _find_metal() -> void:
-	metal.clear()
-	var looks := player.get_box_looks()
-	var boxes := player.get_solid_boxes()
+## Containers and posts ring, crates splinter, and all the rest is stone.
+func _what_is(at: Vector3) -> int:
 	for i in boxes.size():
+		if boxes[i].has_point(at):
+			return made[i]
+	return Marks.STONE
+
+
+func _find_materials() -> void:
+	boxes.clear()
+	made.clear()
+	var looks := player.get_box_looks()
+	var all := player.get_solid_boxes()
+	for i in all.size():
 		if looks[i].r > 0.6:
-			metal.append(boxes[i].grow(0.02))
+			boxes.append(all[i].grow(0.02))
+			made.append(Marks.WOOD if looks[i].r > 0.9 else Marks.METAL)
 
 
 func _fire_tracer(from: Vector3, to: Vector3) -> void:

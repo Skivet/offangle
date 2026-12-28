@@ -1,12 +1,14 @@
 class_name Marks
 extends MultiMeshInstance3D
 ## What bullets leave on the walls, the ground and everything else that stands
-## around. Metal is marked differently, and glows for a moment.
+## around. Metal glows for a moment, and wood splinters.
 
 const COUNT := 1024
 const COOLS := 0.45
-## Half the width of a mark in concrete and in metal.
-const REACH: Array[float] = [0.085, 0.075]
+enum {STONE, METAL, WOOD}
+## Half the width of a mark in each of them.
+const REACH: Array[float] = [0.085, 0.075, 0.075]
+const SHADER_NUMBER: Array[float] = [0.0, 1.0, 0.5]
 
 var player: Player
 var material := ShaderMaterial.new()
@@ -39,17 +41,17 @@ func clear() -> void:
 	hot.clear()
 
 
-func add(at: Vector3, normal: Vector3, metal: bool) -> void:
+func add(at: Vector3, normal: Vector3, made_of: int) -> void:
 	var up := Vector3.RIGHT if absf(normal.y) > 0.9 else Vector3.UP
 	var facing := Basis.looking_at(-normal, up)
-	var reach := REACH[int(metal)] * randf_range(0.88, 1.12)
+	var reach := REACH[made_of] * randf_range(0.88, 1.12)
 	var room := player.get_surface_room(at, normal, facing.x * reach, facing.y * reach)
 	multimesh.set_instance_transform(next, Transform3D(facing.scaled_local(Vector3(reach, reach, 1.0)), at + normal * 0.004))
 	multimesh.set_instance_custom_data(next, Color(room.x, room.y, room.z, room.w))
-	var made := Color(float(metal), randf(), 0.0)
+	var made := Color(SHADER_NUMBER[made_of], randf(), 0.0)
 	multimesh.set_instance_color(next, made)
 	hot.erase(next)
-	if metal:
+	if made_of == METAL:
 		hot[next] = [made, 1.0]
 	multimesh.visible_instance_count = maxi(multimesh.visible_instance_count, next + 1)
 	next = (next + 1) % COUNT

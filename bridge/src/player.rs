@@ -207,7 +207,7 @@ impl INode3D for Player {
         self.choose_watched();
         self.place_camera(delta as f32);
         for shot in &shots {
-            let info = describe(shot);
+            let info = describe(shot, &self.client.level.world);
             self.signals().shot().emit(&info);
         }
         for (shooter, hit) in hits {
@@ -1494,6 +1494,27 @@ fn portal_transform(portal: &Portal) -> Transform3D {
     Transform3D::new(basis, to_meters(portal.center))
 }
 
+/// Where a bullet went into wood and out again, each followed by the direction
+/// that side faces.
+fn wood_holes(shot: &Shot, world: &sim::World) -> PackedVector3Array {
+    let mut holes = PackedVector3Array::new();
+    for leg in &shot.legs {
+        let length = leg.from.distance(leg.to);
+        let dir = (leg.to - leg.from).normalize_or_zero();
+        for part in world.wood_between(leg.from, leg.to) {
+            let sides = [(part.enter, part.front), (part.leave, part.back)];
+            for (at, normal) in sides {
+                // Not where it started or ended inside.
+                if normal != sim::Vec3::ZERO && at < length - 0.1 {
+                    holes.push(to_meters(leg.from + dir * at));
+                    holes.push(to_godot(normal));
+                }
+            }
+        }
+    }
+    holes
+}
+
 /// The portal gun's model comes after all others.
 fn thing_number(thing: Thing) -> i64 {
     match thing {
@@ -1507,7 +1528,7 @@ fn gun_number(gun: Option<Gun>) -> i64 {
     gun.and_then(place).map_or(-1, |i| i as i64)
 }
 
-fn describe(shot: &Shot) -> VarDictionary {
+fn describe(shot: &Shot, world: &sim::World) -> VarDictionary {
     // Start and end of each straight piece; portals join them.
     let ends = shot.legs.iter().flat_map(|leg| [leg.from, leg.to]);
     let legs: PackedVector3Array = ends.map(to_meters).collect();
@@ -1519,6 +1540,7 @@ fn describe(shot: &Shot) -> VarDictionary {
         "from" => to_meters(shot.from()),
         "to" => to_meters(shot.to()),
         "legs" => &legs,
+        "holes" => &wood_holes(shot, world),
         "normal" => to_godot(shot.normal),
     };
     add_hit(&mut info, shot.hit);

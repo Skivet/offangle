@@ -9,7 +9,7 @@ use crate::loose::Loose;
 use crate::mark::{MARK_SECONDS, Mark};
 use crate::movement::{self, STAND_EYE, State};
 use crate::past::{MAX_REWIND, Past};
-use crate::portal::{self, Leg, Pair, Space};
+use crate::portal::{self, Leg, Pair, Space, Wood};
 use crate::random;
 use crate::rifle::{Aim, Weapon};
 use crate::rounds::{Bomb, Phase, Rounds};
@@ -1404,8 +1404,11 @@ fn shoot(
     let bodies = everyone(world, tuning, game, next, inputs, past, who, at);
     let mut shots = Vec::with_capacity(fan.len());
     for (pellet, dir) in fan.into_iter().enumerate() {
-        let path = game.space(world).ray(from, dir, MAX_RANGE);
-        let (legs, hit) = strike(next, past, &bodies, who, slot, gun, path.legs, dir, time);
+        let pierce = gun.stats().pierce;
+        let (path, wood) = game.space(world).bullet(from, dir, MAX_RANGE, pierce);
+        let (legs, hit) = strike(
+            next, past, &bodies, who, slot, gun, path.legs, &wood, dir, time,
+        );
         shots.push(Shot {
             shooter: who,
             number,
@@ -1434,6 +1437,7 @@ fn strike(
     slot: Slot,
     gun: Gun,
     path: Vec<Leg>,
+    wood: &Wood,
     dir: Vec3,
     time: f64,
 ) -> (Vec<Leg>, Option<Hit>) {
@@ -1469,7 +1473,8 @@ fn strike(
         } else {
             1.0
         };
-        let base = gun.damage_at(travelled + distance) * head;
+        let travelled = travelled + distance;
+        let base = gun.damage_at(travelled) * wood.left_at(travelled) * head;
         let (damage, killed) = match victim {
             _ if past.harmless => (0.0, false),
             Victim::Target(i) => {

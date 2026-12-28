@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -249,6 +249,24 @@ func _controller_plant() -> void:
 		await _seconds(0.1)
 	_check("until the bomb is down", player.get_round().bomb == "planted")
 	_pad(JOY_BUTTON_X, false)
+
+
+func _cover() -> void:
+	menu.play(player.start_practice)
+	for place: Array in [["wood", 452.0, true], ["steel", 592.0, false]]:
+		# The dummy stands behind the crate, 280 units away.
+		player.teleport(Vector3(place[1], 1, -60), 0.0, -rad_to_deg(atan2(24.0, 280.0)))
+		await _seconds(0.5)
+		shots.clear()
+		_mouse(true)
+		_mouse(false)
+		await _seconds(0.3)
+		var hit: bool = shots.size() == 1 and shots[0].target >= 0
+		_check("a bullet %s %s" % ["goes through" if place[2] else "stays in front of", place[0]], hit == place[2])
+		if place[2]:
+			_check("and loses damage (%.0f)" % shots[0].damage, shots[0].damage > 10.0 and shots[0].damage < 30.0)
+			_check("it leaves two holes", shots[0].holes.size() == 4)
+	await _save("cover")
 
 
 func _loose() -> void:
@@ -966,7 +984,8 @@ func _rounds() -> void:
 	var started := Time.get_ticks_msec()
 	var pictures := 0
 	var planted := false
-	for i in 260:
+	var ended := false
+	for i in 400:
 		await _seconds(0.1)
 		var now := player.get_round()
 		if now.bomb == "planted" and not planted:
@@ -976,12 +995,20 @@ func _rounds() -> void:
 			pictures = 1
 			await _save("round_watching")
 		if now.phase == "after":
+			ended = true
 			await _seconds(0.8)
 			var banner: Control = root.get_node("Main/Hud").verdict
 			_check("the banner says who won (%s, %s)" % [banner.shown.get("title"), banner.shown.get("wins")], banner.is_visible_in_tree()
 					and banner.shown.title == ("ROUND WON" if now.won else "ROUND LOST") and banner.shown.wins == [now.wins, now.losses] and now.wins + now.losses == 1)
 			await _save("round_after")
 			break
+	_check("the round came to an end", ended)
+	var hud: Node = root.get_node("Main/Hud")
+	var place := VBoxContainer.new()
+	hud._say(place, [["#line", "Killed by %s" % hud._name_of({"name": "a|@x|b"})]])
+	var words := place.find_children("*", "Label", true, false)
+	_check("a name can't pretend to be a key", words.size() == 1 and words[0].text == "Killed by a\u00a6@x\u00a6b")
+	place.free()
 	print("average fps in rounds: %d" % ((Engine.get_process_frames() - frames) / ((Time.get_ticks_msec() - started) / 1000.0)))
 
 

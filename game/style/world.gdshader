@@ -18,6 +18,7 @@ uniform vec3 asphalt_cool : source_color = vec3(0.25, 0.26, 0.31);
 uniform vec3 metal : source_color = vec3(0.36, 0.38, 0.43);
 uniform vec3 container_a : source_color = vec3(0.10, 0.40, 0.46);
 uniform vec3 container_b : source_color = vec3(0.58, 0.20, 0.27);
+uniform vec3 wood : source_color = vec3(0.60, 0.40, 0.22);
 uniform vec3 hazard : source_color = vec3(0.92, 0.70, 0.12);
 // The light strips tell you where you are, see scenery.gd: east, west, middle,
 // attackers and defenders. Without sites only the first two count.
@@ -206,7 +207,9 @@ vec3 mirror(vec3 from, vec3 dir, float blur) {
 	// Roughly how bright the moon and the sky make this side.
 	vec3 lit = vec3(0.90, 0.88, 1.12) * (0.62 + 0.42 * max(dot(out_dir, vec3(-0.62, 0.62, 0.49)), 0.0));
 	vec3 c;
-	if (box_low[found].w > 2.5) {
+	if (box_low[found].w > 3.5) {
+		c = wood * lit * 0.85;
+	} else if (box_low[found].w > 2.5) {
 		c = (box_high[found].w > 0.5 ? container_a : container_b) * lit;
 		c = mix(hazard * lit * 0.7, c, smoothstep(0.2, 0.28, at.y - base.y));
 	} else {
@@ -364,7 +367,35 @@ void fragment() {
 	float seen_from = distance(world, CAMERA_POSITION_WORLD);
 	float relief = detail > 0 ? clamp(1.25 - seen_from / 28.0, 0.0, 1.0) : 0.0;
 
-	if (kind > 2.5) {
+	if (kind > 3.5) {
+		// Wooden crates, the only thing bullets go through: planks behind a frame
+		// with a brace across.
+		float blur = fwidth(p.x) + fwidth(p.y);
+		float near = clamp(1.3 - blur * 7.0, 0.0, 1.0);
+		float row = p.y / 0.163;
+		float plank = floor(row) + luck * 40.0;
+		float gap = smoothstep(0.075, 0.045, min(fract(row), 1.0 - fract(row))) * near;
+		float grain = noise(vec2(p.x * 2.5 + plank * 7.0, p.y * 38.0)) - 0.5;
+		color = wood * (0.86 + 0.28 * hash(vec2(plank, 5.0))) * (1.0 + 0.38 * grain * near + 0.05 * paint);
+		color = mix(color, wood * 0.16, gap);
+		slope.y = (step(0.5, fract(row)) * 2.0 - 1.0) * gap * 0.6 * relief;
+		float across = abs(p.x * size.y - (luck > 0.5 ? p.y : size.y - p.y) * size.x) / length(size);
+		float beam = min(edge - 0.17, across - 0.085);
+		if (up) {
+			beam = edge - 0.17;
+		}
+		// The shadow next to a beam makes it stand out.
+		color *= 1.0 - 0.45 * smoothstep(0.05, 0.0, beam) * step(0.0, beam);
+		float on_beam = 1.0 - smoothstep(0.0, 0.004 + blur * 0.5, beam);
+		vec2 along = edge < 0.17 && to_edge.x < to_edge.y ? p : p.yx;
+		float fiber = noise(vec2(along.x * 34.0, along.y * 2.2) + luck * 9.0) - 0.5;
+		color = mix(color, wood * 1.28 * (1.0 + 0.24 * fiber * near + 0.05 * paint), on_beam);
+		// A nail in each corner.
+		float nail = length(to_edge - vec2(0.085));
+		color = mix(color, metal * 0.5, (1.0 - smoothstep(0.014, 0.018 + blur * 0.5, nail)) * near);
+		shine = 0.08;
+		rough = 0.88;
+	} else if (kind > 2.5) {
 		// Containers: ribbed steel in a dark frame, with a warning at the foot.
 		vec3 base = luck > 0.5 ? container_a : container_b;
 		float blur = fwidth(p.x) + fwidth(p.y);

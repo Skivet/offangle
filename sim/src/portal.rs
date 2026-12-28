@@ -144,6 +144,22 @@ pub struct Path {
     pub normal: Vec3,
 }
 
+/// The wood a bullet went through.
+#[derive(Clone, Debug)]
+pub struct Wood {
+    pierce: f32,
+    /// How far it had travelled at the front and back of each piece.
+    parts: Vec<[f32; 2]>,
+}
+
+impl Wood {
+    /// The share of the damage that is left this far along the way.
+    pub fn left_at(&self, travelled: f32) -> f32 {
+        let inside = |[a, b]: &[f32; 2]| (travelled.min(*b) - a).max(0.0);
+        1.0 - self.parts.iter().map(inside).sum::<f32>() / self.pierce.max(1.0)
+    }
+}
+
 impl<'a> Space<'a> {
     /// Every way in, with its way out.
     pub fn doors(&self) -> impl Iterator<Item = (&'a Portal, &'a Portal)> + use<'a> {
@@ -203,10 +219,49 @@ impl<'a> Space<'a> {
             mins: Vec3::ZERO,
             maxs: Vec3::ZERO,
         };
+        self.follow(from, dir, range, |a, b| self.world.trace(a, b, point))
+    }
+
+    /// The way of a bullet that gets through `pierce` units of wood. Also says
+    /// how much of its damage is left along the way.
+    pub fn bullet(&self, from: Vec3, dir: Vec3, range: f32, pierce: f32) -> (Path, Wood) {
+        let mut path = self.follow(from, dir, range, |a, b| self.world.trace_bullet(a, b));
+        let mut wood = Wood {
+            pierce,
+            parts: Vec::new(),
+        };
+        let (mut before, mut used) = (0.0, 0.0);
+        for i in 0..path.legs.len() {
+            let leg = path.legs[i];
+            for part in self.world.wood_between(leg.from, leg.to) {
+                used += part.leave - part.enter;
+                if used >= pierce {
+                    // Too much for it, so it stays in the front.
+                    let dir = (leg.to - leg.from).normalize_or_zero();
+                    path.legs.truncate(i + 1);
+                    path.legs[i].to = leg.from + dir * (part.enter - 0.05).max(0.0);
+                    path.dir = dir;
+                    path.normal = part.front;
+                    return (path, wood);
+                }
+                wood.parts.push([before + part.enter, before + part.leave]);
+            }
+            before += leg.from.distance(leg.to);
+        }
+        (path, wood)
+    }
+
+    fn follow(
+        &self,
+        from: Vec3,
+        dir: Vec3,
+        range: f32,
+        trace: impl Fn(Vec3, Vec3) -> Trace,
+    ) -> Path {
         let (mut from, mut dir, mut left) = (from, dir, range);
         let mut legs = Vec::new();
         loop {
-            let wall = self.world.trace(from, from + dir * left, point);
+            let wall = trace(from, from + dir * left);
             let length = left * wall.fraction;
             let entered = self
                 .doors()

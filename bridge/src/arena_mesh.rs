@@ -80,14 +80,16 @@ impl ArenaMesh {
 }
 
 /// What a brush is made of, for the shader: red is the floor (0), a wall or
-/// platform (0.25 or 0.5) or a trunk (0.75), green is different for
-/// each brush, and blue is its number.
+/// platform (0.25 or 0.5), a container (0.75) or wood (1), green is different
+/// for each brush, and blue is its number.
 pub fn look(index: usize, brush: &Brush) -> Color {
     let points = || brush.faces.iter().flatten().copied();
     let mins = points().fold(sim::Vec3::INFINITY, sim::Vec3::min);
     let maxs = points().fold(sim::Vec3::NEG_INFINITY, sim::Vec3::max);
     let size = maxs - mins;
-    let kind = if maxs.y <= 0.0 {
+    let kind = if brush.wooden {
+        1.0
+    } else if maxs.y <= 0.0 {
         0.0
     } else if size.y >= 200.0 {
         0.25

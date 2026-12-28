@@ -25,6 +25,18 @@ pub struct Brush {
     pub faces: Vec<Vec<Vec3>>,
     mins: Vec3,
     maxs: Vec3,
+    /// Bullets go through, which costs them damage.
+    pub wooden: bool,
+}
+
+/// A piece of wood on a bullet's way: how far it is to its front and its back,
+/// and which way those face.
+#[derive(Clone, Copy, Debug)]
+pub struct Crossing {
+    pub enter: f32,
+    pub leave: f32,
+    pub front: Vec3,
+    pub back: Vec3,
 }
 
 /// The direction in which a ramp climbs.
@@ -89,7 +101,42 @@ impl Brush {
             faces: Vec::new(),
             mins,
             maxs,
+            wooden: false,
         }
+    }
+
+    pub fn wooden(self) -> Self {
+        Self {
+            wooden: true,
+            ..self
+        }
+    }
+
+    /// Where a line of this length goes through, if it does.
+    fn crossing(&self, from: Vec3, dir: Vec3, length: f32) -> Option<Crossing> {
+        let mut found = Crossing {
+            enter: 0.0,
+            leave: length,
+            front: Vec3::ZERO,
+            back: Vec3::ZERO,
+        };
+        for plane in &self.planes {
+            let away = from.dot(plane.normal) - plane.dist;
+            let speed = -dir.dot(plane.normal);
+            if speed.abs() < 1e-6 {
+                if away > 0.0 {
+                    return None;
+                }
+                continue;
+            }
+            let at = away / speed;
+            if speed > 0.0 && at > found.enter {
+                (found.enter, found.front) = (at, plane.normal);
+            } else if speed < 0.0 && at < found.leave {
+                (found.leave, found.back) = (at, plane.normal);
+            }
+        }
+        (found.enter < found.leave).then_some(found)
     }
 
     pub fn bounds(&self) -> (Vec3, Vec3) {
@@ -99,12 +146,12 @@ impl Brush {
     /// The same brush turned half way around the middle of the map.
     pub fn turned_around(&self) -> Self {
         let turn = |v: &Vec3| Vec3::new(-v.x, v.y, -v.z);
-        Self::from_faces(
-            self.faces
-                .iter()
-                .map(|face| face.iter().map(turn).collect())
-                .collect(),
-        )
+        let faces = self.faces.iter();
+        let turned = faces.map(|face| face.iter().map(turn).collect());
+        Self {
+            wooden: self.wooden,
+            ..Self::from_faces(turned.collect())
+        }
     }
 
     /// Builds a brush from the polygons of a convex solid, in any winding.
@@ -145,6 +192,7 @@ impl Brush {
             faces,
             mins,
             maxs,
+            wooden: false,
         }
     }
 }
@@ -199,6 +247,26 @@ impl World {
             trace.end = start + (end - start) * trace.fraction;
         }
         trace
+    }
+
+    /// Like `trace` for a bullet, which wood doesn't stop.
+    pub(crate) fn trace_bullet(&self, start: Vec3, end: Vec3) -> Trace {
+        let point = Hull {
+            mins: Vec3::ZERO,
+            maxs: Vec3::ZERO,
+        };
+        let hard = self.brushes.iter().filter(|b| !b.wooden);
+        Self::trace_brushes(hard, start, end, point)
+    }
+
+    /// All wood between two points, from the first to the last.
+    pub fn wood_between(&self, from: Vec3, to: Vec3) -> Vec<Crossing> {
+        let length = from.distance(to);
+        let dir = (to - from).normalize_or_zero();
+        let wood = self.brushes.iter().filter(|b| b.wooden);
+        let mut found: Vec<Crossing> = wood.filter_map(|b| b.crossing(from, dir, length)).collect();
+        found.sort_by(|a, b| a.enter.total_cmp(&b.enter));
+        found
     }
 
     /// Whether nothing solid lies between two points.
