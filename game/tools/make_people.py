@@ -556,35 +556,33 @@ def skull():
 
 
 def bare_skull():
-    """A head whose whole face shows: cheekbones, a jaw with an angle, and a
-    profile. `Person.narrow` brings it to its final width."""
+    """A head whose whole face shows, in the way of Japanese role-playing games:
+    smooth, tapering to a fine chin, with a small nose and mouth.
+    `Person.narrow` brings it to its final width."""
 
     def warp(spot, t, a):
         x, y = abs(spot[0]), t
         # Below the line of the jaw, from the ear to the chin, the head recedes.
-        jaw = -0.0640 - 0.0480 * min(max(-spot[2] / 0.088, 0.0), 1.0)
-        spot = spot * vec(1 - 0.15 * smooth(0.0040, -0.0220, y - jaw), 1, 1)
+        jaw = -0.0600 - 0.0520 * min(max(-spot[2] / 0.088, 0.0), 1.0)
+        spot = spot * vec(1 - 0.12 * smooth(0.0040, -0.0240, y - jaw), 1, 1)
         if math.cos(a) <= 0:
             return spot
         bump = lambda cx, cy, wx, wy: bell(x, cx, wx) * bell(y, cy, wy)
-        # Sockets, brows, the bridge of the nose, cheekbones and hollows.
-        ahead = -0.0115 * bump(0.0370, -0.0135, 0.0190, 0.0125)
-        ahead += 0.0050 * bump(0.0300, 0.0130, 0.0280, 0.0090) - 0.0062 * bump(0.0, -0.0030, 0.0110, 0.0100)
-        ahead += 0.0050 * bump(0.0560, -0.0390, 0.0190, 0.0130) - 0.0018 * bump(0.0530, -0.0740, 0.0180, 0.0170)
-        # The nose: a ridge, a round tip and wings, a quarter of the face wide.
-        down = min(max((0.002 - y) / 0.052, 0.0), 1.0) ** 1.15 * (1.0 if y > -0.0525 else bell(y, -0.0525, 0.0062))
-        ahead += 0.0150 * down * bell(x, 0, 0.0066 + 0.0056 * down)
-        ahead += 0.0046 * bump(0.0, -0.0490, 0.0092, 0.0084) + 0.0090 * bump(0.0158, -0.0528, 0.0052, 0.0066)
-        # The mouth: two full lips that meet in a fold, on a rounded base.
-        ahead += 0.0052 * bump(0.0, -0.0845, 0.0330, 0.0170) - 0.0010 * bump(0.0, -0.0680, 0.0036, 0.0070)
-        ahead += 0.0036 * bump(0.0, -0.0797, 0.0230, 0.0042) + 0.0050 * bump(0.0, -0.0898, 0.0190, 0.0050)
-        ahead += -0.0034 * bump(0.0, -0.0842, 0.0290, 0.0016) - 0.0030 * bump(0.0305, -0.0822, 0.0045, 0.0045)
-        # Chin.
-        ahead += -0.0040 * bump(0.0, -0.0990, 0.0180, 0.0040) + 0.0052 * bump(0.0, -0.1100, 0.0165, 0.0080)
+        ahead = -0.0052 * bump(0.0400, -0.0130, 0.0240, 0.0150) + 0.0022 * bump(0.0340, 0.0130, 0.0300, 0.0100)
+        ahead += -0.0030 * bump(0.0, -0.0040, 0.0130, 0.0120) + 0.0030 * bump(0.0500, -0.0470, 0.0240, 0.0180)
+        # A slim nose with a small tip.
+        down = min(max((-0.004 - y) / 0.045, 0.0), 1.0) ** 1.30 * (1.0 if y > -0.0510 else bell(y, -0.0510, 0.0050))
+        ahead += 0.0128 * down * bell(x, 0, 0.0050 + 0.0036 * down)
+        ahead += 0.0022 * bump(0.0, -0.0492, 0.0062, 0.0052) + 0.0032 * bump(0.0090, -0.0530, 0.0046, 0.0044)
+        # A small mouth.
+        ahead += 0.0034 * bump(0.0, -0.0800, 0.0260, 0.0160)
+        ahead += 0.0020 * bump(0.0, -0.0768, 0.0150, 0.0030) + 0.0030 * bump(0.0, -0.0835, 0.0130, 0.0038)
+        ahead += -0.0020 * bump(0.0, -0.0797, 0.0200, 0.0014) - 0.0026 * bump(0.0, -0.0925, 0.0150, 0.0044)
+        ahead += 0.0050 * bump(0.0, -0.1080, 0.0150, 0.0090)
         return spot + vec(0, 0, -ahead)
 
-    return Skin([(-0.1200, 0.016, 0.078, -0.030), (-0.1150, 0.032, 0.0855, 0.010), (-0.1040, 0.0510, 0.0890, 0.034), (-0.0880, 0.0660, 0.0915, 0.052), (-0.0700, 0.0765, 0.0935, 0.066), (-0.0500, 0.0820, 0.0955, 0.080),
-                 (-0.0250, 0.0860, 0.0975, 0.093), (0.0050, 0.0890, 0.0985, 0.102), (0.0400, 0.0925, 0.0970, 0.103), (0.0750, 0.0820, 0.0820, 0.090), (0.1020, 0.0530, 0.0520, 0.060), (0.1150, 0.0160, 0.0160, 0.020)], warp=warp)
+    return Skin([(-0.1200, 0.012, 0.081, -0.030), (-0.1150, 0.0285, 0.0875, 0.010), (-0.1040, 0.0445, 0.0910, 0.034), (-0.0880, 0.0585, 0.0930, 0.052), (-0.0700, 0.0690, 0.0942, 0.066), (-0.0500, 0.0785, 0.0955, 0.080),
+                 (-0.0250, 0.0860, 0.0968, 0.093), (0.0050, 0.0895, 0.0985, 0.102), (0.0400, 0.0925, 0.0980, 0.103), (0.0750, 0.0820, 0.0825, 0.090), (0.1020, 0.0530, 0.0520, 0.060), (0.1150, 0.0160, 0.0160, 0.020)], warp=warp)
 
 
 def patch(person, material, place, across, low, high, rows, lift, paint, **at):
@@ -600,10 +598,14 @@ def patch(person, material, place, across, low, high, rows, lift, paint, **at):
     person.add("Head", material, points, faces, colors, vec(0, 0, -1))
 
 
-def face(person, skin, hair=None, mask=False, tilt=0.0, brow=0.0):
-    """Paints and draws a face. `hair` holds where locks are, for the shadow that
-    a fringe throws. `tilt` raises the outer corners of the eyes, and `brow`
-    lowers the inner ends of the brows."""
+EYE = (0.0400, -0.0135)
+
+
+def face(person, skin, hair=None, mask=False, tilt=0.0, brow=0.0, size=1.0):
+    """Paints and draws a face. The eyes lie inside of it, behind their lids.
+    `hair` holds where locks are, for the shadow that a fringe throws. `tilt`
+    raises the outer corners of the eyes, and `brow` lowers the inner ends of
+    the brows. `size` makes the eyes larger."""
     fringe = np.array([(p[0], p[1], w) for p, w in hair or [] if p[2] < -0.070 and p[1] < 0.075 and abs(p[0]) < 0.074]).reshape(-1, 3)
 
     def paint(p):
@@ -620,91 +622,117 @@ def face(person, skin, hair=None, mask=False, tilt=0.0, brow=0.0):
                 if len(near):
                     covered += 0.2 * smooth(-0.0160, -0.0050, y - float(near[:, 1].min()))
             light = 1 - 0.7 * covered
-        # Under the nose, beside it, around the eyes, under the lip and the jaw.
-        light *= 1 - 0.65 * bump(0.0, -0.0625, 0.0110, 0.0034)
-        light *= 1 - 0.40 * bump(0.0130, -0.0350, 0.0045, 0.0190)
-        light *= 1 - 0.50 * bump(0.0170, -0.0110, 0.0070, 0.0085)
-        light *= 1 - 0.45 * bump(0.0370, -0.0020, 0.0190, 0.0040)
-        light *= 1 - 0.22 * bump(0.0360, -0.0270, 0.0160, 0.0040)
-        if mask:
-            light *= 1 - 0.50 * bump(0.0, -0.0948, 0.0120, 0.0032)
-        light *= 1 - 0.30 * bump(0.0560, -0.0800, 0.0140, 0.0200)
-        light *= 1 - 0.65 * smooth(-0.1060, -0.1190, y)
-        light *= 1 - 0.80 * smooth(0.064, 0.090, x)
-        if not mask:
-            # The planes of a bare face: beside the nose, under the cheekbones
-            # and along the jaw.
-            light *= 1 - 0.34 * bump(0.0135, -0.0300, 0.0050, 0.0200)
-            light *= 1 - 0.55 * bump(0.0, -0.0628, 0.0180, 0.0036)
-            light *= 1 - 0.34 * bump(0.0232, -0.0540, 0.0036, 0.0080)
-            light *= 1 - 0.55 * bump(0.0, -0.0990, 0.0190, 0.0036)
-            light *= 1 - 0.30 * bump(0.0325, -0.0830, 0.0045, 0.0055)
-            light *= 1 - 0.24 * bell(y + 0.0640 + 0.45 * (x - 0.0560), 0.0, 0.0150) * smooth(0.0300, 0.0620, x)
-            light *= 1 - 0.35 * bump(0.0, -0.1175, 0.0400, 0.0060)
-            light *= 1 - 0.60 * smooth(0.0040, -0.0100, y + 0.0640 + 0.0480 * min(max(-p[2] / 0.088, 0.0), 1.0))
-        # A little blood in the nose and the cheeks.
-        warm = 0.14 * bump(0.0500, -0.0480, 0.0200, 0.0130) + 0.16 * bump(0.0, -0.0520, 0.0110, 0.0070)
+        # Only a little shade: under the nose and the lip, over the eyes, and
+        # below the jaw.
+        light *= 1 - 0.50 * bump(0.0, -0.0590, 0.0085, 0.0032)
+        light *= 1 - 0.30 * bump(EYE[0], 0.0000, 0.0200, 0.0050)
+        light *= 1 - 0.35 * bump(0.0, -0.0912, 0.0100, 0.0028)
+        light *= 1 - 0.80 * smooth(0.066, 0.092, x)
+        light *= 1 - 0.65 * smooth(0.0040, -0.0100, y + 0.0600 + 0.0520 * min(max(-p[2] / 0.088, 0.0), 1.0))
+        # A little blood in the cheeks and the tip of the nose.
+        warm = 0.26 * bump(0.0500, -0.0430, 0.0190, 0.0110) + 0.16 * bump(0.0, -0.0490, 0.0080, 0.0060)
         return (light, 1.0 - warm, 1.0)
 
-    levels = np.concatenate([np.linspace(skin.low, -0.1040, 6), np.linspace(-0.1005, -0.0460, 25 if mask else 38), np.linspace(-0.0440, 0.0250, 16), np.linspace(0.0350, skin.high, 7)])
-    ahead = np.concatenate([np.linspace(0.0, 0.34, 10 if mask else 16), np.linspace(0.39, 0.75, 7), np.linspace(0.90, 1.60, 5), np.linspace(2.0, PI, 4)])
-    body(person, "Head", "skin", skin, 0, 0, 0.002, paint, levels, np.concatenate([ahead, 2 * PI - ahead[-2:0:-1]]))
-
     # The opening of an eye, from the nose outwards.
-    upper = curve([-0.0175, -0.0130, -0.0060, 0.0015, 0.0090, 0.0150, 0.0185], [-0.0032, 0.0026, 0.0064, 0.0076, 0.0068, 0.0034 + tilt, -0.0006 + tilt])
-    lower = curve([-0.0175, -0.0110, -0.0020, 0.0080, 0.0150, 0.0185], [-0.0038, -0.0064, -0.0080, -0.0070, -0.0038 + tilt * 0.6, -0.0010 + tilt])
-    top, bottom = (lambda u: float(upper(u)[0])), (lambda u: float(lower(u)[0]))
-    middle, round_by = (0.0004, 0.0002), 0.0083
+    first, last = -0.0195, 0.0215
+    upper = curve([first, -0.0150, -0.0080, 0.0010, 0.0100, 0.0170, last], [-0.0052, 0.0018, 0.0062, 0.0078, 0.0068 + tilt * 0.4, 0.0036 + tilt * 0.8, -0.0008 + tilt])
+    lower = curve([first, -0.0140, -0.0040, 0.0060, 0.0150, last], [-0.0056, -0.0078, -0.0092, -0.0088, -0.0056 + tilt * 0.6, -0.0012 + tilt])
+    top, bottom = (lambda u: float(upper(min(max(u, first), last))[0])), (lambda u: float(lower(min(max(u, first), last))[0]))
+
+    def open_up(spot, t, a, warp=skin.warp):
+        """The skin steps back behind the lids."""
+        spot = warp(spot, t, a)
+        if math.cos(a) <= 0:
+            return spot
+        u, v = (abs(spot[0]) - EYE[0]) / size, (t - EYE[1]) / size
+        if not (first - 0.006 < u < last + 0.006 and abs(v) < 0.020):
+            return spot
+        inside = min(top(u) - v, v - bottom(u), (u - first) * 0.8, (last - u) * 0.8)
+        return spot + vec(0, 0, 0.0095 * smooth(-0.0030, -0.0006, inside))
+
+    opened = Skin([(0, 1, 1, 1), (1, 1, 1, 1)], warp=open_up)
+    opened.low, opened.high, opened.size, opened.center, opened.axes = skin.low, skin.high, skin.size, skin.center, skin.axes
+    levels = np.concatenate([np.linspace(skin.low, -0.1040, 6), np.linspace(-0.1000, -0.0460, 12 if mask else 34), np.linspace(-0.0420, -0.0310, 4), np.linspace(-0.0290, 0.0010, 19), np.linspace(0.0050, 0.0250, 5), np.linspace(0.0350, skin.high, 7)])
+    ahead = np.concatenate([np.linspace(0.0, 0.16, 5 if mask else 9), np.linspace(0.18, 0.74, 27), np.linspace(0.82, 1.60, 7), np.linspace(2.0, PI, 4)])
+    body(person, "Head", "skin", opened, 0, 0, 0.002, paint, levels, np.concatenate([ahead, 2 * PI - ahead[-2:0:-1]]))
+
+    # How deep the eyeball lies behind the face.
+    deep = lambda u, v: -0.0052 + 0.0026 * max(1 - (u / 0.0230) ** 2 - (v / 0.0200) ** 2, 0.0)
     for side in SIDES:
-        draw = dict(mirror=side, at=(0.0370, -0.0135))
-        place = skin.front
-        patch(person, "white", place, np.linspace(-0.0175, 0.0185, 14), bottom, top, 6, 0.0006,
-              lambda u, v: (smooth(0.0, 0.0085, top(u) - v) * (1 - 0.45 * smooth(0.008, 0.018, abs(u))), 1.0, 1.0), **draw)
-        # The iris: dark above, bright below, with a rim and a pupil. The lids
-        # cut it off.
-        rings, colors, sides = [], [], 20
-        for share in (0.03, 0.36, 0.42, 0.60, 0.78, 0.88, 1.0):
+        draw = dict(mirror=side, at=EYE)
+        place = lambda u, v, l=0.0: skin.front(side * EYE[0] + (u - side * EYE[0]) * size, EYE[1] + (v - EYE[1]) * size, l)
+        spot = lambda u, v, l: place(side * (EYE[0] + u), EYE[1] + v, l)
+        # The white, in the shade of the upper lid.
+        across, lines, colors = np.linspace(first - 0.001, last + 0.001, 15), [], []
+        for r in range(8):
+            line = []
+            for u in across:
+                v = bottom(u) - 0.0012 + (top(u) - bottom(u) + 0.0024) * r / 7
+                line.append(spot(u, v, deep(u, v)))
+                colors.append((smooth(-0.0005, 0.0075, top(u) - v) * (1 - 0.35 * smooth(0.010, 0.021, abs(u))), 1.0, 1.0))
+            lines.append(line)
+        points, faces = grid(lines, False)
+        person.add("Head", "white", points, faces, colors, vec(0, 0, -1))
+        # The iris: dark above and bright below, with a rim and a pupil.
+        rings, colors, sides, (cu, cv), (ru, rv) = [], [], 28, (0.0008, -0.0006), (0.0092, 0.0104)
+        for share in (0.03, 0.34, 0.40, 0.60, 0.80, 0.90, 1.0):
             ring = []
             for i in range(sides):
-                u = middle[0] + math.sin(2 * PI * i / sides) * round_by * share
-                v = middle[1] + math.cos(2 * PI * i / sides) * round_by * share
-                deep = (v - middle[1]) / round_by
-                light = 0.06 if share < 0.38 else 0.22 if share > 0.95 else 0.45 + 0.55 * smooth(0.60, -0.50, deep)
-                glow = 0.0 if share < 0.38 or share > 0.80 else 0.30 * smooth(-0.10, -0.60, deep)
-                v = min(max(v, bottom(u) + 0.0003), top(u) - 0.0002)
-                light *= 0.45 + 0.55 * smooth(0.0, 0.0050, top(u) - v)
-                ring.append(place(side * (draw["at"][0] + u), draw["at"][1] + v, 0.0012))
+                u, v = cu + math.sin(2 * PI * i / sides) * ru * share, cv + math.cos(2 * PI * i / sides) * rv * share
+                fall = (v - cv) / rv
+                light = 0.04 if share < 0.38 else 0.14 if share > 0.95 else 0.30 + 0.70 * smooth(0.55, -0.45, fall)
+                glow = 0.0 if share < 0.38 or share > 0.85 else 0.55 * smooth(0.0, -0.65, fall)
+                light *= 0.35 + 0.65 * smooth(0.0, 0.0060, top(u) - v)
+                ring.append(spot(u, v, deep(u, v) + 0.0004))
                 colors.append((light, 1.0 - glow, 1.0))
             rings.append(ring)
         points, faces = grid(rings, True)
         faces.append(tuple(range(sides)))
         person.add("Head", "eyes", points, faces, colors, vec(0, 0, -1))
         # Light falls onto both eyes from the same side.
-        dot = [(-0.0027 + math.sin(PI * i / 5) * 0.0015, 0.0028 + math.cos(PI * i / 5) * 0.0017) for i in range(10)]
-        plate(person, "Head", "shine", place, dot, 0.0020, 0.0003, 0, mirror=1.0, at=(side * 0.0374, -0.0135))
-        # A thin upper lash line, a fold above it, and hardly any line below.
+        for x, y, wide, high in ((-0.0036, 0.0030, 0.0022, 0.0027), (0.0034, -0.0050, 0.0011, 0.0012)):
+            dot = [(x + math.sin(PI * i / 6) * wide, y + math.cos(PI * i / 6) * high) for i in range(12)]
+            plate(person, "Head", "shine", lambda u, v, l: place(u, v, deep((u - side * EYE[0]) * side, v - EYE[1]) + 0.0010 + l), dot, 0.0002, 0.0001, 0, mirror=1.0, base=0.0, at=(side * (EYE[0] + cu), EYE[1]))
+        # The lids: a rounded rim that leads from the face to the eyeball.
+        count = 22
+        us = first + (last - first) * (0.5 - 0.5 * np.cos(np.linspace(0, PI, count)))
+        edge = [vec(u, top(u)) for u in us] + [vec(u, bottom(u)) for u in us[-2:0:-1]]
+        loops, colors = [], []
+        n = len(edge)
+        for out, lift, wall in ((0.0052, -0.0003, 0), (0.0034, 0.0005, 0), (0.0014, 0.0011, 0), (0.0002, 0.0006, 0), (0.0, -0.0010, 1), (0.0, -0.0062, 1)):
+            loop = []
+            for i, q in enumerate(edge):
+                along = edge[(i + 1) % n] - edge[i - 1]
+                away = unit(vec(-along[1], along[0]))
+                here = q + away * out
+                point = spot(here[0], here[1], lift)
+                loop.append(point)
+                light, warm, _ = paint(point)
+                colors.append((light * (0.30 if i < count else 0.75), warm, 1.0) if wall else (light, warm, 1.0))
+            loops.append(loop)
+        points, faces = grid(loops, True)
+        person.add("Head", "skin", points, faces, colors, vec(0, 0, -1))
+        # The upper lashes are one soft shape that gets heavier outwards.
         rim = lambda us, up: [(u, top(u) + up) for u in us]
-        stripe(person, "Head", "lash", place, [(-0.0178, -0.0040)] + rim((-0.0130, -0.0060, 0.0015, 0.0090, 0.0150), 0.0003) + [(0.0190, 0.0006 + tilt), (0.0214, 0.0014 + tilt)],
-               [0.0004, 0.0010, 0.0013, 0.0014, 0.0015, 0.0016, 0.0012, 0.0002], 0.0024, steps=22, **draw)
-        stripe(person, "Head", "crease", place, [(0.0186, -0.0008 + tilt)] + [(u, bottom(u) - 0.0003) for u in (0.0140, 0.0060, -0.0040, -0.0120)], [0.0007, 0.0006, 0.0005, 0.0004, 0.0002], 0.0011, steps=12, **draw)
-        stripe(person, "Head", "crease", place, rim((-0.0110, -0.0040, 0.0050, 0.0120), 0.0036) + [(0.0190, 0.0046 + tilt)], [0.0002, 0.0005, 0.0006, 0.0006, 0.0002], 0.0009, steps=12, **draw)
-        stripe(person, "Head", "brow", place, [(-0.0180, 0.0158 - brow), (-0.0080, 0.0194 - brow * 0.5), (0.0050, 0.0214), (0.0160, 0.0200 + tilt), (0.0265, 0.0144 + tilt)], [0.0020, 0.0030, 0.0028, 0.0020, 0.0004], 0.0014, steps=16, **draw)
+        stripe(person, "Head", "lash", place, [(-0.0198, -0.0050)] + rim((-0.0150, -0.0080, 0.0010, 0.0100, 0.0170), 0.0004) + [(0.0218, 0.0004 + tilt), (0.0250, 0.0022 + tilt)],
+               [0.0004, 0.0009, 0.0012, 0.0014, 0.0017, 0.0021, 0.0017, 0.0002], 0.0022, -0.0042, steps=26, **draw)
+        stripe(person, "Head", "lash", place, [(0.0160, top(0.0160) + 0.0004), (0.0200, 0.0040 + tilt), (0.0226, 0.0058 + tilt)], [0.0014, 0.0009, 0.0001], 0.0023, steps=8, **draw)
+        stripe(person, "Head", "crease", place, [(0.0216, -0.0010 + tilt)] + [(u, bottom(u) - 0.0002) for u in (0.0180, 0.0120, 0.0040)], [0.0011, 0.0009, 0.0005, 0.0001], 0.0014, steps=12, **draw)
+        stripe(person, "Head", "crease", place, rim((-0.0120, -0.0050, 0.0040, 0.0120), 0.0040) + [(0.0190, 0.0066 + tilt)], [0.0001, 0.0005, 0.0006, 0.0006, 0.0001], 0.0012, steps=14, **draw)
+        stripe(person, "Head", "brow", place, [(-0.0190, 0.0176 - brow), (-0.0080, 0.0206 - brow * 0.5), (0.0050, 0.0226), (0.0165, 0.0212 + tilt), (0.0265, 0.0160 + tilt)], [0.0012, 0.0021, 0.0020, 0.0014, 0.0002], 0.0011, steps=18, **draw)
     if not mask:
         for side in SIDES:
-            # Nostrils, and the fold around each wing of the nose.
-            stripe(person, "Head", "crease", skin.front, [(side * 0.0046, -0.0598), (side * 0.0092, -0.0606), (side * 0.0140, -0.0592)], [0.0005, 0.0016, 0.0005], 0.0009, steps=8)
-            stripe(person, "Head", "crease", skin.front, [(side * 0.0222, -0.0530), (side * 0.0220, -0.0562), (side * 0.0200, -0.0588)], [0.0001, 0.0004, 0.0002], 0.0006, steps=8)
-        wide = 0.0300
-        upper = curve([-wide, -0.0190, -0.0070, 0.0, 0.0070, 0.0190, wide], [-0.0822, -0.0786, -0.0759, -0.0771, -0.0759, -0.0786, -0.0820])
-        fold = curve([-wide, -0.0190, -0.0080, 0.0, 0.0080, 0.0190, wide], [-0.0823, -0.0836, -0.0839, -0.0845, -0.0839, -0.0836, -0.0821])
-        lower = curve([-wide, -0.0190, -0.0085, 0.0, 0.0085, 0.0190, wide], [-0.0824, -0.0896, -0.0936, -0.0942, -0.0936, -0.0896, -0.0822])
-        across, at = np.linspace(-wide, wide, 27), dict(mirror=1.0, at=(0.0, 0.0))
-        edge = lambda u: smooth(1.0, 0.75, abs(u) / wide)
-        top_of, fold_of, low_of = (lambda u: float(upper(u)[0])), (lambda u: float(fold(u)[0])), (lambda u: float(lower(u)[0]))
+            stripe(person, "Head", "crease", skin.front, [(side * 0.0026, -0.0566), (side * 0.0052, -0.0572), (side * 0.0076, -0.0562)], [0.0002, 0.0008, 0.0002], 0.0006, steps=6)
+        wide = 0.0240
+        upper_lip = curve([-wide, -0.0140, -0.0048, 0.0, 0.0048, 0.0140, wide], [-0.0788, -0.0766, -0.0750, -0.0757, -0.0750, -0.0766, -0.0786])
+        fold = curve([-wide, -0.0140, -0.0055, 0.0, 0.0055, 0.0140, wide], [-0.0789, -0.0797, -0.0796, -0.0801, -0.0796, -0.0797, -0.0787])
+        lower_lip = curve([-wide, -0.0140, -0.0065, 0.0, 0.0065, 0.0140, wide], [-0.0790, -0.0838, -0.0860, -0.0865, -0.0860, -0.0838, -0.0788])
+        across, at = np.linspace(-wide, wide, 21), dict(mirror=1.0, at=(0.0, 0.0))
+        top_of, fold_of, low_of = (lambda u: float(upper_lip(u)[0])), (lambda u: float(fold(u)[0])), (lambda u: float(lower_lip(u)[0]))
         # The upper lip lies in shade, the lower one catches the light.
-        patch(person, "lips", skin.front, across, fold_of, top_of, 5, 0.0007, lambda u, v: (0.50 + 0.35 * smooth(0.0, 0.0070, v - fold_of(u)), 1.0, 1.0), **at)
-        patch(person, "lips", skin.front, across, low_of, fold_of, 6, 0.0007, lambda u, v: (0.55 + 0.45 * edge(u) * smooth(0.0, 0.0040, fold_of(u) - v), 1.0 - 0.30 * edge(u) * bell(v, -0.0890, 0.0024) * bell(u, 0.0, 0.0150), 1.0), **at)
-        stripe(person, "Head", "crease", skin.front, [(-0.0312, -0.0817)] + [(u, fold_of(u)) for u in (-0.0240, -0.0130, 0.0, 0.0130, 0.0240)] + [(0.0316, -0.0813)], [0.0003, 0.0007, 0.0009, 0.0010, 0.0009, 0.0007, 0.0003], 0.0012, steps=26)
+        patch(person, "lips", skin.front, across, fold_of, top_of, 4, 0.0007, lambda u, v: (0.70, 1.0, 1.0), **at)
+        patch(person, "lips", skin.front, across, low_of, fold_of, 5, 0.0007, lambda u, v: (1.0, 1.0 - 0.55 * bell(v, -0.0828, 0.0018) * bell(u, 0.0, 0.0080), 1.0), **at)
+        stripe(person, "Head", "crease", skin.front, [(-0.0256, -0.0782)] + [(u, fold_of(u)) for u in (-0.0190, -0.0100, 0.0, 0.0100, 0.0190)] + [(0.0262, -0.0777)], [0.0002, 0.0006, 0.0007, 0.0007, 0.0007, 0.0006, 0.0002], 0.0011, steps=22)
 
 
 # Hair. It lies on a dome over the skull and hangs straight down from its edge.
@@ -1071,7 +1099,7 @@ def specter():
         hair.lock(tone, [tie + vec(x * 0.4, 0, 0.012), tie + vec(x * 0.8, 0.004, 0.036), vec(x * 1.3, -0.045, out - 0.010), vec(x * 1.7, low * 0.62, out), vec(x * 1.5 + 0.004, low, out - 0.018)], width, 0.45, 18)
     for a, points, width in ((-0.42, [vec(-0.052, 0.030, -0.104), vec(-0.066, -0.010, -0.096), vec(-0.072, -0.052, -0.086)], 0.0052), (0.62, [vec(0.074, 0.020, -0.088), vec(0.084, -0.030, -0.074), vec(0.080, -0.075, -0.074)], 0.0062), (0.50, [vec(0.064, 0.030, -0.099), vec(0.079, -0.008, -0.086)], 0.0036)):
         hair.lock("hair_light", [over(a, 0.074, 0.004), over(a * 1.2, 0.058, 0.009)] + points, width, 0.4, 16)
-    face(p, head, hair.spots, True, 0.0030, 0.0030)
+    face(p, head, hair.spots, True, 0.0030, 0.0030, 1.05)
 
     for side in SIDES:
         arm = Arm(side)
@@ -1185,12 +1213,14 @@ def vesper():
         else:
             hair.drop("hair", side * 1.02, 0.066, [(side * 1.06, 0.014, 0.011), vec(side * 0.104, -0.050, -0.064), vec(side * 0.100, -0.096, -0.068), vec(side * 0.082, -0.134, -0.078)], 0.0220, 0.009, steps=20)
     # The fringe sweeps across the forehead.
-    for k, (a, tip, bend, width, tone) in enumerate(((0.26, 0.050, -0.10, 0.0190, "hair"), (0.06, 0.040, -0.30, 0.0210, "hair_light"), (-0.16, 0.030, -0.36, 0.0220, "hair"), (-0.40, 0.018, -0.36, 0.0215, "hair_light"), (-0.64, -0.004, -0.30, 0.0205, "hair"))):
-        up = 0.0175 - 0.0028 * k
-        hair.drop(tone, a * 0.90, 0.078, [(a + bend * 0.25, 0.062, up + 0.001), (a + bend * 0.65, (0.062 + tip) / 2, up + 0.002), (a + bend, tip, up - 0.002)], width, up, steps=26, flat=0.18)
-    for a, tip, bend in ((-0.05, 0.026, -0.30), (-0.50, -0.012, -0.24)):
-        hair.drop("hair_light", a, 0.070, [(a + bend * 0.4, 0.045, 0.015), (a + bend, tip, 0.010)], 0.0050, 0.012, steps=12)
-    face(p, head, hair.spots, tilt=0.0004, brow=0.0012)
+    for k, (a, tip, bend, width, tone) in enumerate(((0.52, 0.026, 0.04, 0.0185, "hair"), (0.28, 0.014, -0.04, 0.0195, "hair_light"), (0.04, 0.008, -0.10, 0.0205, "hair"), (-0.20, 0.010, -0.14, 0.0205, "hair_light"), (-0.44, 0.006, -0.16, 0.0205, "hair"), (-0.68, -0.016, -0.18, 0.0195, "hair_light"))):
+        up = 0.0165 - 0.0020 * k
+        hair.drop(tone, a * 0.90, 0.078, [(a + bend * 0.25, 0.056, up + 0.001), (a + bend * 0.65, (0.056 + tip) / 2, up + 0.002), (a + bend, tip, up - 0.004)], width, up, steps=28, flat=0.20)
+    for a, tip, bend in ((0.16, 0.000, -0.10), (-0.32, -0.004, -0.14)):
+        hair.drop("hair_light", a, 0.070, [(a + bend * 0.4, 0.040, 0.019), (a + bend, tip, 0.012)], 0.0052, 0.015, steps=14)
+    # A loose strand in front of the free ear.
+    hair.drop("hair", 0.78, 0.066, [(0.88, 0.026, 0.012), vec(0.097, -0.030, -0.066), vec(0.093, -0.074, -0.070), vec(0.082, -0.112, -0.078)], 0.0100, 0.010, steps=24)
+    face(p, head, hair.spots, tilt=0.0010, brow=0.0014, size=1.10)
     # The ear unit.
     ear = Skin([(-0.06, 0.103, 0.10, 0.10), (0.04, 0.105, 0.10, 0.10)]).around(-0.012, PI / 2)
     plate(p, "Head", "gear", ear, [(0.024 * math.sin(k * PI / 6), 0.028 * math.cos(k * PI / 6)) for k in range(12)], 0.009, 0.005, 0.2, base=-0.022)
