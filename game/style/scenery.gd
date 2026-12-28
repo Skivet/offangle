@@ -4,14 +4,27 @@ extends Node3D
 ## which part of the map you are in.
 
 const WALL_PIECE := preload("res://style/wall_piece.gdshader")
+const HALO := preload("res://style/halo.gdshader")
+const BILLBOARD := preload("res://style/billboard.gdshader")
 const CITY := preload("res://style/city.gdshader")
 const UNIT := 0.0254
 const METAL := Color(0.20, 0.21, 0.27)
 const PANEL := Color(0.055, 0.06, 0.10)
 ## East, west, middle, attackers' base, defenders' base.
 const NEON: Array[Color] = [Color(1.0, 0.16, 0.50), Color(0.08, 0.92, 0.74), Color(1.0, 0.76, 0.16), Color(0.62, 0.34, 1.0), Color(0.18, 0.50, 1.0)]
-## Distance between a sign and the next lamp.
+const DARK := Color(0.10, 0.105, 0.14)
+const LEAF: Array[Color] = [Color(0.13, 0.30, 0.16), Color(0.22, 0.42, 0.20)]
+const LANTERN: Array[Color] = [Color(1.0, 0.52, 0.18), Color(1.0, 0.30, 0.22)]
+## What gives light, and how much.
+const RED := Color(1.0, 0.12, 0.10)
+## What can be painted or built into a bay of wall, see draw_front() in
+## world.gdshader.
+enum { NOTHING, SHUTTER, SHOP, DOOR, POSTERS, MURAL }
+## Distance between a sign and the next lamp, and the width of a bay.
 const SPACING := 3.4
+## As in world.gdshader.
+const MAX_MIRRORED := 96
+const MAX_RAMPS := 12
 
 @onready var player: Player = $"../Player"
 
@@ -19,12 +32,17 @@ const SPACING := 3.4
 var wall_materials: Array[ShaderMaterial] = []
 var pieces: Node3D
 var by_color := {}
+var halos := {}
+var air: Environment
 
 
 func _ready() -> void:
 	_build_air()
 	_build_skyline()
+	$"../Arena".surface.set_shader_parameter("dust", _dust())
 	player.game_started.connect(_dress_walls)
+	Settings.changed.connect(_apply_quality)
+	_apply_quality()
 	# For the start screen.
 	_dress_walls.call_deferred()
 
@@ -36,7 +54,7 @@ func _build_air() -> void:
 	sky.sky_material = painted
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 	sky.radiance_size = Sky.RADIANCE_SIZE_32
-	var air := Environment.new()
+	air = Environment.new()
 	air.background_mode = Environment.BG_SKY
 	air.sky = sky
 	air.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -51,7 +69,44 @@ func _build_air() -> void:
 	air.glow_intensity = 0.7
 	air.glow_bloom = 0.0
 	air.glow_hdr_threshold = 1.0
+	air.adjustment_enabled = true
+	air.adjustment_contrast = 1.06
+	air.adjustment_saturation = 1.12
+	air.ssao_radius = 0.9
+	air.ssao_intensity = 2.2
+	air.ssao_power = 1.4
+	# Painted shadows: a little of it also shows in the light.
+	air.ssao_light_affect = 0.25
 	$"../Environment".environment = air
+
+
+## What the video settings change. Brightness, haze and who casts a shadow stay
+## the same, so that no setting helps to see others.
+func _apply_quality() -> void:
+	var values := Settings.values
+	air.glow_enabled = values.glow
+	air.ssao_enabled = values.shading > 0
+	RenderingServer.environment_set_ssao_quality(
+			RenderingServer.ENV_SSAO_QUALITY_LOW if values.shading < 2 else RenderingServer.ENV_SSAO_QUALITY_HIGH,
+			true, 0.5, 2, 40.0, 90.0)
+	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096, 4096][values.shadows], true)
+	RenderingServer.directional_soft_shadow_filter_set_quality([
+			RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+			RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][values.shadows])
+	var surface: ShaderMaterial = $"../Arena".surface
+	surface.set_shader_parameter("detail", values.detail)
+	surface.set_shader_parameter("reflections", values.reflections)
+
+
+## Random numbers, for everything irregular on the walls and the ground.
+func _dust() -> ImageTexture:
+	var luck := RandomNumberGenerator.new()
+	luck.seed = 5
+	var grains := PackedByteArray()
+	grains.resize(256 * 256)
+	for i in grains.size():
+		grains[i] = luck.randi() & 255
+	return ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_R8, grains))
 
 
 func _dress_walls() -> void:
@@ -60,12 +115,18 @@ func _dress_walls() -> void:
 	pieces = Node3D.new()
 	add_child(pieces)
 	by_color.clear()
+	halos.clear()
 	wall_materials.clear()
 	var surface: ShaderMaterial = $"../Arena".surface
 	surface.set_shader_parameter("neon", NEON)
 	surface.set_shader_parameter("has_sites", not player.get_sites().is_empty())
 	var boxes: Array = player.get_solid_boxes()
-	for box: AABB in boxes:
+	_give_mirror(surface, boxes)
+	var fronts := Image.create(24, boxes.size() * 4, false, Image.FORMAT_RG8)
+	var luck := RandomNumberGenerator.new()
+	luck.seed = 23
+	for number in boxes.size():
+		var box: AABB = boxes[number]
 		if box.size.y < 5.0 or box.end.y < 5.0:
 			continue
 		var middle := box.get_center()
@@ -74,16 +135,39 @@ func _dress_walls() -> void:
 			var along := Vector3(1, 0, 0).rotated(Vector3.UP, turn * PI / 2).round()
 			var long := absf(box.size.dot(along))
 			var count := floori((long - 0.6) / SPACING)
+			var last := NOTHING
 			for i in count:
 				var at := middle + out * absf(box.size.dot(out)) / 2.0 + along * (i - (count - 1) / 2.0) * SPACING
 				at.y = 0.0
+				var color := _area_color(at)
+				var place := Transform3D(Basis(along, Vector3.UP, out), at)
 				var board := (i + turn) % 2 == 0
 				if _is_free(boxes, at, out, along, 0.75 if board else 0.6):
-					var place := Transform3D(Basis(along, Vector3.UP, out), at)
 					if board:
-						_sign(place, _area_color(at))
+						_sign(place, color)
 					else:
-						_lamp(place, _area_color(at))
+						_lamp(place, color)
+				if i < 24 and _is_free(boxes, at, out, along, 1.6, 0.05, 2.5):
+					var front := _pick_front(luck, last)
+					last = front
+					fronts.set_pixel(i, number * 4 + turn, Color8(front, luck.randi_range(0, 255), 0))
+					if front == SHOP:
+						_awning(place, color)
+				# Between this bay and the next.
+				var next := place.translated_local(Vector3(SPACING / 2.0, 0, 0))
+				if i < count - 1 and _is_free(boxes, next.origin, out, along, 0.5):
+					match luck.randi_range(0, 5):
+						0, 1:
+							_cooler(next, box.end.y)
+						2, 3:
+							_vines(next, box.end.y, luck)
+				if turn < 2 and i % 2 == 1:
+					_cable(boxes, place, luck)
+		if minf(box.size.x, box.size.z) > 5.0:
+			_roof(box, luck)
+		elif box.size.y > 12.0:
+			_billboards(box, luck)
+	surface.set_shader_parameter("fronts", ImageTexture.create_from_image(fronts))
 	for color: Color in by_color:
 		var tool: SurfaceTool = by_color[color]
 		var material := ShaderMaterial.new()
@@ -91,7 +175,18 @@ func _dress_walls() -> void:
 		material.set_shader_parameter("color", color)
 		material.set_shader_parameter("edge_strength", 0.0)
 		material.set_shader_parameter("metal", 0.6 if color == METAL else 0.0)
-		material.set_shader_parameter("light_out", 1.25 if color in NEON else 0.0)
+		material.set_shader_parameter("light_out", 1.25 if color in NEON or color in LANTERN or color == RED else 0.0)
+		wall_materials.append(material)
+		var part := MeshInstance3D.new()
+		part.mesh = tool.commit()
+		part.material_override = material
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pieces.add_child(part)
+	for color: Color in halos:
+		var tool: SurfaceTool = halos[color]
+		var material := ShaderMaterial.new()
+		material.shader = HALO
+		material.set_shader_parameter("color", color)
 		wall_materials.append(material)
 		var part := MeshInstance3D.new()
 		part.mesh = tool.commit()
@@ -100,12 +195,41 @@ func _dress_walls() -> void:
 		pieces.add_child(part)
 
 
+## The floor mirrors the map by tracing rays against these boxes. Ramps come
+## last, with the plane that cuts them.
+func _give_mirror(surface: ShaderMaterial, boxes: Array) -> void:
+	var looks: PackedColorArray = player.get_box_looks()
+	var slopes: PackedVector4Array = player.get_box_slopes()
+	var low := PackedVector4Array()
+	var high := PackedVector4Array()
+	var cuts := PackedVector4Array()
+	for ramps: bool in [false, true]:
+		for i in boxes.size():
+			var box: AABB = boxes[i]
+			var is_ramp := slopes[i] != Vector4.ZERO
+			# The floor doesn't mirror itself.
+			if box.end.y < 0.1 or is_ramp != ramps or low.size() == MAX_MIRRORED or cuts.size() == MAX_RAMPS:
+				continue
+			low.append(Vector4(box.position.x, box.position.y, box.position.z, looks[i].r * 4.0))
+			high.append(Vector4(box.end.x, box.end.y, box.end.z, looks[i].g))
+			if is_ramp:
+				cuts.append(slopes[i])
+	surface.set_shader_parameter("box_count", low.size() - cuts.size())
+	surface.set_shader_parameter("ramp_count", cuts.size())
+	low.resize(MAX_MIRRORED)
+	high.resize(MAX_MIRRORED)
+	cuts.resize(MAX_RAMPS)
+	surface.set_shader_parameter("box_low", low)
+	surface.set_shader_parameter("box_high", high)
+	surface.set_shader_parameter("ramp_slope", cuts)
+
+
 ## Room in front of the wall, and wall behind it.
-func _is_free(boxes: Array, at: Vector3, out: Vector3, along: Vector3, half: float) -> bool:
+func _is_free(boxes: Array, at: Vector3, out: Vector3, along: Vector3, half: float, from := 2.4, to := 5.1) -> bool:
 	var edge: float = player.get_map_half_size() + 0.1
 	if absf(at.x + out.x * 0.5) > edge or absf(at.z + out.z * 0.5) > edge:
 		return false
-	var space := AABB(at + out * 0.05 - along * half + Vector3.UP * 2.4, Vector3.ZERO).expand(at + out * 0.6 + along * half + Vector3.UP * 5.1)
+	var space := AABB(at + out * 0.05 - along * half + Vector3.UP * from, Vector3.ZERO).expand(at + out * 0.6 + along * half + Vector3.UP * to)
 	return not boxes.any(func(box: AABB) -> bool: return box.intersects(space))
 
 
@@ -132,6 +256,153 @@ func _box(color: Color, size: Vector3, place: Transform3D, at: Vector3) -> void:
 	_add(color, Style._box(size.x, size.y, size.z), place.translated_local(at))
 
 
+func _pick_front(luck: RandomNumberGenerator, last: int) -> int:
+	var options := [NOTHING, SHUTTER, SHUTTER, SHOP, SHOP, DOOR, DOOR, POSTERS, POSTERS, MURAL]
+	var front: int = options[luck.randi() % options.size()]
+	return NOTHING if front == last else front
+
+
+## A cloth over a shop, above everyone's heads.
+func _awning(place: Transform3D, color: Color) -> void:
+	var tilted := place.translated_local(Vector3(0, 2.52, 0.24)).rotated_local(Vector3.RIGHT, 0.42)
+	for i in 7:
+		var stripe := color.lerp(Color(0.16, 0.16, 0.20), 0.62) if i % 2 == 0 else Color(0.62, 0.60, 0.60)
+		_box(stripe, Vector3(0.40, 0.025, 0.52), tilted, Vector3((i - 3) * 0.40, 0, 0))
+		_box(stripe, Vector3(0.40, 0.10, 0.02), tilted, Vector3((i - 3) * 0.40, -0.05, 0.26))
+
+
+## An air conditioner with its pipe up to the roof.
+func _cooler(place: Transform3D, top: float) -> void:
+	_box(METAL, Vector3(0.84, 0.56, 0.32), place, Vector3(0, 3.7, 0.17))
+	_box(DARK, Vector3(0.46, 0.46, 0.02), place, Vector3(-0.13, 3.7, 0.335))
+	for i in 4:
+		_box(METAL, Vector3(0.44, 0.02, 0.02), place, Vector3(-0.13, 3.54 + i * 0.105, 0.35))
+	for side: float in [-0.3, 0.3]:
+		_box(DARK, Vector3(0.05, 0.05, 0.34), place, Vector3(side, 3.39, 0.17))
+	var long := minf(top, 5.7) - 3.98
+	_box(DARK, Vector3(0.06, long, 0.06), place, Vector3(0.3, 3.98 + long / 2.0, 0.05))
+
+
+## Plants that hang down from the roof.
+func _vines(place: Transform3D, top: float, luck: RandomNumberGenerator) -> void:
+	top = minf(top, 6.4)
+	var leaf := QuadMesh.new()
+	leaf.size = Vector2(0.16, 0.13)
+	for strand in 7:
+		var x := (strand - 3) * 0.20 + luck.randf_range(-0.07, 0.07)
+		var long := luck.randf_range(0.7, minf(top - 2.6, 3.0)) * (1.0 - absf(strand - 3) * 0.14)
+		for i in int(long / 0.09):
+			var spot := place.translated_local(Vector3(x + 0.05 * sin(i * 0.7), top - i * 0.09, luck.randf_range(0.03, 0.12)))
+			spot = spot.rotated_local(Vector3.FORWARD, luck.randf_range(-1.0, 1.0)).rotated_local(Vector3.RIGHT, luck.randf_range(-0.9, 0.1))
+			_add(LEAF[luck.randi() % 2], leaf, spot)
+
+
+## A cable to the wall across the street, with lanterns.
+func _cable(boxes: Array, place: Transform3D, luck: RandomNumberGenerator) -> void:
+	var from := place * Vector3(0, 5.25, 0.02)
+	var out := place.basis.z
+	var across := INF
+	for box: AABB in boxes:
+		var hit: Variant = box.intersects_ray(from, out)
+		if box.end.y > 5.5 and hit != null:
+			across = minf(across, from.distance_to(hit))
+	if across < 3.0 or across > 17.0 or luck.randf() < 0.35:
+		return
+	var parts := maxi(int(across / 1.1), 4)
+	var sag := 0.045 * across
+	var before := from
+	var color: Color = LANTERN[luck.randi() % 2]
+	var ball := Style._ball(0.13)
+	for i in range(1, parts + 1):
+		var t := float(i) / parts
+		var next := from + out * across * t + Vector3.DOWN * sag * 4.0 * t * (1.0 - t)
+		var piece := Transform3D(Basis.looking_at(next - before), (before + next) / 2.0)
+		_add(DARK, Style._box(0.025, 0.025, before.distance_to(next)), piece)
+		if i < parts:
+			_add(color, ball, Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.15, 1.0)), next + Vector3.DOWN * 0.22))
+			_add(DARK, Style._box(0.12, 0.04, 0.12), Transform3D(Basis.IDENTITY, next + Vector3.DOWN * 0.06))
+		before = next
+
+
+## Tanks, coolers, masts and a screen. Nobody gets up there.
+func _roof(box: AABB, luck: RandomNumberGenerator) -> void:
+	var middle := Vector3(box.get_center().x, box.end.y, box.get_center().z)
+	var half := Vector3(box.size.x / 2.0, 0, box.size.z / 2.0)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		var at := middle + Vector3(corner.x * (half.x - 1.7), 0, corner.y * (half.z - 1.7))
+		var place := Transform3D(Basis.IDENTITY, at)
+		match luck.randi_range(0, 3):
+			0:
+				var tank := CylinderMesh.new()
+				tank.top_radius = 0.95
+				tank.bottom_radius = 0.95
+				tank.height = 1.7
+				tank.radial_segments = 14
+				tank.rings = 1
+				_add(METAL, tank, place.translated_local(Vector3(0, 1.9, 0)))
+				var lid := CylinderMesh.new()
+				lid.top_radius = 0.1
+				lid.bottom_radius = 1.05
+				lid.height = 0.45
+				lid.radial_segments = 14
+				lid.rings = 1
+				_add(DARK, lid, place.translated_local(Vector3(0, 2.95, 0)))
+				for leg: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+					_box(DARK, Vector3(0.1, 1.1, 0.1), place, Vector3(leg.x * 0.6, 0.55, leg.y * 0.6))
+			1:
+				_box(METAL, Vector3(2.0, 1.1, 1.3), place, Vector3(0, 0.6, 0))
+				_box(DARK, Vector3(1.7, 0.08, 1.0), place, Vector3(0, 1.18, 0))
+				_box(METAL, Vector3(0.5, 0.7, 0.5), place, Vector3(1.4, 0.35, 0.2))
+			2:
+				_box(DARK, Vector3(0.10, 5.0, 0.10), place, Vector3(0, 2.5, 0))
+				for bar in 3:
+					_box(DARK, Vector3(1.1 - bar * 0.3, 0.05, 0.05), place, Vector3(0, 3.2 + bar * 0.6, 0))
+				_box(RED, Vector3(0.16, 0.16, 0.16), place, Vector3(0, 5.05, 0))
+			3:
+				# A hut with stairs, and light in its window.
+				_box(Color(0.30, 0.29, 0.35), Vector3(2.4, 2.3, 2.4), place, Vector3(0, 1.15, 0))
+				_box(DARK, Vector3(2.7, 0.14, 2.7), place, Vector3(0, 2.35, 0))
+				for side: float in [-1.0, 1.0]:
+					_box(LANTERN[0], Vector3(0.8, 0.5, 0.03), place, Vector3(0, 1.5, side * 1.21))
+					_box(LANTERN[0], Vector3(0.03, 0.5, 0.8), place, Vector3(side * 1.21, 1.5, 0))
+	# The screen faces the nearest street in the middle of the map.
+	var size := Vector2(5.4, 3.0)
+	if half.x > 3.4 and half.z > 3.4:
+		var side := -signf(middle.x)
+		_screen(Transform3D(Basis(Vector3.UP, side * PI / 2), middle + Vector3(side * (half.x - 0.5), 2.5, 0)), size, luck.randf())
+
+
+## Screens high on the walls around the map.
+func _billboards(box: AABB, luck: RandomNumberGenerator) -> void:
+	var middle := box.get_center()
+	var wide := box.size.x > box.size.z
+	var inward := Vector3(0, 0, -signf(middle.z)) if wide else Vector3(-signf(middle.x), 0, 0)
+	var along := Vector3(1, 0, 0) if wide else Vector3(0, 0, 1)
+	for i in 3:
+		var at := middle + along * (i - 1) * 22.0 + inward * (minf(box.size.x, box.size.z) / 2.0 + 0.25)
+		at.y = 8.9
+		_screen(Transform3D(Basis.looking_at(-inward), at), Vector2(6.4, 3.8), luck.randf())
+
+
+func _screen(place: Transform3D, size: Vector2, luck: float) -> void:
+	var material := ShaderMaterial.new()
+	material.shader = BILLBOARD
+	material.set_shader_parameter("light", _area_color(place.origin))
+	material.set_shader_parameter("luck", luck)
+	material.set_shader_parameter("wide", size.x / size.y)
+	var picture := QuadMesh.new()
+	picture.size = size
+	var part := MeshInstance3D.new()
+	part.mesh = picture
+	part.material_override = material
+	part.transform = place.translated_local(Vector3(0, 0, 0.12))
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pieces.add_child(part)
+	_box(DARK, Vector3(size.x + 0.2, size.y + 0.2, 0.18), place, Vector3.ZERO)
+	for side: float in [-0.35, 0.35]:
+		_box(METAL, Vector3(0.12, size.y / 2.0 + 1.0, 0.12), place, Vector3(side * size.x, -size.y / 4.0 - 0.5, -0.15))
+
+
 ## A dark board with a column of glowing signs in a script of our own.
 func _sign(place: Transform3D, color: Color) -> void:
 	var luck := RandomNumberGenerator.new()
@@ -139,6 +410,7 @@ func _sign(place: Transform3D, color: Color) -> void:
 	_box(METAL, Vector3(0.94, 2.34, 0.05), place, Vector3(0, 3.78, 0.03))
 	_box(PANEL, Vector3(0.86, 2.26, 0.02), place, Vector3(0, 3.78, 0.06))
 	_box(color, Vector3(0.03, 2.1, 0.02), place, Vector3(-0.37, 3.78, 0.07))
+	_halo(color, Vector2(3.0, 4.2), place, Vector3(0, 3.78, 0.10))
 	for bracket: float in [2.85, 4.7]:
 		_box(METAL, Vector3(0.3, 0.06, 0.05), place, Vector3(-0.58, bracket, 0.03))
 	for i in 3:
@@ -160,15 +432,25 @@ func _sign(place: Transform3D, color: Color) -> void:
 func _lamp(place: Transform3D, color: Color) -> void:
 	_box(METAL, Vector3(1.10, 0.13, 0.06), place, Vector3(0, 3.05, 0.03))
 	_box(color, Vector3(0.96, 0.045, 0.05), place, Vector3(0, 3.05, 0.08))
+	_halo(color, Vector2(3.4, 2.4), place, Vector3(0, 3.05, 0.14))
 	var shine := OmniLight3D.new()
 	shine.light_color = color.lerp(Color.WHITE, 0.25)
-	shine.light_energy = 1.1
-	shine.omni_range = 4.2
+	shine.light_energy = 1.8
+	shine.omni_range = 6.5
 	shine.distance_fade_enabled = true
 	shine.distance_fade_begin = 35.0
 	shine.distance_fade_length = 10.0
-	shine.position = place * Vector3(0, 3.0, 0.6)
+	shine.position = place * Vector3(0, 3.0, 0.7)
 	pieces.add_child(shine)
+
+
+func _halo(color: Color, size: Vector2, place: Transform3D, at: Vector3) -> void:
+	if not halos.has(color):
+		halos[color] = SurfaceTool.new()
+		halos[color].begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quad := QuadMesh.new()
+	quad.size = size
+	halos[color].append_from(quad, 0, place.translated_local(at))
 
 
 func _tower(parent: Node3D, size: Vector3, at: Vector3, far: float, luck: float) -> void:

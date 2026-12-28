@@ -56,6 +56,7 @@ func _ready() -> void:
 		eye.current = true
 		cameras.append({"viewport": viewport, "eye": eye, "steps": Vector2i.ZERO})
 	_share_air.call_deferred()
+	Settings.changed.connect(_share_air, CONNECT_DEFERRED)
 	camera.cull_mask = (1 << 10) - 1
 	camera.set_cull_mask_value(LIVE_LAYER, true)
 	shoot_sound = _sound("portal", -9.0)
@@ -66,10 +67,11 @@ func _ready() -> void:
 		last_passages = 0)
 
 
-## The main picture adds the glow, once for everything.
+## The main picture adds the glow and the contrast, once for everything.
 func _share_air() -> void:
 	var air: Environment = $"../Environment".environment.duplicate()
 	air.glow_enabled = false
+	air.adjustment_enabled = false
 	for each in cameras:
 		each.eye.environment = air
 
@@ -139,7 +141,7 @@ func _aim_cameras(portals: Array) -> void:
 		return a.place.origin.distance_squared_to(eye) < b.place.origin.distance_squared_to(eye))
 
 	var screen := Vector2i(get_viewport().get_visible_rect().size)
-	var quality: float = Settings.values.portal_quality
+	var quality: float = Settings.values.portal_quality * Settings.values.render_scale
 	var planes := PackedVector4Array()
 	planes.resize(CAMERAS)
 	for i in CAMERAS:
@@ -154,10 +156,11 @@ func _aim_cameras(portals: Array) -> void:
 		var step := Vector2i((Vector2(screen) / STEPS).ceil())
 		var window := _window(portal.place, screen, step, cameras[i].steps)
 		cameras[i].steps = window.size / step
-		var size := Vector2i(Vector2(window.size) * quality)
+		var size := Vector2i(Vector2(window.size) * quality).max(Vector2i.ONE * 2)
 		if viewport.size != size:
 			viewport.size = size
 		viewport.msaa_3d = get_viewport().msaa_3d
+		viewport.screen_space_aa = get_viewport().screen_space_aa
 		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		var view: Camera3D = cameras[i].eye
 		view.global_transform = through * camera.global_transform

@@ -93,7 +93,8 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 
 The light strips and signs show which part of the map you are in: pink for A,
 teal for B, yellow for the middle, violet for the attackers' base and blue for
-the defenders' base. The tower with the rings is always in the north.
+the defenders' base. The walls have a tint of the same color. The tower with
+the rings is always in the north.
 
 Enemies glow orange at the edges and teammates blue, and so do collars, visors
 and light strips. No skin changes that. The portal gun looks the same for
@@ -108,6 +109,28 @@ Pick a skin for your own guns under Settings, Video: Service, Nightshift or
 Redline. Skins only change colors, and everyone sees yours.
 
 ![The guns in their three skins](docs/images/skins.jpg)
+
+## Graphics
+
+Settings, Video has four levels. High is the default; computers without a
+separate graphics card start on Low. These are frame rates at 1440p on a Radeon
+RX 5700 XT:
+
+| Level | Bomb round | Two portals in view | What it draws |
+| --- | --- | --- | --- |
+| Low | 450 fps | 440 fps | Flat surfaces, no reflections, no glow |
+| Medium | 410 fps | 320 fps | Detailed surfaces, reflections in puddles, glow |
+| High | 260 fps | 225 fps | Reflections all over the wet ground, shading in corners, smoother edges |
+| Ultra | 250 fps | 200 fps | Softer shadows and finer shading |
+
+- You can also set each part yourself. If the game is still slow, lower the
+  *Resolution*; menus and crosshair stay sharp.
+- No level helps you see others. Light, haze, smoke and who casts a shadow
+  are always the same, and reflections never show people.
+- Nothing here delays your input. Leave vsync off, and set the frame cap a bit
+  below what your screen can show if it has adaptive sync.
+- Shops, signs, cables and roofs are only for looks. Bullets, grenades and
+  people touch nothing but walls, boxes and platforms.
 
 ## Good to know
 
@@ -152,7 +175,7 @@ Redline. Skins only change colors, and everyone sees yours.
 ## Known limits
 
 - Bots don't use the portal gun, and don't chat.
-- Each portal you can see draws the scene again, which costs about 0.5 to 0.9
+- Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
   quality* under Settings, Video helps on slower machines.
 
@@ -215,8 +238,9 @@ docker compose up -d --build
 - `bridge/`: connects `sim` to Godot.
 - `game/`: the Godot project. The sounds are placeholders written by
   `game/tools/make_sounds.py`.
-  - `style/`: the look of everything. `scenery` builds the city and the signs,
-    `style` skins and grenades, and `gun_models.gd` the guns, all in code.
+  - `style/`: the look of everything. `scenery` builds the city, the signs and
+    the shops, `world.gdshader` paints walls and ground, `style` makes skins
+    and grenades, and `gun_models.gd` the guns, all in code.
   - `style/people/`: the characters. `tools/make_people.py` sculpts them in
     Blender 5: `blender -b --factory-startup -P game/tools/make_people.py --
     game/style/people`. `people.gd` gives them their colors.

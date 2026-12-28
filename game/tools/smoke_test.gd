@@ -108,6 +108,21 @@ func _shooting() -> void:
 	_check("reload fills the magazine", player.get_ammo() == 30)
 
 
+func _quality_levels() -> void:
+	var settings := root.get_node("Settings")
+	var air: Environment = root.get_node("Main/Environment").environment
+	var before: Array = [air.ambient_light_energy, air.fog_density, air.adjustment_contrast]
+	var kept := true
+	for level in settings.QUALITY.size():
+		settings.use_quality(level)
+		kept = kept and settings.quality() == level and air.ssao_enabled == (settings.values.shading > 0)
+	_check("every graphics level is recognized and used", kept)
+	_check("no level changes brightness or haze", before == [air.ambient_light_energy, air.fog_density, air.adjustment_contrast])
+	settings.put("shading", 0)
+	_check("a mix of settings is no level", settings.quality() == -1)
+	settings.use_quality(2)
+
+
 func _menus() -> void:
 	_check("opens in the menu, paused", player.paused and menu.root.visible)
 	await _save("menu")
@@ -117,6 +132,7 @@ func _menus() -> void:
 		menu._show_settings(tab)
 		await _save("settings_" + tab.to_lower())
 	_crosshairs()
+	_quality_levels()
 	menu._show_online()
 	await _save("menu_online")
 	for line: String in ["play.example.org#ab-c#d", " <https://play.example.org/#ab-c#d>\n", "`play.example.org#ab-c#d`"]:

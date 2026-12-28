@@ -824,6 +824,27 @@ impl Player {
             .collect()
     }
 
+    /// What each of those boxes is made of, as the map's shader gets it. Blue
+    /// marks the ones with a slope.
+    #[func]
+    fn get_box_looks(&self) -> PackedColorArray {
+        let brushes = self.client.level.world.brushes.iter();
+        brushes
+            .enumerate()
+            .map(|(i, b)| crate::arena_mesh::look(i, b))
+            .collect()
+    }
+
+    /// For the ramps among those boxes, the plane that cuts them: which way it
+    /// faces, and how far it is from the center of the map. Zero for the others.
+    #[func]
+    fn get_box_slopes(&self) -> PackedVector4Array {
+        let brushes = self.client.level.world.brushes.iter();
+        brushes
+            .map(|b| crate::arena_mesh::slope(b).unwrap_or(Vector4::ZERO))
+            .collect()
+    }
+
     #[func]
     fn get_map_half_size(&self) -> f32 {
         self.client.level.half_size * METERS_PER_UNIT

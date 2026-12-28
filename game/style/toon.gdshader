@@ -26,8 +26,11 @@ void fragment() {
 
 void light() {
 	float facing = dot(NORMAL, LIGHT);
-	float lit = smoothstep(-0.02, 0.18, facing) * smoothstep(0.1, 0.6, ATTENUATION);
+	float turned = smoothstep(-0.02, 0.18, facing);
+	float lit = turned * smoothstep(0.1, 0.6, ATTENUATION);
 	vec3 tone = mix(shade * 0.35, vec3(1.0), lit);
+	// Where light turns into shadow, the color is richer, as if painted.
+	tone *= mix(vec3(1.0), 0.72 + 0.56 * ALBEDO / max(max(ALBEDO.r, max(ALBEDO.g, ALBEDO.b)), 0.02), 4.0 * turned * (1.0 - turned));
 	if (!LIGHT_IS_DIRECTIONAL) {
 		tone = vec3(lit);
 	}

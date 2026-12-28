@@ -448,12 +448,29 @@ func _show_settings(tab := "Mouse") -> void:
 		"Crosshair":
 			_crosshair_page(rows)
 		"Video":
+			var levels := _row(rows, "Graphics")
+			var level := Choice.new()
+			level.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			level.setup(["Low", "Medium", "High", "Ultra"], Settings.quality())
+			level.chosen.connect(func(index: int) -> void:
+				Settings.use_quality(index)
+				_show_settings("Video"))
+			levels.add_child(level)
+			# Changing one of these can make it a level of its own, or none.
+			var again := func() -> void: level.setup(["Low", "Medium", "High", "Ultra"], Settings.quality())
+			_choice(rows, "Antialiasing", "antialiasing", ["Off", "Fast", "2x", "4x", "8x"], [0, -1, 1, 2, 3], again)
+			_choice(rows, "Shadow edges", "shadows", ["Low", "Medium", "High", "Ultra"], [0, 1, 2, 3], again)
+			_choice(rows, "Shading in corners", "shading", ["Off", "On", "Fine"], [0, 1, 2], again)
+			_choice(rows, "Reflections on the ground", "reflections", ["Off", "Puddles", "Everywhere"], [0, 1, 2], again)
+			_choice(rows, "Surfaces", "detail", ["Flat", "Detailed"], [0, 1], again)
+			_choice(rows, "Glow around lights", "glow", ["Off", "On"], [false, true], again)
+			_choice(rows, "Portal picture quality", "portal_quality", ["Low", "Medium", "Full"], [0.5, 0.75, 1.0], again)
+			_choice(rows, "Resolution (lower is faster)", "render_scale", ["50%", "67%", "80%", "Full"], [0.5, 0.67, 0.8, 1.0])
+			_space(rows, 8)
 			_number(rows, "Field of view (CS uses 90)", "fov", 70, 120, 1, "%d")
 			_toggle(rows, "Fullscreen", "fullscreen")
 			_choice(rows, "Frame cap", "max_fps", ["158", "240", "400", "None"], [158, 240, 400, 0])
 			_toggle(rows, "Vsync (adds input delay)", "vsync")
-			_choice(rows, "Antialiasing", "antialiasing", ["Off", "2x", "4x", "8x"], [0, 1, 2, 3])
-			_choice(rows, "Portal picture quality", "portal_quality", ["Low", "Medium", "Full"], [0.5, 0.75, 1.0])
 			_choice(rows, "Gun skin", "gun_skin", Style.SKINS.map(func(skin: Dictionary) -> String: return skin.name), [0, 1, 2])
 			_number(rows, "Gun movement while running", "view_bob", 0.0, 1.5, 0.05, "%.2f")
 			_toggle(rows, "Show speed, spread and fps", "show_stats")
@@ -689,12 +706,15 @@ func _toggle(parent: Node, title: String, key: String) -> void:
 	row.add_child(check)
 
 
-func _choice(parent: Node, title: String, key: String, names: Array, options: Array) -> void:
+func _choice(parent: Node, title: String, key: String, names: Array, options: Array, after := Callable()) -> void:
 	var row := _row(parent, title)
 	var picker := Choice.new()
 	picker.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	picker.setup(names, options.find(Settings.values[key]))
-	picker.chosen.connect(func(index: int) -> void: Settings.put(key, options[index]))
+	picker.chosen.connect(func(index: int) -> void:
+		Settings.put(key, options[index])
+		if after:
+			after.call())
 	row.add_child(picker)
 
 

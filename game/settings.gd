@@ -15,6 +15,12 @@ const DEFAULTS := {
 	"vsync": false,
 	"antialiasing": 2,
 	"portal_quality": 1.0,
+	"render_scale": 1.0,
+	"shadows": 2,
+	"shading": 1,
+	"reflections": 2,
+	"detail": 1,
+	"glow": true,
 	"show_stats": true,
 	"view_bob": 1.0,
 	"gun_skin": 0,
@@ -40,6 +46,15 @@ const DEFAULTS := {
 	"host_password": "",
 	"host_mode": 0,
 }
+
+## What each quality level sets, from Low to Ultra. Antialiasing of -1 smooths
+## the finished picture, which costs next to nothing.
+const QUALITY := [
+	{"antialiasing": -1, "portal_quality": 0.5, "shadows": 0, "shading": 0, "reflections": 0, "detail": 0, "glow": false},
+	{"antialiasing": 1, "portal_quality": 0.75, "shadows": 1, "shading": 0, "reflections": 1, "detail": 1, "glow": true},
+	{"antialiasing": 2, "portal_quality": 1.0, "shadows": 2, "shading": 1, "reflections": 2, "detail": 1, "glow": true},
+	{"antialiasing": 2, "portal_quality": 1.0, "shadows": 3, "shading": 2, "reflections": 2, "detail": 1, "glow": true},
+]
 
 ## Action, what the menu calls it, and its default keys or mouse buttons.
 const ACTIONS := [
@@ -92,6 +107,9 @@ func _ready() -> void:
 	for key: String in DEFAULTS:
 		if loaded:
 			values[key] = file.get_value("settings", key, DEFAULTS[key])
+	if not loaded and RenderingServer.get_video_adapter_type() != RenderingDevice.DEVICE_TYPE_DISCRETE_GPU:
+		# Graphics built into the processor.
+		values.merge(QUALITY[0], true)
 	for action: Array in ACTIONS:
 		InputMap.add_action(action[0])
 		binds[action[0]] = file.get_value("binds", action[0], action[2]) if loaded else action[2]
@@ -154,6 +172,20 @@ func put(key: String, value: Variant) -> void:
 	save()
 
 
+func use_quality(level: int) -> void:
+	values.merge(QUALITY[level], true)
+	apply()
+	save()
+
+
+## The level that all settings match, or -1.
+func quality() -> int:
+	for level in QUALITY.size():
+		if QUALITY[level].keys().all(func(key: String) -> bool: return values[key] == QUALITY[level][key]):
+			return level
+	return -1
+
+
 func bind(action: String, code: int) -> void:
 	# A key can only do one thing.
 	for other: String in binds:
@@ -193,7 +225,12 @@ func apply() -> void:
 	var mode := DisplayServer.WINDOW_MODE_FULLSCREEN if values.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
 	if DisplayServer.window_get_mode() != mode:
 		DisplayServer.window_set_mode(mode)
-	get_viewport().msaa_3d = values.antialiasing
+	var view := get_viewport()
+	view.msaa_3d = maxi(values.antialiasing, 0) as Viewport.MSAA
+	view.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if values.antialiasing < 0 else Viewport.SCREEN_SPACE_AA_DISABLED
+	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if values.render_scale < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
+	view.scaling_3d_scale = values.render_scale
+	view.use_debanding = true
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(values.volume, 0.0001)))
 	changed.emit()
 
