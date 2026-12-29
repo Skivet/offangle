@@ -1,14 +1,13 @@
-Early test version. Everyone, including the server, needs this same version: 0.4.1 can't join 0.4.2 servers.
+Early test version. Everyone, including the server, needs this same version: 0.4.2 can't join 0.4.3 servers.
 
 ## What's new
 
-- **Guns on the ground move**: bullets knock them away, and blasts throw them several meters, also through portals. The bomb stays where it is.
-- **You have the bomb**: a gold line above your guns says so before the round, in its first seconds, and when you pick the bomb up.
+- **Take the bomb in your hands**: press 0, or scroll up once from your main gun. Hold the left button to aim and let go to throw it, or use the right button for a short throw. Holding G still throws it without switching.
+- **Planting has a pin**: first the code, then you pull the pin and the light starts to blink. Everyone who sees you sees that too. The bomb has keys and a strip of light now.
 
 ## Fixed
 
-- The gun models no longer have parts that flicker or cut into each other. The heavy sniper's barrel cover has its sides again, and the lights on the guns are whole.
-- The keys shown next to your weapons stay the same while you hold Shift.
+- Bots on your team follow when you push the other site, even if you don't call for it. A call with Z or X still counts for more.
 
 ## Install
 

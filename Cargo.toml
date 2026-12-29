@@ -3,7 +3,7 @@ resolver = "3"
 members = ["sim", "net", "server", "bridge"]
 
 [workspace.package]
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 
 # Movement is tuned by feel, so debug builds must still hit the frame target.
