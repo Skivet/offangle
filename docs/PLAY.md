@@ -193,10 +193,10 @@ aim assist yet. The [README](../README.md#play) has the full list.
 | *Can't find the server* | Check your internet connection, then ask whether the server is running |
 | *The server is full* | Wait until someone leaves |
 
-If the game runs slowly, lower *Graphics* under *Settings → Video* first, then
+If the game runs slowly, lower *Quality* under *Settings → Graphics* first, then
 *Resolution*.
 
-![The video settings, with Graphics at the top](images/settings.jpg)
+![The graphics settings, with Quality at the top](images/settings.jpg)
 
 For anything else, tell whoever shared the game with you what you did and what you
 saw. A screenshot helps a lot.

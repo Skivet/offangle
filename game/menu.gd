@@ -502,7 +502,7 @@ func _own_addresses() -> PackedStringArray:
 	return found
 
 
-const TABS: Array[String] = ["Mouse", "Game", "Keys", "Controller", "Buttons", "Crosshair", "Video", "Sound"]
+const TABS: Array[String] = ["Mouse", "Game", "Keys", "Controller", "Buttons", "Crosshair", "Graphics", "Video", "Sound"]
 
 
 func _show_settings(which := "Mouse") -> void:
@@ -551,14 +551,14 @@ func _show_settings(which := "Mouse") -> void:
 			rows.add_child(buttons)
 		"Crosshair":
 			_crosshair_page(rows)
-		"Video":
-			var levels := _row(rows, "Graphics")
+		"Graphics":
+			var levels := _row(rows, "Quality")
 			var level := Choice.new()
 			level.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			level.setup(["Low", "Medium", "High", "Ultra"], Settings.quality())
 			level.chosen.connect(func(index: int) -> void:
 				Settings.use_quality(index)
-				_show_settings("Video"))
+				_show_settings("Graphics"))
 			levels.add_child(level)
 			# Changing one of these can make it a level of its own, or none.
 			var again := func() -> void: level.setup(["Low", "Medium", "High", "Ultra"], Settings.quality())
@@ -570,7 +570,7 @@ func _show_settings(which := "Mouse") -> void:
 			_choice(rows, "Glow around lights", "glow", ["Off", "On"], [false, true], again)
 			_choice(rows, "Portal picture quality", "portal_quality", ["Low", "Medium", "Full"], [0.5, 0.75, 1.0], again)
 			_choice(rows, "Resolution (lower is faster)", "render_scale", ["50%", "67%", "80%", "Full"], [0.5, 0.67, 0.8, 1.0])
-			_space(rows, 8)
+		"Video":
 			_number(rows, "Field of view (CS uses 90)", "fov", 70, 120, 1, "%d")
 			_toggle(rows, "Fullscreen", "fullscreen")
 			_choice(rows, "Frame cap", "max_fps", ["158", "240", "400", "None"], [158, 240, 400, 0])

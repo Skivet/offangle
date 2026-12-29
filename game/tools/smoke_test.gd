@@ -663,9 +663,11 @@ func _menus() -> void:
 	await _save("menu")
 	menu._show_deathmatch()
 	await _save("menu_deathmatch")
-	for tab: String in ["Mouse", "Game", "Keys", "Crosshair", "Video"]:
+	for tab: String in menu.TABS:
 		menu._show_settings(tab)
 		await _save("settings_" + tab.to_lower())
+		var end: float = menu.page.position.y + menu.page.size.y
+		_check("the %s settings fit on the screen (%d of %d)" % [tab, end, menu.root.size.y], end <= menu.root.size.y)
 	_crosshairs()
 	_quality_levels()
 	menu._show_online()

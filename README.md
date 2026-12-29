@@ -190,7 +190,7 @@ Redline. Skins only change colors, and everyone sees yours.
 
 ## Graphics
 
-Settings, Video has four levels. High is the default; computers without a
+Settings, Graphics has four quality levels. High is the default; computers without a
 separate graphics card start on Low. These are frame rates at 1440p on a Radeon
 RX 5700 XT:
 
@@ -335,7 +335,7 @@ RX 5700 XT:
   before the match, not on the spur of the moment.
 - Each portal you can see draws the scene again, which costs about 0.3 to 1.1
   milliseconds per frame at 1440p on a Radeon RX 5700 XT. *Portal picture
-  quality* under Settings, Video helps on slower machines.
+  quality* under Settings, Graphics helps on slower machines.
 
 ## Online
 
