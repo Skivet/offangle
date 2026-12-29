@@ -2,9 +2,9 @@
 //! their own orders.
 
 use crate::arena::Level;
-use crate::depot::{Hold, Lineup, Objective, find_lineups};
+use crate::depot::{Hold, Lineup, Objective, Site, find_lineups};
 use crate::game::Game;
-use crate::grenade::{Kind, PORTAL_THROWS, portal_pair};
+use crate::grenade::{Kind, PORTAL_THROWS, blast_damage, portal_pair};
 use crate::movement::STAND_EYE;
 use crate::nav::Nav;
 use crate::portal::{Portal, place};
@@ -171,6 +171,9 @@ pub struct Tactics {
     jobs: Vec<Option<Job>>,
     pub shot_pairs: Vec<ShotPair>,
     pub sensor_throws: Vec<Lineup>,
+    pub answers: Vec<Lineup>,
+    /// What defenders throw at attackers who wait outside, and until when.
+    answering: Vec<Option<(Lineup, f64)>>,
     posts: Vec<(usize, Hold)>,
     /// The site the defenders are helping, and until when.
     pub alarm: Option<(usize, f64)>,
@@ -182,6 +185,35 @@ pub struct Tactics {
 }
 
 const MID: usize = 2;
+/// A sensor this close to the middle of a site watches over it.
+const SENSOR_NEAR: f32 = 1100.0;
+/// Attackers this close to where they gather are about to come in.
+const WAITING_NEAR: f32 = 300.0;
+
+/// From where each defender stands to where it hurts waiting attackers most.
+fn find_answers(level: &Level) -> Vec<Lineup> {
+    let sites = level.objective.iter().flat_map(|o| &o.sites).enumerate();
+    let holds = sites.flat_map(|(site, s)| s.holds.iter().map(move |hold| (site, s, hold)));
+    let wanted = holds.clone().flat_map(|(site, s, hold)| {
+        let from = [hold.pos.x, hold.pos.z];
+        let to = s.gather.iter().map(|g| g.to_array());
+        to.map(move |to| ("answer", site, false, Kind::Blast, from, to))
+    });
+    let mut found = find_lineups(&level.world, wanted.collect()).into_iter();
+    let mut answers = Vec::new();
+    for (_, site, _) in holds {
+        let damage = |l: &Lineup| {
+            let all = site.gather.iter().map(|g| g.distance(l.lands));
+            all.map(blast_damage).sum::<f32>()
+        };
+        let throws = found.by_ref().take(site.gather.len());
+        let best = throws.max_by(|a, b| damage(a).total_cmp(&damage(b)));
+        let best = best.expect("attackers gather somewhere");
+        // A flash flies just like it.
+        answers.extend([Kind::Blast, Kind::Flash].map(|kind| Lineup { kind, ..best }));
+    }
+    answers
+}
 
 impl Tactics {
     pub fn new(seed: u64, fighters: usize, level: &Level, nav: &Nav) -> Self {
@@ -197,6 +229,8 @@ impl Tactics {
             jobs: vec![None; fighters],
             shot_pairs: find_shots(level, nav),
             sensor_throws: find_sensor_throws(level),
+            answers: find_answers(level),
+            answering: vec![None; fighters],
             posts: Vec::new(),
             alarm: None,
             sightings: vec![None; fighters],
@@ -284,6 +318,9 @@ impl Tactics {
         self.look_around(level, game);
         self.believe_marks(game);
         self.raise_alarm(objective, game);
+        for who in 0..game.fighters.len() {
+            self.answering[who] = self.answer(who, objective, game);
+        }
 
         if self.go_at.is_none() && rounds.phase == Phase::Live {
             let left = rounds.phase_ends - game.time;
@@ -507,6 +544,41 @@ impl Tactics {
         }
     }
 
+    /// The blast or flash a defender throws at attackers who are known to wait
+    /// outside.
+    fn answer(&self, who: usize, objective: &Objective, game: &Game) -> Option<(Lineup, f64)> {
+        let fighter = &game.fighters[who];
+        let (place, post) = self.posts[who];
+        let had = |l: &Lineup| fighter.grenades[l.kind as usize] > 0;
+        let planted = game.rounds.as_ref().is_some_and(|r| r.is_planted());
+        let bot = !self.people[who] && !game.is_attacker(who);
+        if !bot || !fighter.is_alive() || place == MID || planted {
+            return None;
+        }
+        let current = self.answering[who].filter(|(l, until)| game.time < *until && had(l));
+        if current.is_some() {
+            return current;
+        }
+        let posted = fighter.body.pos.distance(post.pos) < 80.0;
+        let free = self.jobs[who].is_none_or(|job| is_done(game, who, &job));
+        if !posted || !free {
+            return None;
+        }
+        let site = &objective.sites[place];
+        let outside = |p: Vec3| site.gather.iter().any(|g| g.distance(p) < WAITING_NEAR);
+        let seen = self.sightings.iter().enumerate().filter(|(i, s)| {
+            let fresh = s.is_some_and(|(pos, at)| game.time - at < 2.0 && outside(pos));
+            game.is_attacker(*i) && fresh
+        });
+        if seen.count().max(heard_near(site, 1.0, game)) < 2 {
+            return None;
+        }
+        let near = |l: &&Lineup| l.from.distance(fighter.body.pos);
+        let throws = self.answers.iter().filter(|l| l.site == place && had(l));
+        let first = throws.min_by(|a, b| near(a).total_cmp(&near(b)));
+        first.map(|l| (*l, game.time + 3.0))
+    }
+
     fn raise_alarm(&mut self, objective: &Objective, game: &Game) {
         self.alarm = self.alarm.filter(|(_, until)| game.time < *until);
         for (index, site) in objective.sites.iter().enumerate() {
@@ -520,15 +592,7 @@ impl Tactics {
                 .smokes
                 .iter()
                 .filter(|s| s.age(game.time) < 6.0 && s.pos.distance(site.center()) < 600.0);
-            // Most of them running at one place is more than a trick.
-            let living = game.fighters.iter().enumerate();
-            let living = living.filter(|(i, f)| game.is_attacker(*i) && f.is_alive());
-            let living = living.count();
-            let mut sensors = game.sensors.iter();
-            let heard = sensors.any(|s| {
-                let near = s.pos.distance(site.center()) < 1100.0;
-                near && s.count(game.time, 1.0) * 2 > living
-            });
+            let heard = most_of_them(site, 1.0, game);
             if seen.count() >= 2 || smokes.count() >= 2 || heard {
                 self.alarm = Some((index, game.time + 8.0));
             }
@@ -652,9 +716,18 @@ impl Tactics {
             };
         }
         let (place, post) = self.posts[who];
+        if let Some((lineup, _)) = self.answering[who] {
+            return Order {
+                goal: lineup.from,
+                look: lineup.lands,
+                task: Task::Throw(lineup),
+                ..NOWHERE
+            };
+        }
+        let sure = |site: usize| most_of_them(&objective.sites[site], 12.0, game);
         let post = match self.alarm {
             // One stays behind, in case it is a fake.
-            Some((site, _)) if site != place && !self.stays(who, game) => {
+            Some((site, _)) if site != place && (!self.stays(who, game) || sure(site)) => {
                 let holds = &objective.sites[site].holds;
                 holds[who % holds.len()]
             }
@@ -699,6 +772,21 @@ impl Tactics {
         });
         nearest.is_some_and(|(i, _)| i == who)
     }
+}
+
+/// How many enemies one sensor at a site heard in the last `seconds`.
+fn heard_near(site: &Site, seconds: f64, game: &Game) -> usize {
+    let sensors = game.sensors.iter();
+    let near = sensors.filter(|s| s.pos.distance(site.center()) < SENSOR_NEAR);
+    let counts = near.map(|s| s.count(game.time, seconds));
+    counts.max().unwrap_or(0)
+}
+
+/// Most attackers running at one site is more than a trick.
+fn most_of_them(site: &Site, seconds: f64, game: &Game) -> bool {
+    let fighters = game.fighters.iter().enumerate();
+    let living = fighters.filter(|(i, f)| game.is_attacker(*i) && f.is_alive());
+    heard_near(site, seconds, game) * 2 > living.count()
 }
 
 fn is_done(game: &Game, who: usize, job: &Job) -> bool {

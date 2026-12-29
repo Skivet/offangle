@@ -2,10 +2,12 @@ use sim::arena::Level;
 use sim::game::{Act, Input, Press, Slot, step};
 use sim::grenade::Kind;
 use sim::gun::Gun;
+use sim::nav::Nav;
 use sim::rifle::{Aim, Weapon};
 use sim::rounds::Phase;
 use sim::sensor::Sensor;
 use sim::shop::Item;
+use sim::tactics::Tactics;
 use sim::{Client, Game, Keys, Map, State, TICK, Tuning, Vec3, movement};
 
 const SENSOR: usize = Kind::Sensor as usize;
@@ -241,4 +243,51 @@ fn bots_use_them() {
     }
     println!("LAB {rounds} rounds, {placed} sensors, warned in {heard}");
     assert!(rounds >= 4 && placed >= rounds && heard * 2 >= rounds);
+}
+
+#[test]
+fn defenders_can_reach_those_who_wait_outside() {
+    for map in [Map::Depot, Map::Viaduct] {
+        let level = map.load();
+        let nav = Nav::build(&level);
+        let start = std::time::Instant::now();
+        let tactics = Tactics::new(1, 10, &level, &nav);
+        println!("LAB {map:?} planned in {:?}", start.elapsed());
+        let sites = &level.objective.as_ref().unwrap().sites;
+        assert_eq!(tactics.answers.len(), 2 * 6);
+        for throw in &tactics.answers {
+            let gather = sites[throw.site].gather.iter();
+            let hurt =
+                gather.filter(|g| sim::grenade::blast_damage(g.distance(throw.lands)) > 25.0);
+            let hurt = hurt.count();
+            println!(
+                "LAB {map:?} {:?} from {} reaches {hurt}",
+                throw.kind, throw.from
+            );
+            assert!(hurt >= 1, "{throw:?}");
+        }
+    }
+}
+
+#[test]
+fn defending_bots_throw_at_a_crowd() {
+    let mut thrown = 0;
+    let mut client = Client::bomb_rounds_on(Map::Depot, 5, 4, false, 31, true);
+    let mut seen = Vec::new();
+    for _ in 0..(400.0 / TICK) as usize {
+        client.advance(TICK, Keys::default());
+        let game = &client.game;
+        for grenade in &game.flying {
+            let defends = !game.is_attacker(grenade.owner);
+            if grenade.kind == Kind::Blast && defends && !seen.contains(&grenade.id) {
+                seen.push(grenade.id);
+                thrown += 1;
+            }
+        }
+        if game.is_over() {
+            break;
+        }
+    }
+    println!("LAB {thrown} blasts from defenders");
+    assert!(thrown >= 3);
 }

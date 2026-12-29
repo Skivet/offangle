@@ -38,8 +38,9 @@ Godot reports missing sounds or an unknown `Player` type.
   below.
 - **Bomb rounds**: attackers plant at A or B, defenders stop them. Bots on both
   sides follow a plan: smoke and take a site, rush, or fake one and take the
-  other. You can overrule your team's plan. "Just watch the bots" shows how
-  they do it.
+  other. Defenders place sensors, and throw a blast and a flash at attackers they
+  know to be waiting outside. You can overrule your team's plan. "Just watch the
+  bots" shows how they do it.
   *Viaduct* is the draft of a second map, only for matches against bots so far:
   A is up on a terrace, B down in a yard, and a bridge joins them.
 - **Deathmatch**: everyone against everyone.
