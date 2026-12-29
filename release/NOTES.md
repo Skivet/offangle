@@ -1,12 +1,10 @@
-Early test version. Everyone, including the server, needs this same version: 0.4.3 can't join 0.4.4 servers.
+Early test version. Everyone, including the server, needs this same version: 0.4.4 can't join 0.4.5 servers.
 
 ## What's new
 
-- **A new map to try: Cistern.** Site B is at the bottom of a drained pool, and an underground hall below the plaza leads to both sites. Green areas on the map at the top left lie below the street. It's a draft and only for matches against bots: *Bomb rounds → Map*. Tell us what you think of it.
-
-## Fixed
-
-- **Controllers work in a round on Windows and Mac.** Shooting, jumping, reloading, changing weapons and every other button that you only tap did nothing there.
+- **Servers play all three maps**: Depot, Viaduct and Cistern, one after the other. If you open a server from the menu, you pick the first one. On a dedicated server, `--maps cistern,depot` sets which maps it plays and in what order.
+- **Vote for the next map** after each match: press its number.
+- **Vote to start again or change the map** at any time: press Esc and choose *Vote*. The others answer with J for yes or N for no, and more than half of the people on the server have to agree. With a controller, vote in the menu.
 
 ## Install
 
