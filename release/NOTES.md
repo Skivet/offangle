@@ -1,19 +1,14 @@
-Early test version. Everyone, including the server, needs this same version: 0.4.0 can't join 0.4.1 servers.
+Early test version. Everyone, including the server, needs this same version: 0.4.1 can't join 0.4.2 servers.
 
 ## What's new
 
-- **Heavy sniper**: one hit to the body kills, and the bullet goes on through people. It is slow, bulky and expensive.
-- **Your damage**: once you are dead, a list shows how much you did to each enemy. In competitive rounds it waits until the round is over.
-- **Score**: bars show how many wins each team still needs, with a note when the sides switch, at match point and before the final round. There are no ties.
-- **Picking up guns**: *Settings → Game* has switches for picking guns up by walking over them, and for switching to them.
-- **A logo**, and an icon for the game.
+- **Guns on the ground move**: bullets knock them away, and blasts throw them several meters, also through portals. The bomb stays where it is.
+- **You have the bomb**: a gold line above your guns says so before the round, in its first seconds, and when you pick the bomb up.
 
 ## Fixed
 
-- Guns no longer fire far too fast when a round or match ends while you shoot.
-- When you watch a teammate, you always see their hands and their gun.
-- Changing weapons with the mouse wheel is smoother, and one click of the wheel changes one weapon.
-- The bomb is now listed above your guns instead of covering the view.
+- The gun models no longer have parts that flicker or cut into each other. The heavy sniper's barrel cover has its sides again, and the lights on the guns are whole.
+- The keys shown next to your weapons stay the same while you hold Shift.
 
 ## Install
 

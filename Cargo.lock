@@ -28,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "bridge"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "godot",
  "net",
@@ -265,7 +265,7 @@ checksum = "a846cbc04412cf509efcd8f3694b114fc700a035fb5a37f21517f9fb019f1ebc"
 
 [[package]]
 name = "net"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "hmac-sha256",
  "postcard",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "ctrlc",
  "net",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "sim"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "glam 0.30.10",
  "serde",
