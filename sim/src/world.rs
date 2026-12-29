@@ -216,9 +216,29 @@ impl Trace {
 #[derive(Clone, Debug, Default)]
 pub struct World {
     pub brushes: Vec<Brush>,
+    /// Invisible, above the outer walls. It stops people and portals, but
+    /// nothing that is thrown or shot.
+    pub fence: Vec<Brush>,
 }
 
 impl World {
+    /// A level whose outer walls are `half` away from the middle, and that high.
+    pub fn walled(brushes: Vec<Brush>, half: Vec3) -> Self {
+        // Nobody can fly higher or further than this.
+        const FAR: f32 = 16384.0;
+        let side = |mins: [f32; 2], maxs: [f32; 2]| {
+            let low = Vec3::new(mins[0], half.y, mins[1]);
+            Brush::block(low, Vec3::new(maxs[0], FAR, maxs[1]))
+        };
+        let fence = vec![
+            side([half.x, -FAR], [FAR, FAR]),
+            side([-FAR, -FAR], [-half.x, FAR]),
+            side([-FAR, half.z], [FAR, FAR]),
+            side([-FAR, -FAR], [FAR, -half.z]),
+        ];
+        Self { brushes, fence }
+    }
+
     /// The height of the lowest floor. The street is at 0.
     pub fn bottom(&self) -> f32 {
         let tops = self.brushes.iter().map(|b| b.maxs.y);
@@ -316,6 +336,11 @@ impl World {
 
     pub fn is_free(&self, pos: Vec3, hull: Hull) -> bool {
         !self.trace(pos, pos, hull).start_solid
+    }
+
+    /// Whether a box is at least partly where people can't go.
+    pub fn is_fenced(&self, pos: Vec3, hull: Hull) -> bool {
+        Self::trace_brushes(self.fence.iter(), pos, pos, hull).start_solid
     }
 }
 

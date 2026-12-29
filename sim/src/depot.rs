@@ -261,7 +261,7 @@ fn world() -> World {
         low(-420.0, 1060.0, 80.0, 80.0),
         low(360.0, -1140.0, 80.0, 80.0),
     ];
-    World { brushes }
+    World::walled(brushes, vec3(1536.0, 512.0, 1408.0))
 }
 
 /// Name, site, for attackers, kind, from (x, z), to.

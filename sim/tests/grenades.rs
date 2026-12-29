@@ -17,6 +17,7 @@ fn two_rooms() -> World {
             cuboid([-832.0, -64.0, -800.0], [-800.0, 400.0, 800.0]),
             cuboid([800.0, -64.0, -800.0], [832.0, 400.0, 800.0]),
         ],
+        ..World::default()
     }
 }
 
@@ -304,6 +305,7 @@ fn portal_grenades_fizzle_where_nothing_fits() {
     // Only a pillar to stand on, too small for a portal, over nothing.
     let level = level_of(World {
         brushes: vec![cuboid([-24.0, -64.0, -24.0], [24.0, 0.0, 24.0])],
+        ..World::default()
     });
     let game = throw_portal(&level, Vec3::new(0.0, 0.1, 0.0), looking(0.0, 89.0), 0.0);
     assert!(game.portals[1].iter().all(|end| end.is_none()));

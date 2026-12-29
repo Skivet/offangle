@@ -142,7 +142,7 @@ pub fn yard() -> Level {
         })
         .collect();
     Level {
-        world: World { brushes },
+        world: World::walled(brushes, vec3(EDGE, 320.0, EDGE)),
         spawns,
         targets: Vec::new(),
         half_size: EDGE,
@@ -203,7 +203,7 @@ pub fn gray_room() -> World {
         let z = -200.0 - 170.0 * i as f32;
         brushes.push(cuboid([1200.0, 0.0, z - 64.0], [1328.0, 24.0, z]));
     }
-    World { brushes }
+    World::walled(brushes, vec3(1600.0, 768.0, 1600.0))
 }
 
 /// Dummies on the open side of the room, past the peeking corners.

@@ -37,7 +37,10 @@ fn cuboid(a: [f32; 3], b: [f32; 3]) -> Brush {
 fn world(extra: Vec<Brush>) -> World {
     let mut brushes = vec![cuboid([-9e3, -64.0, -9e3], [9e3, 0.0, 9e3])];
     brushes.extend(extra);
-    World { brushes }
+    World {
+        brushes,
+        ..World::default()
+    }
 }
 
 fn run(world: &World, tuning: &Tuning, mut s: State, input: Input, ticks: usize) -> State {
@@ -420,6 +423,7 @@ fn jumping_from_slide_to_slide_barely_beats_sprinting() {
     let floor = cuboid([-9000.0, -16.0, -9000.0], [9000.0, 0.0, 9000.0]);
     let w = World {
         brushes: vec![floor],
+        ..World::default()
     };
     let t = Tuning::default();
     let sprint = Input {
@@ -515,6 +519,7 @@ fn slides_can_be_left_at_any_time() {
 fn hop(sweep: f32, late: i32) -> f32 {
     let w = World {
         brushes: vec![cuboid([-9000.0, -16.0, -9000.0], [9000.0, 0.0, 9000.0])],
+        ..World::default()
     };
     let t = Tuning::default();
     let sprint = Input {

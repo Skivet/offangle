@@ -18,7 +18,10 @@ fn fire(gun: Gun, height: f32, cover: Vec<Brush>) -> Shot {
     let mut brushes = vec![cuboid(FLOOR)];
     brushes.extend(cover);
     let level = Level {
-        world: World { brushes },
+        world: World {
+            brushes,
+            ..World::default()
+        },
         ..Map::Practice.load()
     };
     let mut game = Game::practice(&level);
@@ -107,6 +110,7 @@ fn a_rifle_shot_to_the_head_through_a_crate_does_not_kill() {
 fn wood_is_solid_for_everything_else() {
     let world = World {
         brushes: vec![plank(100.0, 32.0).wooden()],
+        ..World::default()
     };
     let (a, b) = (Vec3::Y * 40.0, Vec3::new(0.0, 40.0, -300.0));
     assert!(!world.is_clear(a, b));

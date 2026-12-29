@@ -13,6 +13,7 @@ fn level() -> Level {
     Level {
         world: World {
             brushes: vec![floor],
+            ..World::default()
         },
         spawns: vec![spawn(0.0), spawn(3000.0)],
         targets: Vec::new(),

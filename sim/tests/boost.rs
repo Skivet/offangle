@@ -27,6 +27,7 @@ fn floor() -> World {
     );
     World {
         brushes: vec![brush],
+        ..World::default()
     }
 }
 

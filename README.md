@@ -209,6 +209,8 @@ RX 5700 XT:
   below what your screen can show if it has adaptive sync.
 - Shops, signs, cables and roofs are only for looks. Bullets, grenades and
   people touch nothing but walls, boxes and platforms.
+- Nobody gets out over the outer walls, however fast a portal throws them, and
+  no portal opens on top. Whatever you throw still flies over.
 
 ## Good to know
 

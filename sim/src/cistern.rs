@@ -237,7 +237,7 @@ fn world() -> World {
         on(0.0, -420.0, 1060.0, 80.0, 80.0).wooden(),
         on(0.0, 240.0, -1160.0, 80.0, 80.0).wooden(),
     ];
-    World { brushes }
+    World::walled(brushes, vec3(1536.0, 512.0, 1408.0))
 }
 
 fn throws() -> Vec<Wanted> {

@@ -246,7 +246,7 @@ impl Mover<'_> {
     /// Like tracing through the world, except that whoever comes down on a
     /// teammate's head stops there. From the side and from below they are air.
     fn trace(&self, start: Vec3, end: Vec3, hull: Hull) -> Trace {
-        let mut trace = self.world.trace(start, end, hull);
+        let mut trace = self.world.trace_person(start, end, hull);
         for head in self.heads {
             let (above, below) = (start.y - head.y, end.y - head.y);
             if above < -0.01 || below >= 0.0 || trace.start_solid {
@@ -280,7 +280,7 @@ impl Mover<'_> {
             |head: &&Vec3| (0.0..HEAD_LIFT).contains(&(head.y - feet.y)) && is_over(feet, **head);
         if let Some(head) = self.heads.iter().find(under) {
             let up = feet.with_y(head.y + HEAD_GAP);
-            if !self.world.trace(feet, up, self.s.hull()).hit() {
+            if !self.world.trace_person(feet, up, self.s.hull()).hit() {
                 self.s.pos = up;
             }
         }
@@ -364,7 +364,7 @@ impl Mover<'_> {
         let (hull, pos) = (self.s.hull(), self.s.pos);
         let towards = self.s.vel.dot(dir).max(0.0);
         let near = dir * (towards * VAULT_SECONDS_AHEAD).max(VAULT_NEAR);
-        let wall = self.world.trace(pos, pos + near, hull);
+        let wall = self.world.trace_person(pos, pos + near, hull);
         if !wall.hit()
             || wall.start_solid
             || wall.normal.y.abs() > 0.1
@@ -373,12 +373,17 @@ impl Mover<'_> {
             return false;
         }
         // Up, over the edge and back down.
-        let up = self.world.trace(pos, pos + Vec3::Y * reach, hull).end;
+        let up = self
+            .world
+            .trace_person(pos, pos + Vec3::Y * reach, hull)
+            .end;
         let there = up + near * wall.fraction + dir * 8.0;
-        if self.world.trace(up, there, hull).hit() {
+        if self.world.trace_person(up, there, hull).hit() {
             return false;
         }
-        let ledge = self.world.trace(there, there - Vec3::Y * reach, hull);
+        let ledge = self
+            .world
+            .trace_person(there, there - Vec3::Y * reach, hull);
         if !ledge.hit() || ledge.start_solid || ledge.normal.y < WALKABLE_Y {
             return false;
         }
@@ -405,7 +410,7 @@ impl Mover<'_> {
         } else {
             vault.over * self.dt
         };
-        let moved = self.world.trace(start, start + way, hull);
+        let moved = self.world.trace_person(start, start + way, hull);
         self.s.pos = moved.end;
         self.s.vel = way / self.dt;
         if missing <= 0.0 {
@@ -467,7 +472,7 @@ impl Mover<'_> {
     fn slide(&mut self, dir: Vec3) {
         // Down a slope it keeps going, up a slope it ends sooner.
         let below = self.s.pos - Vec3::Y * 2.0;
-        let floor = self.world.trace(self.s.pos, below, self.s.hull());
+        let floor = self.world.trace_person(self.s.pos, below, self.s.hull());
         if floor.hit() && floor.normal.y < 0.999 {
             let downhill = floor.normal.with_y(0.0) * floor.normal.y;
             self.s.vel += downhill * self.tuning.gravity * self.dt;

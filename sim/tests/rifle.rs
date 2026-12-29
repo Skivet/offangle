@@ -23,7 +23,10 @@ fn world(extra: Vec<Brush>) -> Level {
     )];
     brushes.extend(extra);
     Level {
-        world: World { brushes },
+        world: World {
+            brushes,
+            ..World::default()
+        },
         spawns: vec![Spawn {
             pos: Vec3::Y,
             yaw: 0.0,

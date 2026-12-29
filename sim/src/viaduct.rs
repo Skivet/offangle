@@ -191,7 +191,7 @@ fn world() -> World {
         low(-420.0, 1060.0, 80.0, 80.0),
         low(300.0, -1160.0, 80.0, 80.0),
     ];
-    World { brushes }
+    World::walled(brushes, vec3(1536.0, 512.0, 1408.0))
 }
 
 fn throws() -> Vec<Wanted> {

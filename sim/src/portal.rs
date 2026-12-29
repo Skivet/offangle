@@ -171,19 +171,30 @@ impl<'a> Space<'a> {
 
     /// Like `World::trace`, except that portals are holes in their walls.
     pub fn trace(&self, start: Vec3, end: Vec3, hull: Hull) -> Trace {
+        self.trace_with(&[], start, end, hull)
+    }
+
+    /// The same for people, who can't leave the level above its walls.
+    pub fn trace_person(&self, start: Vec3, end: Vec3, hull: Hull) -> Trace {
+        self.trace_with(&self.world.fence, start, end, hull)
+    }
+
+    fn trace_with(&self, fence: &[Brush], start: Vec3, end: Vec3, hull: Hull) -> Trace {
         // Usually none, but someone can stand in two at once, in a corner.
         let open: Vec<&Portal> = self.doorways(start, end, hull).collect();
         if open.is_empty() {
-            return self.world.trace(start, end, hull);
+            let solid = self.world.brushes.iter().chain(fence);
+            return World::trace_brushes(solid, start, end, hull);
         }
         let frames: Vec<Brush> = open.iter().flat_map(|portal| portal.frame()).collect();
         let solid = self.world.brushes.iter();
         let solid = solid.filter(|brush| !open.iter().any(|portal| portal.is_behind(brush)));
-        World::trace_brushes(solid.chain(&frames), start, end, hull)
+        World::trace_brushes(solid.chain(&frames).chain(fence), start, end, hull)
     }
 
+    /// Whether a person fits there.
     pub fn is_free(&self, pos: Vec3, hull: Hull) -> bool {
-        !self.trace(pos, pos, hull).start_solid
+        !self.trace_person(pos, pos, hull).start_solid
     }
 
     /// The portals a box is entering or leaving.
@@ -400,6 +411,7 @@ pub fn place(
         };
         backed
             && world.is_free(Vec3::ZERO, room)
+            && !world.is_fenced(Vec3::ZERO, room)
             && !taken.clone().any(|other| portal.overlaps(&other))
     };
 
