@@ -970,6 +970,7 @@ impl Game {
             self.gaps.push(Gap { center: pos, until });
             self.doom_portals(world, pos);
             self.blast_sensors(world, pos, PORTAL_BLAST_RADIUS);
+            self.blast_loose(world, pos);
             for target in &mut self.targets {
                 let distance = (target.pos(self.time) + Vec3::Y * 40.0).distance(pos);
                 if target.is_up() && world.is_clear(target.pos(self.time) + Vec3::Y * 40.0, pos) {
@@ -1623,6 +1624,7 @@ fn shoot(
 
     let bodies = everyone(world, tuning, game, next, inputs, past, who, at);
     let mut shots = Vec::with_capacity(fan.len());
+    let push = gun.stats().damage;
     for dir in fan {
         let pierce = gun.stats().pierce;
         let (path, wood) = game.space(world).bullet(from, dir, MAX_RANGE, pierce);
@@ -1654,6 +1656,7 @@ fn shoot(
             }
             if !harmless {
                 next.shoot_sensors(who, &legs);
+                next.shoot_loose(&legs, push, time);
             }
             let stopped = legs.last().map(|l| l.to) != path_end;
             shots.push(Shot {

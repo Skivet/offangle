@@ -50,13 +50,17 @@ static func dress_gun(gun: Node3D, colors: Dictionary, clip_scale := 1.0) -> voi
 	glow.set_shader_parameter("clip_scale", clip_scale)
 	var pistol: bool = gun.get_node("Slide").get_child_count() > 0
 	# As far out as the sides of each gun.
-	var out: float = {GunModels.PISTOL: 0.0142, GunModels.HEAVY: 0.0172, GunModels.SHOTGUN: 0.0247}.get(gun.get_meta("number"), 0.0215)
+	var number: int = gun.get_meta("number")
+	var out: float = {GunModels.PISTOL: 0.0142, GunModels.HEAVY: 0.0172, GunModels.SHOTGUN: 0.0277, GunModels.RIFLE: 0.0247, GunModels.SMG: 0.0242, GunModels.MARKSMAN: 0.0212, GunModels.SNIPER: 0.0247}.get(number, 0.0215)
+	# It lies in the plate at the side, not across its edge or behind the bolt.
+	var middle: Vector2 = {GunModels.RIFLE: Vector2(0.021, 0.060), GunModels.SMG: Vector2(0.024, 0.040), GunModels.SHOTGUN: Vector2(0.024, 0.055), GunModels.MARKSMAN: Vector2(0.026, -0.100), GunModels.SNIPER: Vector2(0.027, -0.090)}.get(number, Vector2.ZERO)
+	var height := 1.0 if pistol else 0.7
 	for side: float in [-1.0, 1.0]:
-		var at := Vector3(side * out, 0.03 if pistol else 0.012, 0.01 if pistol else 0.055)
+		var at := Vector3(side * out, 0.03 if pistol else middle.x, 0.01 if pistol else middle.y)
 		var size := 0.55 if pistol else 1.0
-		_part(cell, _box(0.002, 0.022 * size, 0.064 * size), _gun_material("dark", colors, clip_scale), at)
+		_part(cell, _box(0.002, 0.022 * size * height, 0.064 * size), _gun_material("dark", colors, clip_scale), at)
 		for i in 4:
-			_part(cell, _box(0.006, 0.012 * size, 0.010 * size), glow, at + Vector3(0, 0, (i - 1.5) * 0.0145 * size)).rotation.x = 0.35
+			_part(cell, _box(0.006, 0.012 * size * height, 0.010 * size), glow, at + Vector3(0, 0, (i - 1.5) * 0.0145 * size)).rotation.x = 0.35
 
 
 static func _gun_material(color: String, colors: Dictionary, clip_scale: float) -> ShaderMaterial:

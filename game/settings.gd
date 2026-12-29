@@ -137,8 +137,18 @@ var values := DEFAULTS.duplicate()
 var binds := {}
 var pad_binds := PAD.duplicate()
 
+## What is printed on the keys, see code_name.
+var labels := {}
+## Whether Shift and Alt are up, as far as the last input tells.
+var plain := false
+## The keyboard may be another one since the window was last in front.
+var stale := false
+var read_label := func(code: int) -> int: return DisplayServer.keyboard_get_label_from_physical(code)
+
 
 func _ready() -> void:
+	get_window().window_input.connect(_watch_modifiers)
+	get_window().focus_entered.connect(func() -> void: stale = true)
 	var file := ConfigFile.new()
 	var loaded := file.load(PATH) == OK
 	for key: String in DEFAULTS:
@@ -342,9 +352,29 @@ func pad_name(code: int) -> String:
 	return "" if code < 0 else names.get(code, "Button %d" % code)
 
 
+func _watch_modifiers(event: InputEvent) -> void:
+	if not event is InputEventWithModifiers:
+		return
+	# Pressing Shift itself still counts as without.
+	var starts: bool = event is InputEventKey and event.pressed and event.keycode in [KEY_SHIFT, KEY_ALT]
+	plain = not (event.shift_pressed or event.alt_pressed or starts)
+	if plain and stale:
+		labels.clear()
+		stale = false
+
+
+## Keys are named by what is printed on them, whatever the layout. On Wayland, Godot
+## says what a key would type right now, so 1 becomes ! while Shift is held. That's
+## why the answer is kept from a moment without Shift.
 func code_name(code: int) -> String:
+	if code >= KEY_SPECIAL:
+		return OS.get_keycode_string(code)
 	if code >= 0:
-		return OS.get_keycode_string(DisplayServer.keyboard_get_label_from_physical(code) if code < KEY_SPECIAL else code)
+		if code not in labels:
+			if not plain:
+				return OS.get_keycode_string(code)
+			labels[code] = OS.get_keycode_string(read_label.call(code))
+		return labels[code]
 	return {
 		MOUSE_BUTTON_LEFT: "Left mouse",
 		MOUSE_BUTTON_RIGHT: "Right mouse",

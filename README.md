@@ -233,6 +233,9 @@ RX 5700 XT:
   can't be returned for points.
 - The dead drop everything but the small pistol and their grenades, with the
   bullets that were left. You can swap your gun for one you look at.
+  Bullets knock guns on the ground away, and blasts throw them several meters,
+  so you can keep one from the enemy or get it out of a dangerous spot. The bomb
+  stays where it is.
   Whatever is on the ground when a round ends is gone. Under Settings → Game
   you can turn off picking guns up by touch, and switching to them.
 - Once you are dead, the lower right corner lists the damage you did to each

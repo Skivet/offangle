@@ -5,7 +5,7 @@ use crate::game::{DRAW_SECONDS, Fighter, Game, Slot};
 use crate::grenade::{HULL, glide};
 use crate::gun::Gun;
 use crate::movement::State;
-use crate::portal::Space;
+use crate::portal::{Leg, Space};
 use crate::rifle::{Aim, Weapon};
 use crate::rounds::Phase;
 use crate::shop::Item;
@@ -23,6 +23,17 @@ const TOUCH: f32 = 40.0;
 const ARM: f32 = 110.0;
 /// How far you may look past it, in degrees.
 const LOOK: f32 = 22.0;
+
+/// A bullet this close to the middle of a gun hits it.
+const SIZE: f32 = 10.0;
+/// How fast a bullet knocks a gun away, per point of its damage, and at most.
+const BULLET_PUSH: f32 = 2.2;
+const MOST_PUSH: f32 = 200.0;
+/// How fast a blast right next to a gun throws it, and how far blasts reach.
+const BLAST_PUSH: f32 = 280.0;
+const BLAST_REACH: f32 = 260.0;
+/// However many hits it takes, nothing gets faster than this.
+const FASTEST: f32 = 420.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Thing {
@@ -65,6 +76,17 @@ impl Loose {
     pub(crate) fn advance(&mut self, space: Space, now: f64, dt: f32) {
         let left = dt.min((now - self.at) as f32);
         self.resting = self.resting || fall(space, &mut self.pos, &mut self.vel, left);
+    }
+
+    /// Knocks it that way, and always a little up, or the ground would stop it.
+    fn push(&mut self, way: Vec3, speed: f32, at: f64) {
+        let flat = way.with_y(0.0).normalize_or_zero();
+        // What lay still has no speed left that counts.
+        let before = if self.resting { Vec3::ZERO } else { self.vel };
+        let up = (way.y * speed).max(speed * 0.6);
+        self.vel = (before + flat * speed + Vec3::Y * up).clamp_length_max(FASTEST);
+        self.at = at;
+        self.resting = false;
     }
 }
 
@@ -234,6 +256,38 @@ impl Game {
             let vel = fighter.body.vel * 0.5 + way.dir() * 60.0 + Vec3::Y * 60.0;
             let from = fighter.body.pos + Vec3::Y * 36.0;
             self.put_down(thing, who, time, from, vel);
+        }
+    }
+
+    /// Bullets knock away the guns in their way, and fly on.
+    pub(crate) fn shoot_loose(&mut self, legs: &[Leg], damage: f32, at: f64) {
+        for loose in &mut self.loose {
+            let hit = legs.iter().find(|leg| {
+                let way = leg.to - leg.from;
+                let share = (loose.pos - leg.from).dot(way) / way.length_squared().max(1e-6);
+                let nearest = leg.from + way * share.clamp(0.0, 1.0);
+                nearest.distance(loose.pos) < SIZE
+            });
+            if let Some(leg) = hit {
+                let way = (leg.to - leg.from).normalize_or_zero();
+                loose.push(way, (damage * BULLET_PUSH).min(MOST_PUSH), at);
+            }
+        }
+    }
+
+    /// A blast throws guns away from it, also through portals.
+    pub(crate) fn blast_loose(&mut self, world: &World, blast: Vec3) {
+        for i in 0..self.loose.len() {
+            let pos = self.loose[i].pos + Vec3::Y * 4.0;
+            let Some(image) = self.space(world).sight(pos, blast) else {
+                continue;
+            };
+            let near = 1.0 - image.distance(pos) / BLAST_REACH;
+            if near > 0.0 {
+                let way = (pos - image).normalize_or(Vec3::Y);
+                let time = self.time;
+                self.loose[i].push(way, BLAST_PUSH * near.sqrt(), time);
+            }
         }
     }
 

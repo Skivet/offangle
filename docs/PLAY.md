@@ -146,7 +146,8 @@ survive, you keep your things. Some servers let you pick guns for free instead.
 | Tab | Scoreboard |
 
 You pick up guns by walking over them. If you'd rather not, turn that off under
-*Settings → Game*.
+*Settings → Game*. Guns on the ground move when you shoot them, and blasts throw
+them several meters.
 
 You can change every key under *Settings*. Controllers work too, but there's no
 aim assist yet. The [README](../README.md#play) has the full list.

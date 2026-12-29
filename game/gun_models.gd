@@ -225,7 +225,7 @@ static func _pistol(b: Builder, m: Builder, s: Builder) -> float:
 	b.pair("dark", [0.050, -0.045, 0.040, -0.056, 0.046, -0.082, 0.064, -0.070], 0.0172, 0.002, 0.0)
 	b.box("accent", Vector3(0.0285, 0.003, 0.010), Vector3(0, -0.004, 0.040))
 	for i in 3:
-		b.box("steel", Vector3(0.0275, 0.004, 0.006), Vector3(0, -0.0165, -0.052 - i * 0.014))
+		b.box("steel", Vector3(0.0275, 0.004, 0.006), Vector3(0, -0.0188, -0.052 - i * 0.014))
 	_trigger(b, 0.01, -0.014)
 	b.box("dark", Vector3(0.020, 0.002, 0.036), Vector3(0, -0.1236, 0.066))
 	m.side("dark", [0.059, -0.034, 0.030, -0.036, 0.047, -0.124, 0.082, -0.121], 0.018, 0.003)
@@ -240,8 +240,8 @@ static func _pistol(b: Builder, m: Builder, s: Builder) -> float:
 	s.tube("dark", 0.0070, -0.110, -0.131, 0.030)
 	for i in 5:
 		var z := 0.072 - i * 0.008
-		s.pair("dark", [z, 0.018, z - 0.008, 0.041, z - 0.0115, 0.041, z - 0.0035, 0.018], 0.0140, 0.0015, 0.0)
-	s.box("dark", Vector3(0.003, 0.012, 0.034), Vector3(0.0135, 0.038, 0.000))
+		s.pair("dark", [z, 0.018, z - 0.008, 0.041, z - 0.0115, 0.041, z - 0.0035, 0.018], 0.0144, 0.0015, 0.0)
+	s.box("dark", Vector3(0.003, 0.006, 0.034), Vector3(0.0135, 0.040, 0.000))
 	for side in [-1.0, 1.0]:
 		s.box("dark", Vector3(0.005, SIGHT - 0.046, 0.008), Vector3(side * 0.0065, (SIGHT + 0.046) / 2.0, 0.062))
 	s.box("accent", Vector3(0.0035, SIGHT - 0.046, 0.006), Vector3(0, (SIGHT + 0.046) / 2.0, -0.105))
@@ -257,7 +257,7 @@ static func _heavy(b: Builder, m: Builder, s: Builder) -> float:
 		b.pair("dark", [0.058 + i * 0.006, -0.046 - i * 0.018, 0.034 + i * 0.006, -0.050 - i * 0.018, 0.035 + i * 0.006, -0.055 - i * 0.018, 0.059 + i * 0.006, -0.051 - i * 0.018], 0.0192, 0.001, 0.0)
 	b.box("accent", Vector3(0.0335, 0.003, 0.012), Vector3(0, -0.004, 0.040))
 	# The block in front, cut open on a slant like everything else.
-	b.side("sand", [-0.112, -0.018, -0.122, 0.010, -0.176, 0.010, -0.176, -0.004, -0.158, -0.018], 0.036, 0.004)
+	b.side("sand", [-0.112, -0.0215, -0.122, 0.010, -0.178, 0.010, -0.178, -0.006, -0.160, -0.0215], 0.036, 0.004)
 	_trigger(b, 0.01, -0.016)
 	b.box("dark", Vector3(0.022, 0.002, 0.038), Vector3(0, -0.1290, 0.068))
 	m.side("dark", [0.059, -0.034, 0.030, -0.036, 0.047, -0.128, 0.084, -0.125], 0.021, 0.003)
@@ -275,8 +275,8 @@ static func _heavy(b: Builder, m: Builder, s: Builder) -> float:
 	s.pair("inlay", [-0.052, 0.029, -0.058, 0.037, -0.084, 0.037, -0.090, 0.029], 0.0125, 0.002, 0.0)
 	for i in 4:
 		var z := 0.076 - i * 0.011
-		s.pair("dark", [z, 0.018, z - 0.009, 0.045, z - 0.0145, 0.045, z - 0.0055, 0.018], 0.0170, 0.0015, 0.0)
-	s.box("dark", Vector3(0.003, 0.014, 0.040), Vector3(0.0165, 0.041, -0.004))
+		s.pair("dark", [z, 0.018, z - 0.009, 0.045, z - 0.0145, 0.045, z - 0.0055, 0.018], 0.0174, 0.0015, 0.0)
+	s.box("dark", Vector3(0.003, 0.008, 0.040), Vector3(0.0165, 0.0413, -0.004))
 	for side in [-1.0, 1.0]:
 		s.box("dark", Vector3(0.005, SIGHT - 0.050, 0.009), Vector3(side * 0.0070, (SIGHT + 0.050) / 2.0, 0.064))
 	s.box("accent", Vector3(0.0038, SIGHT - 0.050, 0.007), Vector3(0, (SIGHT + 0.050) / 2.0, -0.158))
@@ -504,12 +504,11 @@ class Builder:
 		if Geometry2D.is_polygon_clockwise(points):
 			points.reverse()
 		var count := points.size()
-		var inner := PackedVector2Array()
-		for i in count:
-			var back := (points[i] - points[(i + count - 1) % count]).normalized()
-			var ahead := (points[(i + 1) % count] - points[i]).normalized()
-			var inwards := Vector2(-back.y - ahead.y, back.x + ahead.x).normalized()
-			inner.append(points[i] + inwards * bevel / maxf(inwards.dot(Vector2(-ahead.y, ahead.x)), 0.4))
+		var inner := _inset(points, bevel)
+		# Too much off a short edge would turn the face inside out.
+		while not _same_turns(points, inner):
+			bevel *= 0.8
+			inner = _inset(points, bevel)
 		var tool := _tool(color)
 		var spot := func(p: Vector2, side_x: float) -> Vector3: return Vector3(x + side_x, p.y, p.x)
 		var half := width / 2.0
@@ -530,6 +529,25 @@ class Builder:
 					var slanted := away + Vector3(sign, 0, 0)
 					_facing(tool, spot.call(points[i], rim * sign), spot.call(points[j], rim * sign), spot.call(inner[j], half * sign), slanted)
 					_facing(tool, spot.call(points[i], rim * sign), spot.call(inner[j], half * sign), spot.call(inner[i], half * sign), slanted)
+
+	## The outline, this much further in.
+	func _inset(points: PackedVector2Array, bevel: float) -> PackedVector2Array:
+		var count := points.size()
+		var inner := PackedVector2Array()
+		for i in count:
+			var back := (points[i] - points[(i + count - 1) % count]).normalized()
+			var ahead := (points[(i + 1) % count] - points[i]).normalized()
+			var inwards := Vector2(-back.y - ahead.y, back.x + ahead.x).normalized()
+			inner.append(points[i] + inwards * bevel / maxf(inwards.dot(Vector2(-ahead.y, ahead.x)), 0.4))
+		return inner
+
+	## Whether every edge still runs the same way.
+	func _same_turns(points: PackedVector2Array, inner: PackedVector2Array) -> bool:
+		for i in points.size():
+			var j := (i + 1) % points.size()
+			if (points[j] - points[i]).dot(inner[j] - inner[i]) <= 0.0:
+				return false
+		return true
 
 	## The same plate on both sides of the gun, `out` from its middle.
 	func pair(color: String, outline: Array, out: float, thick: float, bevel: float) -> void:

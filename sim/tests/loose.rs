@@ -1,6 +1,7 @@
 //! Dropping guns, giving them away and picking them up.
 
 use sim::game::{Act, Input, Press, Slot, Trigger, step};
+use sim::grenade::{Grenade, Kind};
 use sim::gun::Gun;
 use sim::loose::{Loose, Thing};
 use sim::rifle::{Aim, Weapon};
@@ -338,5 +339,96 @@ fn picking_up_and_switching_to_guns_can_be_turned_off() {
             assert_eq!(scene.main(0), Some(Gun::Rifle));
             assert_eq!(scene.game.fighters[0].slot, Slot::Main);
         }
+    }
+}
+
+/// A rifle that lies `ahead` of fighter 0 on open ground, everyone else far off.
+fn with_a_rifle(ahead: Vec3) -> (Scene, Vec3) {
+    let mut scene = Scene::new(true);
+    scene.until(Phase::Live);
+    let feet = Vec3::new(0.0, 1.0, 900.0);
+    scene.game.fighters[0].body = State::at(feet);
+    let spot = feet + ahead;
+    assert!(
+        scene
+            .level
+            .world
+            .is_clear(feet + Vec3::Y * 40.0, spot + Vec3::Y * 4.0)
+    );
+    scene.game.loose.push(Loose {
+        id: 1,
+        thing: Thing::Gun(Gun::Rifle, 12),
+        by: 2,
+        at: scene.game.time,
+        pos: spot,
+        vel: Vec3::ZERO,
+        resting: false,
+    });
+    scene.wait(1.0);
+    let lies = scene.only();
+    assert!(lies.resting);
+    (scene, lies.pos)
+}
+
+fn flat(way: Vec3) -> Vec3 {
+    way.with_y(0.0)
+}
+
+#[test]
+fn a_bullet_knocks_a_gun_away() {
+    let (mut scene, spot) = with_a_rifle(Vec3::new(0.0, 8.0, -200.0));
+    let aim = scene.towards(0, spot);
+    // Next to it, nothing happens.
+    for (aside, moves) in [(4.0f32, false), (0.0, true)] {
+        let mut inputs = vec![Input::default(); 4];
+        let aim = Aim {
+            yaw: aim.yaw + aside.to_radians(),
+            ..aim
+        };
+        inputs[0].trigger = Some(Trigger {
+            from: 0.0,
+            until: f32::INFINITY,
+            click_aim: Some(aim),
+        });
+        let shots = scene.game.fighters[0].shots_fired;
+        scene.tick(&inputs);
+        assert_eq!(scene.game.fighters[0].shots_fired, shots + 1);
+        assert_eq!(scene.only().resting, !moves);
+        scene.wait(3.0);
+        let now = scene.only();
+        assert!(now.resting && now.thing == Thing::Gun(Gun::Rifle, 12));
+        let way = flat(now.pos - spot);
+        println!("aside {aside}: moved {:.0}", way.length());
+        if moves {
+            assert!(way.z < -15.0 && way.length() < 150.0, "{way}");
+        } else {
+            assert_eq!(now.pos, spot);
+        }
+    }
+}
+
+#[test]
+fn a_blast_throws_guns_away_from_it() {
+    let mut before = f32::INFINITY;
+    for away in [20.0, 120.0, 220.0, 320.0] {
+        let (mut scene, spot) = with_a_rifle(Vec3::new(0.0, 8.0, -200.0));
+        scene.game.flying.push(Grenade {
+            kind: Kind::Blast,
+            owner: 2,
+            id: 9,
+            pos: spot + Vec3::Z * away,
+            vel: Vec3::ZERO,
+            age: 60.0,
+            resting: true,
+            stuck: None,
+        });
+        scene.wait(4.0);
+        let now = scene.only();
+        let way = flat(now.pos - spot);
+        println!("blast at {away}: moved {:.0}", way.length());
+        assert!(now.resting && way.length() <= before);
+        assert_eq!(way.length() > 40.0, away < 260.0);
+        assert!(away >= 260.0 || way.z < 0.0, "{way}");
+        before = way.length();
     }
 }

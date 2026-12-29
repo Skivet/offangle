@@ -8,6 +8,8 @@ const Chat := preload("res://chat.gd")
 const STRIP := [0, 7, 6, 1, 2, 3, 4, 5, 8]
 ## Shown above the weapons while you carry it.
 const BOMB := -1
+## For this many milliseconds after the round starts, the bomb stands out.
+const BOMB_LOUD := 8000
 const STRIP_NAMES := ["", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol", "Sensor"]
 const GUN_NAMES := ["Rifle", "SMG", "Marksman rifle", "Pistol", "Heavy pistol", "Shotgun", "Heavy sniper"]
 
@@ -98,7 +100,7 @@ func _ready() -> void:
 	_place(reload_bar, Control.PRESET_BOTTOM_RIGHT, Vector2(-186, -42), Vector2(150, 6))
 	strip.alignment = BoxContainer.ALIGNMENT_END
 	strip.add_theme_constant_override("separation", 3)
-	_place(strip, Control.PRESET_BOTTOM_RIGHT, Vector2(-336, -540), Vector2(300, 400))
+	_place(strip, Control.PRESET_BOTTOM_RIGHT, Vector2(-636, -540), Vector2(600, 400))
 	_add_to_strip(BOMB)
 	strip_rows[BOMB].back.hide()
 	for slot: int in STRIP:
@@ -510,24 +512,31 @@ func _show_slots() -> void:
 	health_bar.visible = playing
 
 
-## The bomb, if you carry it. Its name only shows for a moment.
+## The bomb, if you carry it. Before the round starts, for its first seconds, and
+## when you pick it up, nobody can miss it. Then it is one line among the others.
 func _show_bomb() -> void:
 	var row: Dictionary = strip_rows[BOMB]
 	var now := player.get_round()
 	var yours: bool = not now.is_empty() and now.bomb == "carried" and now.bomb_carrier == 0
-	if yours and not row.back.visible:
+	if yours and (not row.back.visible or now.phase == "freeze"):
 		bomb_since = Time.get_ticks_msec()
 	row.back.visible = yours
 	if not yours:
 		return
-	if row.held == null:
-		row.held = false
-		row.name.text = "Bomb"
-		row.name.modulate = GOLD
-		var style := box(Color(INK, 0.38), 4, 6)
+	var loud := Time.get_ticks_msec() - bomb_since < BOMB_LOUD
+	if row.held != loud:
+		row.held = loud
+		row.name.text = "You have the bomb"
+		row.name.visible = loud
+		row.name.modulate = INK
+		for color: String in ["font_shadow_color", "font_outline_color"]:
+			row.name.add_theme_color_override(color, Color.TRANSPARENT)
+		row.name.add_theme_font_size_override("font_size", 22)
+		row.picture.self_modulate = INK if loud else GOLD
+		row.key.modulate = INK if loud else Color.WHITE
+		var style := box(GOLD if loud else Color(INK, 0.38), 8 if loud else 4, 6)
 		style.content_margin_left = 14
 		row.back.add_theme_stylebox_override("panel", style)
-	row.name.visible = Time.get_ticks_msec() - bomb_since < 4000
 	row.key.text = Settings.hint("drop_bomb")
 	row.key.get_parent().visible = row.key.text != ""
 

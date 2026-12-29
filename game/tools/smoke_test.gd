@@ -278,6 +278,13 @@ func _bomb() -> void:
 	# Alone in the team, you have it.
 	menu.play(player.start_rounds.bind(1, 4, false, false))
 	await _seconds(0.5)
+	var early: Dictionary = root.get_node("Main/Hud").strip_rows[-1]
+	_check("before the round, you can't miss that you have the bomb", early.back.is_visible_in_tree() and early.name.visible)
+	# In pixels of the picture, whatever the size of the interface.
+	var edge: float = (early.back.get_global_transform_with_canvas() * Vector2(early.back.size.x, 0)).x
+	var wide: int = root.get_texture().get_width()
+	_check("and it fits beside the screen's edge (%d of %d)" % [edge, wide], edge < wide - 20)
+	await _save("bomb_early")
 	while player.get_round().phase != "live":
 		await _seconds(0.1)
 	var site: Array = player.get_sites()[1]
@@ -291,8 +298,8 @@ func _bomb() -> void:
 	player.teleport(Vector3(0, 1, 900), 0.0, 0.0)
 	await _seconds(0.4)
 	_check("and nothing about it covers the view", hud.prompt.get_child_count() == 0)
-	# As if four seconds had passed: the enemy is on the way.
-	hud.bomb_since -= 4000
+	# As if the time had passed: the enemy is on the way.
+	hud.bomb_since -= hud.BOMB_LOUD
 	await _seconds(0.1)
 	_check("its name goes away", row.back.visible and not row.name.visible)
 	await _save("bomb_listed")
@@ -557,7 +564,39 @@ func _quality_levels() -> void:
 	settings.use_quality(2)
 
 
+## Labels stay as printed while Shift is held, on a keyboard that answers with what
+## a key types right now.
+func _key_labels() -> void:
+	var settings := root.get_node("Settings")
+	var real: Callable = settings.read_label
+	var held := [false]
+	settings.read_label = func(code: int) -> int:
+		return {KEY_1: KEY_EXCLAM, KEY_2: KEY_AT}.get(code, code) if held[0] else {KEY_Q: KEY_A}.get(code, code)
+	settings.labels.clear()
+	_shift(false)
+	await _frames(2)
+	_check("labels follow the keyboard", settings.code_name(KEY_1) == "1" and settings.code_name(KEY_Q) == "A")
+	held[0] = true
+	_shift(true)
+	await _frames(2)
+	_check("Shift changes no label", settings.code_name(KEY_1) == "1" and settings.code_name(KEY_Q) == "A")
+	_check("nor one shown for the first time", settings.code_name(KEY_2) == "2")
+	held[0] = false
+	_shift(false)
+	await _frames(2)
+	_check("nor afterwards", settings.code_name(KEY_1) == "1" and settings.code_name(KEY_2) == "2")
+	settings.read_label = real
+	settings.labels.clear()
+
+
+func _shift(down: bool) -> void:
+	var event := InputEventMouseMotion.new()
+	event.shift_pressed = down
+	Input.parse_input_event(event)
+
+
 func _menus() -> void:
+	await _key_labels()
 	_check("opens in the menu, paused", player.paused and menu.root.visible)
 	await _save("menu")
 	menu._show_deathmatch()
@@ -1534,9 +1573,11 @@ func _join() -> void:
 	menu._join(address, OS.get_environment("OFFANGLE_PASSWORD"))
 	await _online_starts()
 	await _seconds(2.0)
-	# Nobody can move while the teams still shop.
-	for i in 200:
-		if player.get_round().get("phase", "live") == "live":
+	# Nobody can move while the teams still shop, and who comes in the middle of a
+	# round watches until the next one.
+	print("joined: phase %s, alive %s" % [player.get_round().get("phase", ""), player.get_fighters()[0].alive])
+	for i in 1500:
+		if player.get_round().get("phase", "live") == "live" and player.get_fighters()[0].alive:
 			break
 		await _seconds(0.1)
 	_tap(KEY_2)
