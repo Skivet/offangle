@@ -1,13 +1,12 @@
-Early test version. Everyone, including the server, needs this same version: 0.4.2 can't join 0.4.3 servers.
+Early test version. Everyone, including the server, needs this same version: 0.4.3 can't join 0.4.4 servers.
 
 ## What's new
 
-- **Take the bomb in your hands**: press 0, or scroll up once from your main gun. Hold the left button to aim and let go to throw it, or use the right button for a short throw. Holding G still throws it without switching.
-- **Planting has a pin**: first the code, then you pull the pin and the light starts to blink. Everyone who sees you sees that too. The bomb has keys and a strip of light now.
+- **A new map to try: Cistern.** Site B is at the bottom of a drained pool, and an underground hall below the plaza leads to both sites. Green areas on the map at the top left lie below the street. It's a draft and only for matches against bots: *Bomb rounds → Map*. Tell us what you think of it.
 
 ## Fixed
 
-- Bots on your team follow when you push the other site, even if you don't call for it. A call with Z or X still counts for more.
+- **Controllers work in a round on Windows and Mac.** Shooting, jumping, reloading, changing weapons and every other button that you only tap did nothing there.
 
 ## Install
 
