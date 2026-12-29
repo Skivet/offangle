@@ -7,7 +7,7 @@ const Chat := preload("res://chat.gd")
 ## In the order of the number keys.
 const STRIP := [0, 7, 6, 1, 2, 3, 4, 5, 8]
 ## Shown above the weapons while you carry it.
-const BOMB := -1
+const BOMB := Hands.BOMB
 ## For this many milliseconds after the round starts, the bomb stands out.
 const BOMB_LOUD := 8000
 const STRIP_NAMES := ["", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol", "Sensor"]
@@ -456,7 +456,7 @@ func _add_to_strip(slot: int) -> void:
 	back.add_child(row)
 	var name := label(17, Color.WHITE, STRONG)
 	row.add_child(name)
-	var picture := icon("bomb" if slot == BOMB else SLOT_ICONS[slot], 27)
+	var picture := icon(SLOT_ICONS[slot], 27)
 	row.add_child(picture)
 	var count := label(17, Color.WHITE, STRONG)
 	count.custom_minimum_size.x = 24
@@ -513,7 +513,8 @@ func _show_slots() -> void:
 
 
 ## The bomb, if you carry it. Before the round starts, for its first seconds, and
-## when you pick it up, nobody can miss it. Then it is one line among the others.
+## when you pick it up, nobody can miss it. Then, or once it is in your hands, it
+## is one line among the others.
 func _show_bomb() -> void:
 	var row: Dictionary = strip_rows[BOMB]
 	var now := player.get_round()
@@ -523,21 +524,27 @@ func _show_bomb() -> void:
 	row.back.visible = yours
 	if not yours:
 		return
-	var loud := Time.get_ticks_msec() - bomb_since < BOMB_LOUD
-	if row.held != loud:
-		row.held = loud
-		row.name.text = "You have the bomb"
-		row.name.visible = loud
-		row.name.modulate = INK
+	var in_hand := player.get_slot() == BOMB
+	var loud := not in_hand and Time.get_ticks_msec() - bomb_since < BOMB_LOUD
+	var look := "loud" if loud else "held" if in_hand else "idle"
+	if row.held != look:
+		row.held = look
+		row.name.text = "Bomb" if in_hand else "You have the bomb"
+		row.name.visible = loud or in_hand
+		row.name.modulate = INK if loud else Color.WHITE
 		for color: String in ["font_shadow_color", "font_outline_color"]:
 			row.name.add_theme_color_override(color, Color.TRANSPARENT)
-		row.name.add_theme_font_size_override("font_size", 22)
+		row.name.add_theme_font_size_override("font_size", 22 if loud else 17)
 		row.picture.self_modulate = INK if loud else GOLD
 		row.key.modulate = INK if loud else Color.WHITE
-		var style := box(GOLD if loud else Color(INK, 0.38), 8 if loud else 4, 6)
+		var style := box(GOLD if loud else Color(INK, 0.74 if in_hand else 0.38), 8 if loud else 4, 6)
 		style.content_margin_left = 14
+		style.border_width_right = 3 if in_hand else 0
+		style.border_color = ACCENT
 		row.back.add_theme_stylebox_override("panel", style)
-	row.key.text = Settings.hint("drop_bomb")
+	# A controller has no button for it, but one that throws it.
+	var key := Settings.hint("slot_%d" % (BOMB + 1))
+	row.key.text = key if key else Settings.hint("drop_bomb")
 	row.key.get_parent().visible = row.key.text != ""
 
 

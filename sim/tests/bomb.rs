@@ -136,6 +136,88 @@ fn a_teammate_catches_it_and_the_gun_stays_in_hand() {
 }
 
 #[test]
+fn in_hand_it_is_thrown_like_a_grenade() {
+    let ahead = |scene: &Scene| Aim::towards(scene.free_way());
+    let throw = |strength: f32| {
+        let mut scene = Scene::new(Map::Depot);
+        let from = scene.plant();
+        scene.put(0, from);
+        let aim = ahead(&scene);
+        scene.act(Act::Switch(Slot::Bomb), aim);
+        assert_eq!(scene.game.fighters[0].slot, Slot::Bomb);
+        // It has to be up first.
+        scene.act(Act::Throw(strength), aim);
+        assert_eq!(scene.bomb(), Bomb::Carried(0));
+        scene.wait(0.4);
+        scene.act(Act::Throw(strength), aim);
+        assert!(matches!(scene.bomb(), Bomb::Dropped { by: 0, .. }));
+        assert_eq!(scene.game.fighters[0].slot, Slot::Main);
+        scene.wait(3.0);
+        (scene.pos() - from).with_y(0.0).length()
+    };
+    let far = [0.25, 0.6, 1.0].map(throw);
+    println!("LAB soft, medium and full: {far:?}");
+    assert!(far[0] + 30.0 < far[1] && far[1] + 30.0 < far[2], "{far:?}");
+}
+
+#[test]
+fn only_whoever_carries_it_has_it_in_hand() {
+    let ahead = Aim::default();
+    let mut scene = Scene::new(Map::Depot);
+    scene.set(Bomb::Carried(1));
+    scene.act(Act::Switch(Slot::Bomb), ahead);
+    assert_eq!(scene.game.fighters[0].slot, Slot::Main);
+
+    // Planted, it leaves the hand.
+    scene.set(Bomb::Carried(0));
+    scene.put(0, scene.plant());
+    scene.act(Act::Switch(Slot::Bomb), ahead);
+    let mut inputs = vec![Input::default(); 4];
+    inputs[0].using = true;
+    for _ in 0..(3.1 / TICK) as usize {
+        scene.tick(&inputs);
+    }
+    assert!(matches!(scene.bomb(), Bomb::Planted { .. }));
+    assert_eq!(scene.game.fighters[0].slot, Slot::Main);
+
+    // And so it does when its carrier dies.
+    let mut scene = Scene::new(Map::Depot);
+    scene.put(0, scene.plant());
+    scene.act(Act::Switch(Slot::Bomb), ahead);
+    scene.game.fighters[0].health = 0.0;
+    scene.wait(0.1);
+    assert!(matches!(scene.bomb(), Bomb::Dropped { .. }));
+    assert_eq!(scene.game.fighters[0].slot, Slot::Main);
+}
+
+#[test]
+fn scrolling_reaches_it_and_letting_go_of_the_button_throws_it() {
+    let mut client = Client::bomb_rounds(1, 4, false, 1, false);
+    while client.game.rounds.as_ref().unwrap().phase != Phase::Live {
+        client.advance(TICK, Keys::default());
+    }
+    let wait = |client: &mut Client, seconds: f32| {
+        for _ in 0..(seconds / 0.004) as usize {
+            client.advance(0.004, Keys::default());
+        }
+    };
+    client.cycle(false);
+    wait(&mut client, 0.4);
+    assert_eq!(client.game.fighters[YOU].slot, Slot::Bomb);
+    client.press_trigger();
+    wait(&mut client, 0.1);
+    assert!(client.is_pin_pulled() && client.game.carries_bomb(YOU));
+    client.release_trigger();
+    wait(&mut client, 0.05);
+    assert!(!client.game.carries_bomb(YOU));
+    assert_eq!(client.game.fighters[YOU].slot, Slot::Main);
+    // Without it, scrolling goes past.
+    client.cycle(false);
+    wait(&mut client, 0.05);
+    assert_ne!(client.game.fighters[YOU].slot, Slot::Bomb);
+}
+
+#[test]
 fn it_falls_when_let_go_in_the_air() {
     for dies in [false, true] {
         let mut scene = Scene::new(Map::Depot);

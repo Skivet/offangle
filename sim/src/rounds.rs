@@ -202,6 +202,7 @@ impl Game {
                     // It falls where they died, even out of a jump.
                     let vel = fighter.body.vel * 0.5;
                     rounds.bomb = Bomb::let_go(who, pos, pos + Vec3::Y * 30.0, vel, time);
+                    self.fighters[who].let_go_of_bomb();
                 } else if fighter.work >= PLANT_SECONDS
                     && let Some(site) = objective.sites.iter().position(|s| s.contains(pos))
                 {
@@ -210,6 +211,7 @@ impl Game {
                         site,
                         at: time,
                     };
+                    self.fighters[who].let_go_of_bomb();
                     self.fighters[who].earn(shop::PLANT);
                 }
             }

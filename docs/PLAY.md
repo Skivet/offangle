@@ -138,9 +138,10 @@ survive, you keep your things. Some servers let you pick guns for free instead.
 | R | Reload |
 | 1 to 4 | Main gun, pistol, knife, portal gun |
 | 5 to 9 | Smoke, flash, blast, portal pair, sensor |
+| 0 | The bomb, if you carry it: hold the left button to aim, let go to throw. Right button: a short throw |
 | B | Shop |
 | E | Plant, defuse or pick up a gun |
-| G | Throw your gun to a teammate; hold it to throw the bomb |
+| G | Throw your gun to a teammate; hold it to throw the bomb at once |
 | Middle click | Mark a spot for your team |
 | U, Y | Chat with your team, with everyone |
 | Tab | Scoreboard |

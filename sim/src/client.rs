@@ -278,7 +278,7 @@ impl Client {
         match self.slot {
             Slot::PortalGun => return self.act(Act::Portal(0)),
             Slot::Knife => return self.act(Act::Swing(Cut::Slash)),
-            Slot::Grenade(_) => return self.pull_pin(0),
+            Slot::Grenade(_) | Slot::Bomb => return self.pull_pin(0),
             Slot::Main | Slot::Pistol => {}
         }
         match &mut self.trigger {
@@ -305,7 +305,7 @@ impl Client {
         match self.slot {
             Slot::PortalGun => self.act(Act::Portal(1)),
             Slot::Knife => self.act(Act::Swing(Cut::Stab)),
-            Slot::Grenade(_) => self.pull_pin(1),
+            Slot::Grenade(_) | Slot::Bomb => self.pull_pin(1),
             Slot::Main | Slot::Pistol => {}
         }
     }
@@ -334,7 +334,7 @@ impl Client {
             _ => None,
         });
         let held = pending.unwrap_or(self.slot);
-        let has = |slot: &Slot| self.game.fighters[YOU].carries(*slot);
+        let has = |slot: &Slot| self.game.carries(YOU, *slot);
         let at = Slot::ORDER.iter().position(|s| *s == held).unwrap_or(0);
         let count = Slot::ORDER.len();
         let step = if forward { 1 } else { count - 1 };
@@ -369,7 +369,7 @@ impl Client {
         };
     }
 
-    /// The grenade leaves the hand when the last button is released.
+    /// The grenade or bomb leaves the hand when the last button is released.
     fn let_go(&mut self, button: usize) {
         if self.pin[button] {
             self.pin[button] = false;

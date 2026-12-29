@@ -32,6 +32,10 @@ const AT_MAGAZINE := 0.11
 const OUT := 0.14
 const IN := 0.48
 const BOLT := 0.84
+## The slot of the bomb.
+const BOMB := 9
+## When the code is in, as a share of planting.
+const TYPED := 0.46
 
 # A hold is a wrist (where, then degrees: yaw, pitch, roll), the bend of the
 # fingers, and the turn of the forearm. For each gun, in the order of GunModels:
@@ -205,17 +209,40 @@ func hold_one(grenade: bool, at: Transform3D, view: Transform3D, let_go := 0.0) 
 	_place(1, [wrist, pose if let_go <= 0.0 else _mix(pose, OPEN, let_go), -20.0], elbow)
 
 
-## The left hand holds the bomb and the right one types on it.
-func hold_bomb(view: Transform3D, time: float) -> void:
+## Both hands hold the bomb by its sides. `moved` is where it went from its place,
+## and `let_go` how far the hands have opened.
+func carry_bomb(view: Transform3D, moved: Transform3D, let_go := 0.0) -> void:
 	held = -1
 	arms[0].show()
 	var eye := view.affine_inverse()
-	_place(0, [_at(Vector3(-0.125, -0.010, 0.085), -16.0, 6.0, 78.0), AROUND_MAGAZINE, SIDE_TWIST], eye * Vector3(-0.26, -0.44, -0.10))
+	for side in 2:
+		var hold := _beside_bomb(side)
+		_place(side, [moved * hold[0], hold[1] if let_go <= 0.0 else _mix(hold[1], OPEN, let_go), hold[2]], eye * Vector3([-0.26, 0.26][side], -0.44, -0.10))
+
+
+func _beside_bomb(side: int) -> Array:
+	var way := 1.0 if side == 0 else -1.0
+	return [_at(Vector3(-0.125 * way, -0.010, 0.085), -16.0 * way, 6.0, 78.0 * way), AROUND_MAGAZINE, SIDE_TWIST]
+
+
+## Planting: the left hand holds the bomb. The right one types on it, pulls the
+## pin by its ring at `ring`, and takes hold too. `share` goes from 0 to 1.
+func hold_bomb(view: Transform3D, time: float, share: float, ring: Vector3) -> void:
+	held = -1
+	arms[0].show()
+	var eye := view.affine_inverse()
+	var hold := _beside_bomb(0)
+	_place(0, hold, eye * Vector3(-0.26, -0.44, -0.10))
 	# One key after the other, each a little further along.
 	var key := floorf(time * 5.0)
 	var press := sin(fposmod(time * 5.0, 1.0) * PI)
-	var spot := Vector3(0.055 + 0.014 * sin(key * 2.4), 0.095 - 0.016 * press, 0.115 + 0.010 * cos(key * 1.7))
-	_place(1, [_at(spot, 14.0, -24.0, -8.0), POINTING, -10.0], eye * Vector3(0.28, -0.40, -0.02))
+	var spot := Vector3(0.062 + 0.022 * sin(key * 2.4), 0.095 - 0.016 * press, 0.120 + 0.010 * cos(key * 1.7))
+	var typing := [_at(spot, 14.0, -24.0, -8.0), POINTING, -10.0]
+	var on_ring := [_at(ring + Vector3(0.050, 0.012, 0.082), 14.0, 8.0, -84.0), ON_BOLT, SIDE_TWIST]
+	var right := _reach(typing, on_ring, smoothstep(TYPED, Objective.PULLS, share))
+	if share > Objective.PIN_GONE:
+		right = _between(on_ring, _beside_bomb(1), smoothstep(Objective.PIN_GONE, 0.95, share))
+	_place(1, right, eye * Vector3(0.28, -0.40, -0.02))
 
 
 ## The left hand pulls the pin of a grenade that was at `at`, and leaves with it.

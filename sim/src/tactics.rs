@@ -164,6 +164,10 @@ pub struct Tactics {
     pub style: Style,
     /// When the attackers go in, once decided.
     go_at: Option<f64>,
+    /// A person named the site this round, so nobody has to guess.
+    called: bool,
+    /// The other site people are pushing instead, and since when.
+    pushed: Option<(usize, f64)>,
     /// Who makes portals this round, in each team.
     makers: [Option<usize>; 2],
     /// How many portals each fighter had passed when the attack began.
@@ -185,6 +189,13 @@ pub struct Tactics {
 }
 
 const MID: usize = 2;
+/// From here on, someone much closer to one site than to the others is on the
+/// way there.
+const PUSH_DISTANCE: f32 = 1300.0;
+/// Someone this close to where the bomb can be planted has gone in.
+const INSIDE_DISTANCE: f32 = 150.0;
+/// How long a person has to push another site before the team follows.
+const PUSH_SECONDS: f64 = 1.0;
 /// A sensor this close to the middle of a site watches over it.
 const SENSOR_NEAR: f32 = 1100.0;
 /// Attackers this close to where they gather are about to come in.
@@ -224,6 +235,8 @@ impl Tactics {
             site: 0,
             style: Style::Execute,
             go_at: None,
+            called: false,
+            pushed: None,
             makers: [None; 2],
             passages: vec![0; fighters],
             jobs: vec![None; fighters],
@@ -267,18 +280,80 @@ impl Tactics {
     /// The person decides: attack this site, or defend it with everyone.
     pub fn call(&mut self, who: usize, site: usize, level: &Level, game: &Game) {
         if game.is_attacker(who) {
-            let started = game
-                .rounds
-                .as_ref()
-                .is_some_and(|r| r.phase != Phase::Freeze);
-            self.site = site;
-            self.style = if started { Style::Rush } else { Style::Execute };
-            self.go_at = None;
+            self.called = true;
             if let Some(objective) = &level.objective {
-                self.give_jobs(objective, game);
+                self.attack_site(site, objective, game);
             }
         } else {
             self.alarm = Some((site, game.time + 15.0));
+        }
+    }
+
+    fn attack_site(&mut self, site: usize, objective: &Objective, game: &Game) {
+        let started = game
+            .rounds
+            .as_ref()
+            .is_some_and(|r| r.phase != Phase::Freeze);
+        self.site = site;
+        self.style = if started { Style::Rush } else { Style::Execute };
+        self.go_at = None;
+        self.pushed = None;
+        self.give_jobs(objective, game);
+    }
+
+    /// Sends the attackers in at some time.
+    fn go(&mut self, at: f64, game: &Game) {
+        self.go_at = Some(at);
+        self.passages = game.fighters.iter().map(|f| f.body.passages).collect();
+    }
+
+    /// People show what they want by going there: the bots follow them to the
+    /// other site, and don't let them go in alone.
+    fn follow_people(&mut self, objective: &Objective, game: &Game, bomb: Bomb) {
+        let attackers = game.fighters.iter().enumerate();
+        let attackers = attackers.filter(|(i, f)| f.is_alive() && game.is_attacker(*i));
+        let (people, bots): (Vec<_>, Vec<_>) = attackers.partition(|(i, _)| self.people[*i]);
+        let is_inside = |site: usize, pos: Vec3| {
+            let site = &objective.sites[site];
+            pos.distance(pos.clamp(site.mins, site.maxs)) < INSIDE_DISTANCE
+        };
+        let is_pushing = |site: usize, pos: Vec3| {
+            let away = |i: usize| objective.sites[i].center().distance(pos);
+            let mut others = (0..objective.sites.len()).filter(|i| *i != site);
+            away(site) < PUSH_DISTANCE && others.all(|other| away(site) < away(other) * 0.7)
+        };
+
+        let planned = self.site;
+        let waiting = self.go_at.is_none_or(|t| game.time < t);
+        if waiting && people.iter().any(|(_, f)| is_inside(planned, f.body.pos)) {
+            self.go(game.time, game);
+        }
+
+        // Whoever goes along with the plan, or has called for it, settles it.
+        let agreed = people.iter().any(|(_, f)| is_pushing(planned, f.body.pos));
+        // Bots already on the site only leave it to follow the bomb.
+        let busy = bots.iter().any(|(_, f)| is_inside(planned, f.body.pos));
+        // Being seen at the wrong site first is part of a fake.
+        let faking = self.style == Style::Fake && waiting;
+        let other = (0..objective.sites.len()).find(|&site| {
+            site != planned
+                && people.iter().any(|&(i, f)| {
+                    is_pushing(site, f.body.pos)
+                        && (!busy || bomb == Bomb::Carried(i))
+                        && (!faking || is_inside(site, f.body.pos))
+                })
+        });
+        let Some(site) = other.filter(|_| !agreed && !self.called) else {
+            self.pushed = None;
+            return;
+        };
+        let since = match self.pushed {
+            Some((before, since)) if before == site => since,
+            _ => game.time,
+        };
+        self.pushed = Some((site, since));
+        if game.time - since >= PUSH_SECONDS {
+            self.attack_site(site, objective, game);
         }
     }
 
@@ -318,6 +393,9 @@ impl Tactics {
         self.look_around(level, game);
         self.believe_marks(game);
         self.raise_alarm(objective, game);
+        if rounds.phase == Phase::Live && !rounds.is_planted() {
+            self.follow_people(objective, game, rounds.bomb);
+        }
         for who in 0..game.fighters.len() {
             self.answering[who] = self.answer(who, objective, game);
         }
@@ -339,9 +417,7 @@ impl Tactics {
             if in_place || left < 45.0 {
                 // Smokes take a few seconds to land and spread.
                 let wait = if self.style == Style::Rush { 0.0 } else { 4.0 };
-                self.go_at = Some(game.time + wait);
-                let passages = game.fighters.iter().map(|f| f.body.passages);
-                self.passages = passages.collect();
+                self.go(game.time + wait, game);
             }
         }
     }
@@ -359,6 +435,8 @@ impl Tactics {
             _ => Style::Portals,
         };
         self.go_at = None;
+        self.called = false;
+        self.pushed = None;
         self.alarm = None;
         self.sightings.fill(None);
 

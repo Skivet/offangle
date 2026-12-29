@@ -25,10 +25,23 @@ const DRAW_SECONDS := 0.3
 const THROW_SECONDS := 0.2
 const AFTER_THROW := 0.25
 const GRENADE_SIZE := 0.9
-## The slot while planting, when both hands are on the bomb.
-const BOMB := -1
+## The slot of the bomb. While planting it is in your hands, too.
+const BOMB := Hands.BOMB
 const BOMB_AT := Vector3(0.0, -0.20, -0.40)
 const BOMB_SIZE := 0.62
+## Both arms back or down low before throwing it, and how each throw goes on.
+const HEAVED: Array[Vector3] = [Vector3(0.0, 0.055, 0.075), Vector3(0.40, 0.0, 0.0)]
+const LOWERED: Array[Vector3] = [Vector3(0.0, -0.055, 0.045), Vector3(-0.25, 0.0, 0.0)]
+const HEAVE := [
+	[0.0, HEAVED[0], HEAVED[1]],
+	[0.42, Vector3(0.0, 0.06, -0.20), Vector3(-0.45, 0.0, 0.0)],
+	[1.0, Vector3(0.0, -0.34, -0.10), Vector3(-0.80, 0.0, 0.0)],
+]
+const TOSS := [
+	[0.0, LOWERED[0], LOWERED[1]],
+	[0.45, Vector3(0.0, 0.03, -0.18), Vector3(0.35, 0.0, 0.0)],
+	[1.0, Vector3(0.0, -0.36, -0.08), Vector3(0.10, 0.0, 0.0)],
+]
 ## Moves of the hand, as [time from 0 to 1, position, rotation].
 const SLASH := [
 	[0.0, Vector3.ZERO, Vector3.ZERO],
@@ -88,6 +101,11 @@ var slide := 0.0
 var slide_sound := AudioStreamPlayer.new()
 var grenades: Array[Node3D] = []
 var bomb: Node3D
+## Its light, and whether the pin is out.
+var lamp := Style.toon(Color(0.95, 0.16, 0.08), Color.BLACK)
+var armed := false
+## Planting brings it closer to the eye.
+var lifted := 0.0
 var typed := 0.0
 var slot := 0
 var raise := 1.0
@@ -153,9 +171,8 @@ func _ready() -> void:
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(grenade)
 		grenades.append(grenade)
-	bomb = preload("res://objective.gd").model(Style.toon(Color(0.95, 0.16, 0.08), Color.BLACK))
-	# Tilted, so that you see the top.
-	bomb.transform = Transform3D(Basis.from_euler(Vector3(0.55, 0.0, 0.0)).scaled(Vector3.ONE * BOMB_SIZE), Vector3.ZERO)
+	bomb = Objective.model(lamp)
+	bomb.transform = _bomb_rest()
 	for part: MeshInstance3D in bomb.find_children("*", "MeshInstance3D", true, false):
 		part.material_override.set_shader_parameter("clip_scale", CLIP_SCALE)
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -241,7 +258,7 @@ func _process(delta: float) -> void:
 	sprint = move_toward(sprint, 1.0 if player.is_sprinting() and slot != 6 else 0.0, delta / 0.15)
 	var carry := smoothstep(0.0, 1.0, sprint) * hip
 	var eye := Vector3(0, -(GunModels.SCOPE_SIGHT if GunModels.has_scope(gun) else GunModels.SIGHT), SIGHTS_AT[gun])
-	position = (HELD[gun] if slot in [0, 7] else BOMB_AT if slot == BOMB else REST).lerp(eye, sights) + bob * (1.0 - 0.85 * sights)
+	position = (HELD[gun] if slot in [0, 7] else BOMB_AT + Vector3(0, -0.035 * (1.0 - lifted), 0) if slot == BOMB or throwing > 0.0 and thrown == BOMB else REST).lerp(eye, sights) + bob * (1.0 - 0.85 * sights)
 	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.22 - carry * 0.04 + dip * (1.0 - 0.85 * sights), kick * 0.055)
 	position += Hands.GUNS[gun].moved * work + Vector3(0, 0.010 * pushed, 0.014 * pulled)
 	# With the sights up the view shows all recoil already, so they stay put.
@@ -271,12 +288,14 @@ func _process(delta: float) -> void:
 	swing = maxf(swing - delta / swing_seconds, 0.0) if swing > 0.0 else 0.0
 	knife.transform = _along(moves, 1.0 - swing) if swing > 0.0 else Transform3D()
 
-	if throwing > 0.0:
+	if throwing > 0.0 and thrown == BOMB:
+		var share := 1.0 - throwing / THROW_SECONDS
+		hands.carry_bomb(transform, _along(TOSS if low else HEAVE, share), smoothstep(0.15, 0.4, share))
+	elif throwing > 0.0:
 		var share := 1.0 - throwing / THROW_SECONDS
 		hands.hold_one(true, _along(UNDERHAND if low else OVERHAND, share) * _grenade_rest(), transform, smoothstep(0.15, 0.4, share))
 	elif slot == BOMB:
-		typed += delta
-		hands.hold_bomb(transform, typed)
+		_hold_bomb(delta)
 	elif slot == 6:
 		hands.hold_one(false, knife.transform * knife.get_child(0).transform, transform)
 	elif Style.grenade_in(slot) >= 0:
@@ -345,8 +364,13 @@ func _throw(delta: float) -> void:
 	if now:
 		# The left button throws far, the right one short and low.
 		low = Input.is_action_pressed("alt_fire") and not Input.is_action_pressed("fire")
-		thrown = maxi(Style.grenade_in(slot), 0)
-	elif pin and visible and not player.paused and raise >= 1.0 and not player.is_planting():
+		thrown = BOMB if slot == BOMB else maxi(Style.grenade_in(slot), 0)
+	elif slot == BOMB and visible and player.get_slot() != BOMB and player.get_round().get("bomb", "") == "dropped":
+		# With the key for throwing things, it goes far.
+		low = low and pin
+		thrown = BOMB
+		throwing = THROW_SECONDS
+	elif pin and slot != BOMB and visible and not player.paused and raise >= 1.0 and not player.is_planting():
 		# Changing your mind and taking something else isn't a throw.
 		if Style.grenade_in(player.get_slot()) == thrown or player.get_grenades()[thrown] == 0:
 			throwing = THROW_SECONDS
@@ -361,6 +385,35 @@ func _along(keys: Array, time: float) -> Transform3D:
 		i += 1
 	var share := smoothstep(keys[i - 1][0], keys[i][0], time)
 	return Transform3D(Basis.from_euler(keys[i - 1][2].lerp(keys[i][2], share)), keys[i - 1][1].lerp(keys[i][1], share))
+
+
+## The bomb in both hands, ready to throw, or while you plant it.
+func _hold_bomb(delta: float) -> void:
+	var share := player.get_arming()
+	lifted = move_toward(lifted, 1.0 if share > 0.0 else 0.0, delta / 0.15)
+	if share > 0.0:
+		typed += delta
+		bomb.transform = _bomb_rest()
+	else:
+		var way := LOWERED if low else HEAVED
+		var arm := smoothstep(0.0, 1.0, wound)
+		var moved := Transform3D(Basis.from_euler(way[1] * arm), way[0] * arm)
+		bomb.transform = moved * _bomb_rest()
+		hands.carry_bomb(transform, moved)
+	var live := Objective.arm(bomb, share)
+	if share > 0.0:
+		hands.hold_bomb(transform, typed, share, bomb.transform * (bomb.get_node("Pin").position + Objective.RING))
+	if live and not armed:
+		Sound.play("pin", -5.0, 0.8)
+		kick = 0.5
+	armed = live
+	# It blinks once it is live.
+	lamp.set_shader_parameter("light_out", 1.2 + 1.2 * sin(typed * 26.0) if live else 0.0)
+
+
+## Tilted, so that you see the top.
+func _bomb_rest() -> Transform3D:
+	return Transform3D(Basis.from_euler(Vector3(0.55, 0.0, 0.0)).scaled(Vector3.ONE * BOMB_SIZE), Vector3.ZERO)
 
 
 func _grenade_rest() -> Transform3D:
@@ -417,9 +470,9 @@ func _show_slot(delta: float) -> void:
 				kick = 1.1
 
 
-## Whether the last grenade of a kind has only just left the hand.
+## Whether the bomb or the last grenade of a kind has only just left the hand.
 func _just_threw() -> bool:
-	return throwing > THROW_SECONDS - 0.08 and player.get_grenades()[thrown] == 0
+	return throwing > THROW_SECONDS - 0.08 and (thrown == BOMB or player.get_grenades()[thrown] == 0)
 
 
 func _on_swung(info: Dictionary) -> void:

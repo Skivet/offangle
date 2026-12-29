@@ -1,8 +1,17 @@
+class_name Objective
 extends Node3D
 ## Draws the bomb, the bomb sites, and the marked throws in practice.
 
 const SITE := Color(1.0, 0.62, 0.2)
 const KINDS := {2: "smoke", 3: "flash", 4: "blast"}
+## The pin of the bomb, and its ring as seen from there.
+const PIN_AT := Vector3(0, 0.162, -0.03)
+const RING := Vector3(0.094, 0, 0)
+## When someone who plants pulls it, has it out, and has thrown it away, as
+## shares of the time that takes.
+const PULLS := 0.56
+const PIN_OUT := 0.68
+const PIN_GONE := 0.80
 
 @onready var player: Player = $"../Player"
 @onready var camera: Camera3D = $"../Player/Camera"
@@ -75,18 +84,55 @@ func _stripe(center: Vector3, size: Vector2, height: float) -> void:
 	marks.add_child(paint)
 
 
-## The bomb, with a light on top made of `light`.
+## The bomb, with a light on top made of `light`, and the pin that keeps it safe.
 static func model(light: Material) -> Node3D:
 	var made := Node3D.new()
 	var dark := Style.toon(Color(0.20, 0.17, 0.22), Color.BLACK)
-	# A flat case in metal bands with a warning light on top.
+	# A flat case in metal bands, with the charge glowing between them, and a
+	# warning light on top.
 	var metal := Style.toon(Color(0.42, 0.45, 0.54), Color.BLACK, 0.6)
+	var glow := Style.toon(Color(1.0, 0.50, 0.12), Color.BLACK, 0.0, 1.1)
 	Style._loft(made, dark, [[0.0, 0.17, 0.13, 0.0], [0.10, 0.17, 0.13, 0.0], [0.12, 0.14, 0.10, 0.0]], 8)
 	for height: float in [0.0, 0.078]:
 		Style._loft(made, metal, [[height, 0.177, 0.137, 0.0], [height + 0.022, 0.177, 0.137, 0.0]], 8)
-	Style._loft(made, metal, [[0.115, 0.075, 0.075, 0.0], [0.145, 0.055, 0.055, 0.0]], 6)
-	Style._loft(made, light, [[0.12, 0.035, 0.035, 0.0], [0.20, 0.035, 0.035, 0.0], [0.215, 0.022, 0.022, 0.0]], 12)
+	Style._loft(made, glow, [[0.045, 0.173, 0.133, 0.0], [0.055, 0.173, 0.133, 0.0]], 8)
+	Style._loft(made, metal, [[0.115, 0.068, 0.062, 0.03], [0.145, 0.052, 0.050, 0.03]], 6)
+	Style._loft(made, light, [[0.12, 0.035, 0.035, 0.03], [0.20, 0.035, 0.035, 0.03], [0.215, 0.022, 0.022, 0.03]], 12)
+	Style._loft(made, metal, [[0.143, 0.047, 0.047, 0.03], [0.179, 0.047, 0.047, 0.03]], 12)
+	# Keys for the code, on the side of whoever plants it.
+	Style._part(made, Style._box(0.132, 0.012, 0.056), metal, Vector3(0, 0.121, 0.066))
+	for key in 8:
+		Style._part(made, Style._box(0.022, 0.006, 0.016), glow, Vector3((key % 4 - 1.5) * 0.030, 0.129, 0.055 + 0.022 * (key / 4)))
+	var pin := Node3D.new()
+	pin.name = "Pin"
+	pin.position = PIN_AT
+	made.add_child(pin)
+	var yellow := Style.toon(Color(0.98, 0.76, 0.16), Color.BLACK, 0.2)
+	var rod := CylinderMesh.new()
+	rod.top_radius = 0.007
+	rod.bottom_radius = 0.007
+	rod.height = 0.125
+	rod.radial_segments = 8
+	Style._part(pin, rod, yellow, Vector3(0.005, 0, 0)).rotation.z = PI / 2.0
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.022
+	ring.outer_radius = 0.033
+	ring.rings = 20
+	ring.ring_segments = 8
+	Style._part(pin, ring, yellow, RING).rotation.x = 0.6
 	return made
+
+
+## Moves the pin while someone plants, from 0 to 1: it sticks at first, comes
+## loose, and leaves with the hand. Returns whether the bomb is live.
+static func arm(made: Node3D, share: float) -> bool:
+	var pin: Node3D = made.get_node("Pin")
+	var pull := clampf(inverse_lerp(PULLS, PIN_OUT, share), 0.0, 1.0)
+	var away := clampf(inverse_lerp(PIN_OUT, PIN_GONE, share), 0.0, 1.0)
+	pin.visible = away < 1.0
+	pin.position = PIN_AT + Vector3(0.016 * pull + 0.10 * pow(pull, 6.0), 0, 0) + Vector3(0.30, -0.26, 0.22) * away * away
+	pin.rotation.x = sin(share * 90.0) * 0.3 * pull * (1.0 - away)
+	return pull >= 1.0
 
 
 func _build_bomb() -> void:
@@ -104,6 +150,8 @@ func _update_bomb(delta: float) -> void:
 	if now.is_empty():
 		return
 	bomb.position = now.bomb_at
+	# Whoever defuses it puts the pin back.
+	arm(bomb, 1.0 if now.bomb == "planted" else 0.0)
 	# Tumbles through the air, and lies flat on the ground.
 	if now.bomb_flies:
 		bomb.rotate_object_local(Vector3(1.0, 0.35, 0.0).normalized(), 7.0 * delta)

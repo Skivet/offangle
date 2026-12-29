@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"], [KEY_6, 6, "sniper"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "watching": _watching, "sensor": _sensor, "bomb": _bomb, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"], [KEY_6, 6, "sniper"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "watching": _watching, "sensor": _sensor, "bomb": _bomb, "bomb_in_hand": _bomb_in_hand, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -252,6 +252,7 @@ func _controller_plant() -> void:
 	_check("until the bomb is down", player.get_round().bomb == "planted")
 	_pad(JOY_BUTTON_X, false)
 	await _seconds(0.5)
+	_check("without its pin", not root.get_node("Main/Objective").bomb.get_node("Pin").visible)
 	_check("then the gun comes back up", not hands.bomb.visible and hands.guns.any(func(g: Node3D) -> bool: return g.visible))
 
 
@@ -278,7 +279,7 @@ func _bomb() -> void:
 	# Alone in the team, you have it.
 	menu.play(player.start_rounds.bind(1, 4, false, false))
 	await _seconds(0.5)
-	var early: Dictionary = root.get_node("Main/Hud").strip_rows[-1]
+	var early: Dictionary = root.get_node("Main/Hud").strip_rows[9]
 	_check("before the round, you can't miss that you have the bomb", early.back.is_visible_in_tree() and early.name.visible)
 	# In pixels of the picture, whatever the size of the interface.
 	var edge: float = (early.back.get_global_transform_with_canvas() * Vector2(early.back.size.x, 0)).x
@@ -294,7 +295,7 @@ func _bomb() -> void:
 	var from: Vector3 = player.get_fighters()[0].position
 	var hud: Node = root.get_node("Main/Hud")
 	var row: Dictionary = hud.strip_rows[hud.BOMB]
-	_check("the bomb is listed with your weapons", row.back.is_visible_in_tree() and row.key.text == "G")
+	_check("the bomb is listed with your weapons", row.back.is_visible_in_tree() and row.key.text == "0")
 	player.teleport(Vector3(0, 1, 900), 0.0, 0.0)
 	await _seconds(0.4)
 	_check("and nothing about it covers the view", hud.prompt.get_child_count() == 0)
@@ -328,6 +329,56 @@ func _bomb() -> void:
 	_tap(KEY_G)
 	await _seconds(0.15)
 	_check("a short press throws the gun", player.get_fighters()[0].gun < 0 and player.get_round().bomb == "carried")
+
+
+## The bomb in your hands: throwing it like a grenade, and planting it. All before
+## the enemy gets there, who hardly hits anything.
+func _bomb_in_hand() -> void:
+	menu.play(player.start_rounds.bind(1, 4, false, false))
+	await _seconds(0.5)
+	while player.get_round().phase != "live":
+		await _seconds(0.1)
+	for value: Array in [["bot_reaction", 1.0], ["bot_aim_error", 5.0], ["bot_turn_speed", 2.0], ["bot_headshots", 0.0]]:
+		player.set_tuning(value[0], value[1])
+	var hud: Node = root.get_node("Main/Hud")
+	var row: Dictionary = hud.strip_rows[hud.BOMB]
+	var hands: Node3D = root.get_node("Main/Player/Camera/Viewmodel")
+	var site: Array = player.get_sites()[1]
+	var middle: Vector3 = (site[1] + site[2]) / 2.0 / 0.0254
+	# In your hands, it is thrown like a grenade.
+	_tap(KEY_0)
+	await _seconds(0.6)
+	_check("0 takes the bomb in both hands", player.get_slot() == 9 and hands.bomb.visible and hands.guns.all(func(g: Node3D) -> bool: return not g.visible))
+	_check("and the list says so", row.name.visible and row.name.text == "Bomb")
+	await _save("bomb_in_hand")
+	_mouse(true)
+	await _seconds(0.3)
+	_check("holding the button only takes aim", player.is_pin_pulled() and player.get_round().bomb == "carried")
+	await _save("bomb_aimed")
+	_mouse(false)
+	await _seconds(0.12)
+	_check("letting go throws it", player.get_round().bomb == "dropped" and hands.throwing > 0.0)
+	await _save("bomb_let_go")
+	await _seconds(1.6)
+	_check("and the gun is back in hand", player.get_slot() == 0 and hands.guns[0].visible)
+	player.teleport(player.get_round().bomb_at / 0.0254 + Vector3.UP, 0.0, 0.0)
+	await _seconds(0.2)
+	_check("and the bomb can be fetched", player.get_round().bomb == "carried")
+	# Planting: the code, then the pin.
+	player.teleport(Vector3(middle.x, 1, middle.z), 90.0, -10.0)
+	await _seconds(0.3)
+	var pin: Node3D = hands.bomb.get_node("Pin")
+	_key(KEY_E, true)
+	for moment: Array in [["code", 0.3], ["grip", 0.6], ["pull", 0.70], ["away", 0.75], ["live", 0.93]]:
+		while player.get_arming() < moment[1] and player.get_round().bomb == "carried" and player.get_fighters()[0].alive:
+			await process_frame
+		var here := player.get_arming() > 0.0
+		_check("planting, %s" % moment[0], here and pin.visible == (moment[1] < 0.8) and hands.armed == (moment[1] > 0.68))
+		await _save("plant_" + moment[0])
+	_key(KEY_E, false)
+	await _seconds(0.3)
+	_check("the pin is back if you stop", player.get_round().bomb == "carried" and player.get_arming() == 0.0)
+	player.reset_tuning()
 
 
 ## After you died: the hands and the gun of the teammate you look through.

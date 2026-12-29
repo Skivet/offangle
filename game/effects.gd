@@ -32,6 +32,7 @@ var vaulting := false
 var slot := -1
 var scoped := false
 var pin := false
+var with_bomb := false
 
 
 func _ready() -> void:
@@ -183,7 +184,10 @@ func _hear_yourself(delta: float) -> void:
 			Sound.play("draw", -10.0, randf_range(0.95, 1.05))
 		slot = player.get_slot()
 	var pulled := player.is_pin_pulled()
-	if pulled != pin:
+	if pulled:
+		with_bomb = slot == Hands.BOMB
+	# The bomb has no pin to pull for this, and is heard where it flies.
+	if pulled != pin and not with_bomb:
 		Sound.play("pin" if pulled else "throw", -10.0)
 		pin = pulled
 	var through_scope := player.get_sights_zoom() > 2.0 and player.get_sights() > 0.5

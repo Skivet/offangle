@@ -358,7 +358,10 @@ impl Game {
                 let main = self.loose[index].thing.slot() == Slot::Main;
                 // Not in the middle of a fight with the pistol.
                 let busy = self.time < fighter.last_shot_at + 1.5
-                    || matches!(fighter.slot, Slot::Grenade(_) | Slot::PortalGun);
+                    || matches!(
+                        fighter.slot,
+                        Slot::Grenade(_) | Slot::PortalGun | Slot::Bomb
+                    );
                 let hold = main && !busy && !fighter.no_equip;
                 self.take(index, who, feet, self.time, hold);
             }

@@ -53,8 +53,9 @@ Godot reports missing sounds or an unknown `Player` type.
 - **Bomb rounds**: attackers plant at A or B, defenders stop them. Bots on both
   sides follow a plan: smoke and take a site, rush, or fake one and take the
   other. Defenders place sensors, and throw a blast and a flash at attackers they
-  know to be waiting outside. You can overrule your team's plan. "Just watch the
-  bots" shows how they do it.
+  know to be waiting outside. You can overrule your team's plan with a call, or
+  by pushing the other site: after a second, the bots come along. "Just watch
+  the bots" shows how they do it.
   *Viaduct* is the draft of a second map, only for matches against bots so far:
   A is up on a terrace, B down in a yard, and a bridge joins them.
 - **Deathmatch**: everyone against everyone.
@@ -79,13 +80,14 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | Left click / R | Fire / reload |
 | 1–4 | Main gun, pistol, knife, portal gun |
 | 5–9 | Smoke, flash, blast, portal pair, sensor |
+| 0, or one wheel step up from the main gun | The bomb, if you carry it |
 | B, then 1–9, 0, - and = | Buy before a round, or pick your guns |
 | Wheel, Q | Next weapon, previous one |
 | Guns: right click | Aim down the sights: steadier, but slower |
 | Knife: left / right click | Slash / stab, deadly from behind |
 | Portal gun: left / right click | Blue / orange portal |
 | Mouse back / forward | Blue / orange portal without switching |
-| Grenade: left / both / right click | Throw far / medium / soft, on release |
+| Grenade or bomb: left / both / right click | Throw far / medium / soft, on release |
 | E | Plant or defuse, or take the gun you look at |
 | G | Throw your gun to a teammate. Hold: throw the bomb |
 | Z / X | Send your team to A / B |
@@ -219,7 +221,8 @@ RX 5700 XT:
   other gun.
 - Planting takes 3 seconds and both hands. Your gun is away, a reload you had
   started is lost, and once the bomb is down or you let go, it takes 0.3 seconds
-  to draw it again. Whoever defuses can shoot as soon as they let go.
+  to draw it again. First comes the code, then the pin: once that is out, after
+  two seconds, the light blinks. Whoever defuses can shoot as soon as they let go.
 - Bullets go through wooden crates and nothing else. Every low crate you see
   planks on is wooden; steel, concrete and everything taller is safe. Through a
   normal crate, the marksman rifle keeps about 75 % of its damage, the rifle and
@@ -241,9 +244,10 @@ RX 5700 XT:
 - Once you are dead, the lower right corner lists the damage you did to each
   enemy, blasts included. In competitive rounds it only appears when the round
   is over, because it tells how weak the enemies are.
-- Whoever has the bomb throws it by holding the same key for a quarter of a
-  second, or at once with the knife, a grenade or the small pistol in hand. It
-  flies as far as a gun, bounces off walls and goes through portals. A teammate
+- Whoever has the bomb can take it in both hands and throw it like a grenade:
+  far, medium or soft. Without switching, it is thrown by holding the key for
+  guns for a quarter of a second, or at once with the knife, a grenade or the
+  small pistol in hand. It flies as far as a gun at most, bounces off walls and goes through portals. A teammate
   catches it by touching it, enemies can't, and you can take it back after 1.5
   seconds. Where only a boosted player gets, it stays for 3 seconds. After that,
   or out of the map, it comes back to where you threw it from.

@@ -59,11 +59,13 @@ pub enum Slot {
     PortalGun,
     Grenade(Kind),
     Knife,
+    /// Only for whoever carries it.
+    Bomb,
 }
 
 impl Slot {
     /// The order in which scrolling goes through them.
-    pub const ORDER: [Self; 9] = [
+    pub const ORDER: [Self; 10] = [
         Self::Main,
         Self::Pistol,
         Self::Knife,
@@ -73,6 +75,7 @@ impl Slot {
         Self::Grenade(Kind::Blast),
         Self::Grenade(Kind::Portal),
         Self::Grenade(Kind::Sensor),
+        Self::Bomb,
     ];
 }
 
@@ -110,7 +113,7 @@ pub enum Act {
     Switch(Slot),
     /// Shoots the first or second portal of the pair.
     Portal(usize),
-    /// Throws the grenade in hand; the strength is from 0 to 1.
+    /// Throws the grenade or bomb in hand; the strength is from 0 to 1.
     Throw(f32),
     /// Throws the gun in hand to a teammate, or drops the bomb when there is no
     /// gun in hand.
@@ -456,12 +459,25 @@ impl Fighter {
     }
 
     /// Whether there is anything in this slot.
-    pub fn carries(&self, slot: Slot) -> bool {
+    pub(crate) fn carries(&self, slot: Slot) -> bool {
         match slot {
             Slot::Main => self.main.is_some(),
             Slot::Pistol | Slot::Knife => true,
             Slot::PortalGun => self.portal_gun,
             Slot::Grenade(kind) => self.grenades[kind as usize] > 0,
+            Slot::Bomb => false,
+        }
+    }
+
+    /// Takes something else in hand once the bomb is gone.
+    pub(crate) fn let_go_of_bomb(&mut self) {
+        if self.slot == Slot::Bomb {
+            // The dead have an empty hand.
+            self.slot = if self.is_alive() {
+                self.best_slot()
+            } else {
+                Slot::Main
+            };
         }
     }
 
@@ -472,7 +488,7 @@ impl Fighter {
             Slot::Main | Slot::Pistol => self.gun().map_or(1.0, |w| w.gun.stats().pace),
             Slot::PortalGun => 220.0 / 215.0,
             Slot::Grenade(_) => 245.0 / 215.0,
-            Slot::Knife => 250.0 / 215.0,
+            Slot::Knife | Slot::Bomb => 250.0 / 215.0,
         }
     }
 
@@ -1315,18 +1331,19 @@ fn act(
         Act::Shop(item) => next.shop(who, item),
         Act::Drop => {
             if !next.drop_held(world, who, &body, aim, time) {
-                next.throw_bomb(world, who, &body, aim, time);
+                next.throw_bomb(world, who, &body, aim, 1.0, time);
             }
         }
-        Act::ThrowBomb => next.throw_bomb(world, who, &body, aim, time),
+        Act::ThrowBomb => next.throw_bomb(world, who, &body, aim, 1.0, time),
         Act::Take => {
             if let Some(index) = next.takeable(world, who, body.eye(), aim) {
                 next.take(index, who, body.pos, time, true);
             }
         }
         Act::Switch(slot) => {
+            let carried = next.carries(who, slot);
             let fighter = &mut next.fighters[who];
-            if fighter.carries(slot) && fighter.slot != slot {
+            if carried && fighter.slot != slot {
                 if let Some(gun) = fighter.gun_mut() {
                     gun.cancel_reload();
                 }
@@ -1449,6 +1466,11 @@ fn act(
             fighter.portal_shots += 1;
             fighter.portal_shot = Some((end, last.to, opened));
             fighter.protected_until = 0.0;
+        }
+        Act::Throw(strength) if next.fighters[who].slot == Slot::Bomb => {
+            if time >= next.fighters[who].ready_at {
+                next.throw_bomb(world, who, &body, aim, strength, time);
+            }
         }
         Act::Throw(strength) => {
             let fighter = &mut next.fighters[who];

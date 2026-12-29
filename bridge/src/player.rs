@@ -18,7 +18,7 @@ use sim::gun::Gun;
 use sim::loose::Thing;
 use sim::mark::MARK_SECONDS;
 use sim::portal::Portal;
-use sim::rounds::{BOMB_SECONDS, Bomb, Phase, Reason};
+use sim::rounds::{BOMB_SECONDS, Bomb, PLANT_SECONDS, Phase, Reason};
 use sim::shop::Item;
 use sim::{BotSkill, Client, Game, Keys, Map, Shot, State, Tuning, body, bot};
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ const DEGREES_PER_COUNT: f32 = 0.022;
 const STAIR_SMOOTHING: f32 = 18.0;
 /// How quickly the view levels out after a portal turned it, per second.
 const LEVEL_OUT: f32 = 9.0;
-const SLOTS: [Slot; 9] = [
+const SLOTS: [Slot; 10] = [
     Slot::Main,
     Slot::PortalGun,
     Slot::Grenade(Kind::Smoke),
@@ -43,6 +43,7 @@ const SLOTS: [Slot; 9] = [
     Slot::Knife,
     Slot::Pistol,
     Slot::Grenade(Kind::Sensor),
+    Slot::Bomb,
 ];
 const NAMES: [&str; 12] = [
     "You", "Moss", "Pixel", "Juno", "Brick", "Otter", "Vex", "Nacho", "Fern", "Turbo", "Echo",
@@ -324,6 +325,15 @@ impl Player {
         self.start(Client::throw_practice());
     }
 
+    /// How far someone is with planting, from 0 to 1.
+    fn arming(&self, who: usize) -> f32 {
+        if self.now.is_planting(who) {
+            (self.now.fighters[who].work / PLANT_SECONDS).min(1.0)
+        } else {
+            0.0
+        }
+    }
+
     fn start(&mut self, mut client: Client) {
         self.leave();
         (client.tuning, client.bot_skill) = self
@@ -587,7 +597,7 @@ impl Player {
     #[func]
     fn carries(&self, slot: i64) -> bool {
         let slot = SLOTS.get(slot as usize);
-        slot.is_some_and(|slot| self.now.fighters[YOU].carries(*slot))
+        slot.is_some_and(|slot| self.now.carries(YOU, *slot))
     }
 
     #[func]
@@ -784,6 +794,12 @@ impl Player {
         self.now.is_planting(self.watched)
     }
 
+    /// How far you are with planting, from 0 to 1.
+    #[func]
+    fn get_arming(&self) -> f32 {
+        self.arming(self.watched)
+    }
+
     #[func]
     fn is_sliding(&self) -> bool {
         self.shown().body.sliding
@@ -892,6 +908,7 @@ impl Player {
                     "sliding" => f.body.sliding,
                     "vaulting" => f.body.vault.is_some(),
                     "planting" => self.now.is_planting(i),
+                    "arming" => self.arming(i),
                     "passages" => f.body.passages,
                     "gun" => gun_number(f.main.as_ref().map(|w| w.gun)),
                     "sidearm" => gun_number(Some(f.pistol.gun)),
@@ -1099,7 +1116,7 @@ impl Player {
     }
 
     /// Which slot is in hand: rifle, portal gun, smoke, flash, blast, portal
-    /// grenade.
+    /// grenade, knife, pistol, sensor, bomb.
     #[func]
     fn get_slot(&self) -> i64 {
         let slot = self.shown().slot;

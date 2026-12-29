@@ -4,7 +4,7 @@
 
 use crate::World;
 use crate::depot::Objective;
-use crate::game::Game;
+use crate::game::{DRAW_SECONDS, Game, Slot};
 use crate::loose::{THROW_SPEED, fall, hand};
 use crate::movement::State;
 use crate::portal::Space;
@@ -89,18 +89,28 @@ impl Objective {
 }
 
 impl Game {
+    /// Whether someone has anything in this slot.
+    pub fn carries(&self, who: usize, slot: Slot) -> bool {
+        match slot {
+            Slot::Bomb => self.carries_bomb(who),
+            _ => self.fighters[who].carries(slot),
+        }
+    }
+
     pub fn carries_bomb(&self, who: usize) -> bool {
         let bomb = self.rounds.as_ref().map(|r| r.bomb);
         bomb == Some(Bomb::Carried(who))
     }
 
-    /// Throws the bomb to where `who` looks.
+    /// Throws the bomb to where `who` looks, with a strength from 0 to 1.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn throw_bomb(
         &mut self,
         world: &World,
         who: usize,
         body: &State,
         aim: Aim,
+        strength: f32,
         time: f64,
     ) {
         if !self.carries_bomb(who) || self.fighters[who].work > 0.0 {
@@ -109,9 +119,14 @@ impl Game {
         let Some(rounds) = self.rounds.as_mut().filter(|r| r.phase != Phase::Freeze) else {
             return;
         };
-        let vel = aim.dir() * THROW_SPEED + Vec3::Y * 60.0 + body.vel;
+        let vel = aim.dir() * THROW_SPEED * (0.3 + 0.7 * strength) + Vec3::Y * 60.0 + body.vel;
         let from = hand(world, body.eye(), aim);
         rounds.bomb = Bomb::let_go(who, body.pos, from, vel, time);
+        let fighter = &mut self.fighters[who];
+        if fighter.slot == Slot::Bomb {
+            fighter.let_go_of_bomb();
+            fighter.ready_at = time + DRAW_SECONDS * 1.5;
+        }
     }
 
     /// Who catches it or picks it up now.
