@@ -5,7 +5,7 @@ use crate::pace::Pace;
 use crate::protocol::*;
 use sim::game::{Hit, Input, Shot, Victim, YOU};
 use sim::grenade::Smoke;
-use sim::{Client, Game, Keys, TICK, Vec3};
+use sim::{Client, Game, Keys, Map, TICK, Vec3};
 use std::collections::{BTreeMap, VecDeque};
 
 const RETRY_SECONDS: f64 = 0.4;
@@ -160,6 +160,21 @@ impl Link {
     /// Whether you will change teams as soon as possible.
     pub fn is_moving(&self) -> bool {
         self.latest.as_ref().is_some_and(|s| s.moving)
+    }
+
+    /// Where the match is.
+    pub fn map(&self) -> Option<Map> {
+        self.latest.as_ref().map(|s| s.map)
+    }
+
+    /// The maps of the server, in their order.
+    pub fn maps(&self) -> &[Map] {
+        self.latest.as_ref().map_or(&[], |s| &s.maps)
+    }
+
+    /// What people vote about at the moment.
+    pub fn vote(&self) -> Option<&VoteInfo> {
+        self.latest.as_ref().and_then(|s| s.vote.as_ref())
     }
 
     /// Sends a chat message, to everyone or only to the team.

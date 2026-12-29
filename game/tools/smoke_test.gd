@@ -45,7 +45,7 @@ func _run() -> void:
 
 	# Parts named on the command line, or all of them.
 	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"], [KEY_6, 6, "sniper"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "watching": _watching, "sensor": _sensor, "bomb": _bomb, "bomb_in_hand": _bomb_in_hand, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
-		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "cistern": _cistern, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
+		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "cistern": _cistern, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "votes": _votes, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
 		await parts[part].call()
@@ -1641,6 +1641,58 @@ func _host() -> void:
 	var trouble: String = player.get_connection().trouble
 	_check("a closed server is reported (%s)" % trouble, not trouble.is_empty() and menu.root.visible)
 	await _save("online_trouble")
+
+
+## Restarts, other maps and the choice after a match, alone on an own server.
+func _votes() -> void:
+	player.host_address = "127.0.0.1"
+	var values: Dictionary = root.get_node("Settings").values
+	values.merge({"host_mode": 0, "map": 1, "team_size": 1, "first_to": 1, "difficulty": 2}, true)
+	var vote: Control = root.get_node("Main/Hud").vote
+	menu._host()
+	await _online_starts()
+	await _seconds(0.3)
+	_check("the server begins on the chosen map", player.get_map_number() == 1)
+	_check("and plays the others after it", player.get_server_maps() == PackedInt32Array([1, 2, 0]))
+	_check("no vote yet", not vote.visible)
+	menu.open()
+	menu._show_vote()
+	await _save("vote_menu")
+	_check("the menu offers a restart and two maps", menu.page.find_children("*", "Button", true, false).size() == 3)
+	menu._propose(2)
+	await _seconds(0.5)
+	_check("alone, you decide at once", vote.visible and player.get_vote().result == 0 and not menu.root.visible)
+	await _save("vote_passed")
+	await _seconds(4.0)
+	_check("the other map is there", player.get_map_number() == 2 and player.get_map_depths().size() > 0)
+	await _save("vote_new_map")
+	# Someone has to win this round. Whoever stands still loses soon.
+	for i in 1800:
+		if player.is_match_over():
+			break
+		await _seconds(0.1)
+	_check("the match ends", player.is_match_over())
+	await _seconds(0.7)
+	var now := player.get_vote()
+	_check("then everyone chooses the next map", now.get("about") == "next_map" and now.maps == PackedInt32Array([0, 1, 2]))
+	await _save("vote_next_map")
+	menu.open()
+	menu._show_vote()
+	await _save("vote_next_map_menu")
+	menu.resume()
+	await _frames(2)
+	_tap(KEY_2)
+	await _seconds(0.5)
+	_check("a number key votes", player.get_vote().get("yours", -1) == 1 and player.get_vote().result == 1)
+	await _save("vote_decided")
+	await _seconds(9.0)
+	_check("that map is next", player.get_map_number() == 1 and not player.is_match_over())
+	# As if someone else had asked.
+	player.propose(-1)
+	await _seconds(0.4)
+	menu._leave()
+	await _frames(2)
+	_check("votes stay on the server", player.get_vote().is_empty() and not vote.visible)
 
 
 func _join() -> void:

@@ -4,7 +4,7 @@
 //! not, the server corrects tiny differences.
 
 use net::{Mode, Server, Settings};
-use sim::BotSkill;
+use sim::{BotSkill, Map};
 
 fn main() {
     let settings = Settings {
@@ -13,6 +13,7 @@ fn main() {
             first_to: 4,
             competitive: true,
         },
+        maps: vec![Map::Depot],
         bots: BotSkill::default(),
         password: String::new(),
     };

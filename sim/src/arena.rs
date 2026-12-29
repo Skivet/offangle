@@ -19,12 +19,24 @@ pub enum Map {
     Practice,
     Yard,
     Depot,
-    /// Drafts that servers don't offer yet.
     Viaduct,
     Cistern,
 }
 
 impl Map {
+    /// The maps for bomb rounds, in the order of menus and servers.
+    pub const BOMB: [Map; 3] = [Map::Depot, Map::Viaduct, Map::Cistern];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Map::Practice => "Range",
+            Map::Yard => "Yard",
+            Map::Depot => "Depot",
+            Map::Viaduct => "Viaduct",
+            Map::Cistern => "Cistern",
+        }
+    }
+
     pub fn load(self) -> Level {
         match self {
             Map::Practice => practice(),

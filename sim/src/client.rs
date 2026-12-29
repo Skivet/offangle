@@ -173,6 +173,16 @@ impl Client {
         self.act(Act::ChangeTeam(change));
     }
 
+    /// Asks everyone on the server for another map, or to start this one again.
+    pub fn propose(&mut self, map: Option<Map>) {
+        self.act(Act::Propose(map));
+    }
+
+    /// Votes for one of the options on the server.
+    pub fn vote(&mut self, option: u8) {
+        self.act(Act::Vote(option));
+    }
+
     pub fn style(&self) -> Option<crate::tactics::Style> {
         self.crew.as_ref().and_then(|crew| crew.style())
     }

@@ -72,10 +72,11 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | Bomb map | A | B | Between them |
 |---|---|---|---|
 | *Depot* | On a low platform | In a yard | Mid, with doors |
-| *Viaduct*, a draft | Up on a terrace | Down in a yard | A bridge over the plaza |
-| *Cistern*, a draft | In a yard with a ledge | At the bottom of a drained pool | A plaza, and a hall below it |
+| *Viaduct* | Up on a terrace | Down in a yard | A bridge over the plaza |
+| *Cistern* | In a yard with a ledge | At the bottom of a drained pool | A plaza, and a hall below it |
 
-The drafts are only for matches against bots so far. Servers always play Depot.
+Servers play all three in turn, unless they are set up differently. Players can
+vote for another one, see [Online](#online).
 
 ![Site B on Cistern: a drained pool with crates, and the way into the hall below the plaza](docs/images/cistern.jpg)
 
@@ -106,6 +107,7 @@ You can also jump into the pool from its rim. Bots rarely go through the hall.
 | E | Plant or defuse, or take the gun you look at |
 | G | Throw your gun to a teammate. Hold: throw the bomb |
 | Z / X | Send your team to A / B |
+| J / N | Online: vote yes / no |
 | Tab | Scoreboard |
 | T / V | Practice: back to the start / clear bullet marks |
 | F1 | Live tuning panel |
@@ -344,7 +346,20 @@ you play. A dedicated one runs without Godot:
 OFFANGLE_PASSWORD=... cargo run --release -p server -- --mode competitive --team-size 5 --bots normal
 ```
 
-`--help` lists the options. It listens on UDP port 27128.
+`--help` lists the options. It listens on UDP port 27128. `--maps cistern,depot`
+sets which maps it plays, in this order; without it, all of them. A server
+opened from the menu begins with the *First map* you pick there.
+
+Players decide together where to go on:
+
+- **After a match**, everyone has 15 seconds to choose the next map with the
+  number keys. The most votes win. If there is a tie, or nobody votes, the map
+  that comes first in the server's order after this one is next.
+- **During a match**, *Vote* in the menu asks for a restart or another map. The
+  others answer with J or N, or in the menu, which also works with a
+  controller. It happens three seconds after more
+  than half of the people on the server said yes, in the middle of a round, too.
+  Alone, you decide at once. Everyone can ask once a minute.
 
 `deploy/` runs it in a locked-down container: only the server program, no rights,
 read-only, with limits on CPU and memory. Load `firewall.nft` as well, at every
@@ -404,7 +419,7 @@ docker compose up -d --build
     `duel`: who wins when two people shoot at once.
 - `net/`: the server, a player's connection to it, and what they send. Contains
   no sockets except in `socket`, so tests can simulate bad connections.
-  `clock` works out when a player clicked.
+  `clock` works out when a player clicked, and `ballot` counts votes.
 - `server/`: the dedicated server program.
 - `bridge/`: connects `sim` to Godot.
 - `game/`: the Godot project.
@@ -419,8 +434,8 @@ docker compose up -d --build
     Blender 5: `blender -b --factory-startup -P game/tools/make_people.py --
     game/style/people`. `people.gd` gives them their colors.
   - `scaled_layer.gd`: colors, fonts and building blocks that the menu and the
-    display share. `menu`, `hud`, `chat`, `score_bar`, `scoreboard`, `shop` and
-    `radar` use them.
+    display share. `menu`, `hud`, `chat`, `score_bar`, `scoreboard`, `shop`,
+    `vote` and `radar` use them.
   - `pad.gd`: controllers. Their buttons become the same actions as keys.
   - `icons/`: the weapon pictures, drawn from the real models. After changing a
     gun, run `godot --path game -s tools/make_icons.gd`.

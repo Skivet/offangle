@@ -1,7 +1,7 @@
 //! The dedicated server.
 
 use net::{DEFAULT_PORT, Mode, Server, Settings, socket};
-use sim::BotSkill;
+use sim::{BotSkill, Map};
 use std::net::UdpSocket;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +14,9 @@ Usage: server [options]
                              what to play (competitive). In competitive bomb
                              rounds, guns cost points; in casual ones, they
                              are free
+  --maps NAME,NAME,...       where to play bomb rounds, in this order: depot,
+                             viaduct, cistern (all). With several, players vote
+                             for the next one after each match
   --team-size N              players per team in rounds, 1 to 5 (5)
   --first-to N               rounds needed to win (7)
   --fighters N               players in deathmatch, 2 to 12 (8)
@@ -30,10 +33,25 @@ struct Options {
     listen: String,
 }
 
+fn parse_maps(names: &str) -> Result<Vec<Map>, String> {
+    let mut maps = Vec::new();
+    for name in names.split(',').map(str::trim) {
+        let known = |map: &&Map| map.name().eq_ignore_ascii_case(name);
+        let map = Map::BOMB.iter().find(known);
+        let map = *map.ok_or(format!("there is no map called \"{name}\""))?;
+        if maps.contains(&map) {
+            return Err(format!("--maps has {name} twice"));
+        }
+        maps.push(map);
+    }
+    Ok(maps)
+}
+
 fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, String> {
     let (mut mode, mut bots) = ("competitive".to_string(), BotSkill::default());
     let (mut team_size, mut first_to) = (5, 7);
     let (mut fighters, mut minutes) = (8, 10);
+    let mut maps = Map::BOMB.to_vec();
     let mut listen = format!("0.0.0.0:{DEFAULT_PORT}");
     while let Some(option) = arguments.next() {
         let value = arguments.next().ok_or(format!("{option} needs a value"))?;
@@ -43,6 +61,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, String>
         };
         match option.as_str() {
             "--mode" => mode = value,
+            "--maps" => maps = parse_maps(&value)?,
             "--team-size" => team_size = number(1, 5)? as usize,
             "--first-to" => first_to = number(1, 30)?,
             "--fighters" => fighters = number(2, 12)? as usize,
@@ -74,6 +93,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, String>
     Ok(Options {
         settings: Settings {
             mode,
+            maps,
             bots,
             password: std::env::var("OFFANGLE_PASSWORD").unwrap_or_default(),
         },
@@ -101,6 +121,10 @@ fn main() {
         "Offangle server, listening on {} for {:?}",
         options.listen, options.settings.mode
     );
+    if let Mode::Rounds { .. } = options.settings.mode {
+        let names: Vec<&str> = options.settings.maps.iter().map(|m| m.name()).collect();
+        println!("Maps: {}", names.join(", "));
+    }
     if options.settings.password.is_empty() {
         println!("No password is set: everyone who can reach this may join");
     }
@@ -112,5 +136,25 @@ fn main() {
     if let Err(error) = socket::serve(&socket, &mut server, &stop) {
         eprintln!("The network failed: {error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn maps(arguments: &[&str]) -> Result<Vec<Map>, String> {
+        let options = parse(arguments.iter().map(|a| a.to_string()));
+        options.map(|o| o.settings.maps)
+    }
+
+    #[test]
+    fn maps_are_chosen_by_name() {
+        assert_eq!(maps(&[]).unwrap(), Map::BOMB);
+        let chosen = maps(&["--maps", "Cistern, depot"]).unwrap();
+        assert_eq!(chosen, [Map::Cistern, Map::Depot]);
+        for wrong in ["", "yard", "depot,", "depot,Depot"] {
+            assert!(maps(&["--maps", wrong]).is_err(), "took \"{wrong}\"");
+        }
     }
 }

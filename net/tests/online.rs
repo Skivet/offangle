@@ -1,13 +1,13 @@
 //! Plays over simulated connections, from perfect to awful.
 
-use net::protocol::Refusal;
+use net::protocol::{About, Refusal};
 use net::{Link, Mode, Server, Settings, Status};
 use sim::game::{Slot, YOU};
 use sim::gun::Gun;
 use sim::random::Rng;
 use sim::rifle::{Aim, Weapon};
 use sim::rounds::{Bomb, Phase};
-use sim::{BotSkill, Client, Game, Keys, Shot, State, TICK, Vec3};
+use sim::{BotSkill, Client, Game, Keys, Map, Shot, State, TICK, Vec3};
 use std::net::SocketAddr;
 
 #[derive(Clone, Copy)]
@@ -187,6 +187,7 @@ fn open_to_all(mode: Mode, bots: BotSkill) -> Settings {
     let password = String::new();
     Settings {
         mode,
+        maps: vec![Map::Depot],
         bots,
         password,
     }
@@ -1638,4 +1639,215 @@ fn damage_is_told_to_the_dead_but_in_competitive_only_after_the_round() {
             .collect();
         assert_eq!(told(&net), expected);
     }
+}
+
+impl Net {
+    /// Some people in bomb rounds on a server with all maps.
+    fn on_all_maps(people: usize, first_to: u32, weather: Weather) -> Self {
+        let mode = rounds(5, first_to);
+        let people = (0..people).map(|i| person(i, weather, 100.0)).collect();
+        let mut net = Net::new(mode, people);
+        let settings = Settings {
+            maps: Map::BOMB.to_vec(),
+            ..open_to_all(mode, BotSkill::default())
+        };
+        net.server = Server::new(settings, 5);
+        net.wait(2.0);
+        net
+    }
+
+    fn propose(&mut self, who: usize, map: Option<Map>) {
+        self.people[who].client.propose(map);
+        self.wait(1.0);
+    }
+
+    fn vote(&mut self, who: usize, option: u8) {
+        self.people[who].client.vote(option);
+        self.wait(1.0);
+    }
+
+    fn matches(&self) -> Vec<usize> {
+        self.people.iter().map(|p| p.matches).collect()
+    }
+
+    /// Ends the match, with the first team ahead.
+    fn end_match(&mut self) {
+        let game = &mut self.server.game;
+        let time = game.time;
+        let rounds = game.rounds.as_mut().unwrap();
+        (rounds.phase, rounds.phase_ends) = (Phase::Over, time);
+        assert!(self.server.game.is_over());
+        self.wait(1.0);
+    }
+
+    fn started(&self) -> String {
+        let news = self.server.news.iter().rev();
+        let mut starts = news.filter(|n| n.contains(" started on "));
+        starts.next().cloned().unwrap_or_default()
+    }
+}
+
+#[test]
+fn most_people_must_agree_to_a_restart() {
+    for weather in [LAN, AWFUL] {
+        let mut net = Net::on_all_maps(3, 7, weather);
+        net.propose(1, None);
+        for me in &net.people {
+            let vote = me.link.vote().expect("everyone is asked");
+            assert_eq!((vote.about, &vote.by[..]), (About::Restart, "P1"));
+            assert_eq!((&vote.votes[..], vote.people), (&[1, 0][..], 3));
+            assert_eq!(vote.result, None);
+        }
+        assert_eq!(net.people[1].link.vote().unwrap().yours, Some(0));
+        assert_eq!(net.people[0].link.vote().unwrap().yours, None);
+        // One of three isn't enough, and one vote counts once.
+        net.vote(1, 0);
+        assert_eq!(net.people[0].link.vote().unwrap().votes, [1, 0]);
+        // Changing your mind works.
+        net.vote(0, 1);
+        assert_eq!(net.people[0].link.vote().unwrap().votes, [1, 1]);
+        assert_eq!(net.matches(), [1, 1, 1]);
+        net.vote(0, 0);
+        assert_eq!(net.people[2].link.vote().unwrap().result, Some(0));
+        assert_eq!(net.matches(), [1, 1, 1], "the result is shown first");
+        net.wait(3.0);
+        assert_eq!(net.matches(), [2, 2, 2]);
+        assert!(net.people.iter().all(|p| p.link.vote().is_none()));
+        assert_eq!(net.started(), "match 2 started on Depot");
+        assert!(net.server.game.time < 4.0);
+        net.check_places();
+    }
+}
+
+#[test]
+fn a_vote_can_fail() {
+    let mut net = Net::on_all_maps(2, 7, GOOD);
+    // One of two is not more than half.
+    net.propose(0, Some(Map::Viaduct));
+    net.vote(1, 1);
+    assert_eq!(net.people[0].link.vote().unwrap().result, Some(1));
+    net.wait(3.0);
+    assert!(net.people[0].link.vote().is_none());
+    // The same person can't go on asking, but someone else may.
+    net.propose(0, Some(Map::Viaduct));
+    assert!(net.people[0].link.vote().is_none());
+    net.propose(1, None);
+    assert!(net.people[0].link.vote().is_some());
+    // Without an answer, everything stays as it is.
+    net.wait(20.0);
+    assert_eq!(net.people[0].link.vote().unwrap().result, Some(1));
+    net.wait(3.0);
+    assert!(net.people[0].link.vote().is_none());
+    assert_eq!(net.matches(), [1, 1]);
+
+    // If the other one leaves, the one who asked decides alone.
+    net.wait(40.0);
+    net.propose(1, None);
+    net.people[0].link.leave();
+    net.wait(4.5);
+    assert_eq!(net.people[1].matches, 2);
+}
+
+#[test]
+fn every_map_works_online() {
+    let mut net = Net::on_all_maps(2, 7, GOOD);
+    for (number, map) in [Map::Viaduct, Map::Cistern, Map::Depot]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(net.people[0].link.maps(), Map::BOMB);
+        net.propose(number % 2, Some(map));
+        net.vote(1 - number % 2, 0);
+        net.wait(4.0);
+        assert_eq!(
+            net.started(),
+            format!("match {} started on {}", number + 2, map.name())
+        );
+        net.check_places();
+        net.wait_for(Phase::Live);
+        // Bots and people move about without the two sides disagreeing.
+        let before = net.people[0].link.stats.corrections;
+        let end = net.time + 15.0;
+        while net.time < end {
+            net.frame(|_, _| Keys {
+                forward: 1.0,
+                ..Keys::default()
+            });
+        }
+        let corrections = net.people[0].link.stats.corrections - before;
+        assert!(corrections < 5, "{map:?}: {corrections} corrections");
+        assert_eq!(net.people[0].link.status, Status::Playing);
+        // Each may ask once a minute.
+        net.wait(20.0);
+    }
+}
+
+#[test]
+fn people_choose_the_next_map() {
+    let mut net = Net::on_all_maps(3, 7, GOOD);
+    net.end_match();
+    let vote = net.people[0].link.vote().expect("a vote begins");
+    assert_eq!(vote.about, About::NextMap);
+    // The next in line comes first, and this one last.
+    assert_eq!(vote.maps, [Map::Viaduct, Map::Cistern, Map::Depot]);
+    net.vote(0, 1);
+    net.vote(1, 0);
+    net.vote(2, 1);
+    // Everyone has voted, so nobody has to wait for the clock, but the score
+    // stays up for its eight seconds.
+    assert_eq!(net.people[0].link.vote().unwrap().result, Some(1));
+    assert_eq!(net.matches(), [1, 1, 1]);
+    net.wait(5.5);
+    assert_eq!(net.started(), "match 2 started on Cistern");
+    assert_eq!(net.matches(), [2, 2, 2]);
+    net.check_places();
+
+    // Without votes, it is the next one after 15 seconds.
+    net.end_match();
+    net.wait(13.0);
+    assert_eq!(net.people[0].link.vote().unwrap().result, None);
+    net.wait(5.0);
+    assert_eq!(net.started(), "match 3 started on Depot");
+}
+
+#[test]
+fn maps_change_without_people_too() {
+    let mut net = Net::on_all_maps(1, 7, GOOD);
+    net.people[0].link.leave();
+    net.wait(1.0);
+    assert_eq!(net.server.players(), 0);
+    net.end_match();
+    net.wait(8.0);
+    assert_eq!(net.started(), "match 2 started on Viaduct");
+}
+
+#[test]
+fn a_decision_outlives_the_match() {
+    let mut net = Net::on_all_maps(1, 7, GOOD);
+    // Alone, you decide at once.
+    net.propose(0, Some(Map::Cistern));
+    assert_eq!(net.people[0].link.vote().unwrap().result, Some(0));
+    net.end_match();
+    net.wait(3.0);
+    assert_eq!(net.started(), "match 2 started on Cistern");
+}
+
+#[test]
+fn only_maps_of_the_server_can_be_asked_for() {
+    // This server has nothing but Depot.
+    let mut net = Net::new(rounds(5, 7), vec![person(0, GOOD, 100.0)]);
+    net.wait(2.0);
+    net.propose(0, Some(Map::Cistern));
+    net.propose(0, Some(Map::Practice));
+    assert!(net.people[0].link.vote().is_none());
+    // A vote for nothing is no problem.
+    net.vote(0, 200);
+    net.end_match();
+    assert!(net.people[0].link.vote().is_none());
+    net.wait(8.0);
+    assert_eq!(net.started(), "match 2 started on Depot");
+    net.propose(0, None);
+    net.vote(0, 200);
+    net.wait(3.0);
+    assert_eq!(net.started(), "match 3 started on Depot");
 }

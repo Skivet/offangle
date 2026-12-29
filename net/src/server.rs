@@ -1,5 +1,6 @@
 //! Runs the real game and decides everything that matters.
 
+use crate::ballot::{Ballot, YES};
 use crate::clock::Clock;
 use crate::delta;
 use crate::protocol::*;
@@ -29,6 +30,8 @@ const CHAT_TICKS: u32 = 10 * TICK_RATE;
 const MAX_LINES: usize = 6;
 /// Ticks between two messages of the same person. Faster ones wait.
 const CHAT_PAUSE: u32 = TICK_RATE / 2;
+/// Whoever asked for a vote can't ask again for this long.
+const PROPOSE_PAUSE: u32 = 60 * TICK_RATE;
 /// How many skins there are for the guns of bots.
 const BOT_SKINS: usize = 3;
 /// A real player sends one packet per tick; allow for bunching up.
@@ -56,6 +59,8 @@ pub enum Mode {
 #[derive(Clone)]
 pub struct Settings {
     pub mode: Mode,
+    /// Where to play bomb rounds, one after the other. At least one.
+    pub maps: Vec<Map>,
     pub bots: BotSkill,
     /// Empty if everyone may join.
     pub password: String,
@@ -119,6 +124,8 @@ struct Peer {
     /// The number of their last chat message, and when it came.
     said: u32,
     said_at: u32,
+    /// When they may ask for a vote again.
+    may_propose: u32,
 }
 
 struct Said {
@@ -143,6 +150,7 @@ pub struct Server {
     pub tick: u32,
     match_number: u32,
     over_since: Option<u32>,
+    ballot: Option<Ballot>,
     seed: u64,
     peers: Vec<Peer>,
     /// Shots of the last moments, with their tick.
@@ -161,11 +169,7 @@ pub struct Server {
     pub news: Vec<String>,
 }
 
-fn new_game(settings: &Settings, seed: u64) -> (Map, Level, Game, Crew) {
-    let map = match settings.mode {
-        Mode::Rounds { .. } => Map::Depot,
-        Mode::Deathmatch { .. } => Map::Yard,
-    };
+fn new_game(settings: &Settings, map: Map, seed: u64) -> (Level, Game, Crew) {
     let level = map.load();
     let game = match settings.mode {
         Mode::Rounds {
@@ -178,12 +182,16 @@ fn new_game(settings: &Settings, seed: u64) -> (Map, Level, Game, Crew) {
         }
     };
     let crew = Crew::new(&level, &game, seed);
-    (map, level, game, crew)
+    (level, game, crew)
 }
 
 impl Server {
-    pub fn new(settings: Settings, seed: u64) -> Self {
-        let (map, level, game, crew) = new_game(&settings, seed);
+    pub fn new(mut settings: Settings, seed: u64) -> Self {
+        if let Mode::Deathmatch { .. } = settings.mode {
+            settings.maps = vec![Map::Yard];
+        }
+        let map = settings.maps[0];
+        let (level, game, crew) = new_game(&settings, map, seed);
         let mut server = Self {
             settings,
             map,
@@ -195,6 +203,7 @@ impl Server {
             tick: 1,
             match_number: 1,
             over_since: None,
+            ballot: None,
             seed,
             peers: Vec::new(),
             shots: VecDeque::new(),
@@ -391,6 +400,7 @@ impl Server {
             skin: 0,
             said: 0,
             said_at: 0,
+            may_propose: 0,
         });
         self.send(address, &FromServer::Welcome { session });
     }
@@ -475,6 +485,83 @@ impl Server {
         }
     }
 
+    /// Asks everyone for a restart or another map, one thing at a time.
+    fn propose(&mut self, index: usize, map: Option<Map>) {
+        let peer = &mut self.peers[index];
+        let offered = map.is_none_or(|map| self.settings.maps.contains(&map));
+        let busy = self.ballot.is_some() || self.game.is_over();
+        if !offered || busy || self.tick < peer.may_propose {
+            return;
+        }
+        peer.may_propose = self.tick + PROPOSE_PAUSE;
+        let about = map.map_or(About::Restart, About::Map);
+        let name = peer.name.clone();
+        self.news.push(match map {
+            Some(map) => format!("{name} asks for {}", map.name()),
+            None => format!("{name} asks for a restart"),
+        });
+        self.ballot = Some(Ballot::propose(about, peer.session, name, self.tick));
+    }
+
+    /// The maps, beginning with the one that follows this one.
+    fn maps_to_come(&self) -> Vec<Map> {
+        let mut maps = self.settings.maps.clone();
+        let now = maps.iter().position(|map| *map == self.map);
+        let next = now.map_or(0, |at| at + 1) % maps.len();
+        maps.rotate_left(next);
+        maps
+    }
+
+    /// Once a match is over, people choose the next map, and then it starts.
+    fn after_match(&mut self) {
+        let begins = self.over_since.is_none();
+        let over_since = *self.over_since.get_or_insert(self.tick);
+        // What was already decided still happens.
+        let decided = self.ballot.as_ref().is_some_and(|b| b.passed());
+        if begins && !decided {
+            let maps = self.maps_to_come();
+            self.ballot = (maps.len() > 1).then(|| Ballot::next_map(maps, self.tick));
+        }
+        if self.ballot.is_none() && self.tick - over_since > PAUSE_AFTER_MATCH {
+            self.start_match(self.map);
+        }
+    }
+
+    /// Counts the votes and does what they decided.
+    fn count_votes(&mut self) {
+        let Some(ballot) = &mut self.ballot else {
+            return;
+        };
+        let people: Vec<u64> = self.peers.iter().map(|p| p.session).collect();
+        if let Some(option) = ballot.decide(&people, self.tick) {
+            self.news.push(match ballot.about {
+                About::NextMap => format!("next map: {}", ballot.maps[option as usize].name()),
+                _ if option == YES => "the vote passed".into(),
+                _ => "the vote failed".into(),
+            });
+        }
+        let Some((option, mut at)) = ballot.result else {
+            return;
+        };
+        if let (About::NextMap, Some(over)) = (ballot.about, self.over_since) {
+            // The final score stays up for a while, however fast they vote.
+            at = at.max(over + PAUSE_AFTER_MATCH);
+        }
+        if self.tick < at {
+            return;
+        }
+        let map = match ballot.about {
+            About::NextMap => Some(ballot.maps[option as usize]),
+            About::Restart => Some(self.map),
+            About::Map(map) => Some(map),
+        };
+        let happens = ballot.about == About::NextMap || option == YES;
+        self.ballot = None;
+        if let Some(map) = map.filter(|_| happens) {
+            self.start_match(map);
+        }
+    }
+
     fn unused_name(&self, wanted: String) -> String {
         let taken = |name: &str| self.peers.iter().any(|p| p.name == name);
         let numbered = (2..).map(|n| format!("{wanted} {n}"));
@@ -510,7 +597,8 @@ impl Server {
 
         self.hellos = 0;
         let mut people = vec![Input::default(); self.game.fighters.len()];
-        for peer in &mut self.peers {
+        let mut wishes = Vec::new();
+        for (index, peer) in self.peers.iter_mut().enumerate() {
             people[peer.seat] = peer.next_input(&self.game, self.tick);
             for press in &people[peer.seat].presses {
                 match press.act {
@@ -522,9 +610,18 @@ impl Server {
                         peer.settled |= !change;
                     }
                     Act::Skin(skin) => peer.skin = skin,
+                    Act::Propose(map) => wishes.push((index, map)),
+                    Act::Vote(option) => {
+                        if let Some(ballot) = &mut self.ballot {
+                            ballot.vote(peer.session, option);
+                        }
+                    }
                     _ => {}
                 }
             }
+        }
+        for (index, map) in wishes {
+            self.propose(index, map);
         }
         if !self.game.is_over() {
             let inputs = self.crew.inputs(|who| std::mem::take(&mut people[who]));
@@ -536,9 +633,10 @@ impl Server {
             let landed = self.game.landed.iter();
             self.landed.extend(landed.map(|hit| (self.tick, *hit)));
             self.think();
-        } else if self.tick - *self.over_since.get_or_insert(self.tick) > PAUSE_AFTER_MATCH {
-            self.start_match();
+        } else {
+            self.after_match();
         }
+        self.count_votes();
         self.change_teams();
         let oldest = self.tick.saturating_sub(KEPT as u32);
         self.shots.retain(|(tick, _)| *tick >= oldest);
@@ -563,14 +661,15 @@ impl Server {
         self.crew.think(level, tuning, bots, &self.game);
     }
 
-    fn start_match(&mut self) {
+    fn start_match(&mut self, map: Map) {
         self.seed = self.seed.wrapping_add(1);
         self.match_number += 1;
         self.over_since = None;
         self.shots.clear();
         self.landed.clear();
         self.past = Past::new();
-        (self.map, self.level, self.game, self.crew) = new_game(&self.settings, self.seed);
+        self.map = map;
+        (self.level, self.game, self.crew) = new_game(&self.settings, map, self.seed);
         for peer in &self.peers {
             self.crew.set_person(peer.seat, true);
         }
@@ -581,8 +680,9 @@ impl Server {
             peer.seen_sensors.clear();
         }
         self.think();
+        let name = map.name();
         self.news
-            .push(format!("match {} started", self.match_number));
+            .push(format!("match {} started on {name}", self.match_number));
     }
 
     /// Finds out which enemies a player could notice.
@@ -711,6 +811,11 @@ impl Server {
                 .collect(),
             said: peer.said,
             chat: self.chat_for(peer),
+            maps: self.settings.maps.clone(),
+            vote: self
+                .ballot
+                .as_ref()
+                .map(|b| b.info(peer.session, self.peers.len(), self.tick)),
         };
         let bytes = pack(&snapshot);
 

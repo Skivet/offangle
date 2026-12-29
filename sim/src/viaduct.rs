@@ -1,4 +1,4 @@
-//! A draft of a second bomb map. Site A is up on a terrace, site B down in a
+//! The second bomb map. Site A is up on a terrace, site B down in a
 //! yard, and a bridge over the plaza joins them. Whoever holds the bridge sees
 //! most, and is seen by most. Attackers start in the south.
 

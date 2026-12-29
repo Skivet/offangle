@@ -704,9 +704,9 @@ fn bots_know_where_to_fire_the_portal_gun() {
     }
 }
 
-/// The drafts get a shorter check than the first map.
+/// The other maps get a shorter check than the first one.
 #[test]
-fn bots_can_play_the_drafts() {
+fn bots_can_play_the_other_maps() {
     for map in [Map::Viaduct, Map::Cistern] {
         check_matches(map);
     }

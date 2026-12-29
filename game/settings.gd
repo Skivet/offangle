@@ -97,6 +97,8 @@ const ACTIONS := [
 	["mark", "Mark for your team", [-MOUSE_BUTTON_MIDDLE]],
 	["chat", "Chat with everyone", [KEY_Y]],
 	["chat_team", "Chat with your team", [KEY_U, KEY_ENTER]],
+	["vote_yes", "Vote yes", [KEY_J]],
+	["vote_no", "Vote no", [KEY_N]],
 	["next_weapon", "Next weapon", [-MOUSE_BUTTON_WHEEL_DOWN]],
 	["previous_weapon", "Previous weapon", [-MOUSE_BUTTON_WHEEL_UP]],
 	["last_weapon", "Last weapon", [KEY_Q]],
@@ -131,7 +133,7 @@ const PAD := {
 }
 ## What a controller has no use for: the sticks move and walk, and chatting
 ## needs a keyboard.
-const NOT_ON_PAD := ["forward", "back", "left", "right", "walk", "chat", "chat_team", "tuning", "clear_holes"]
+const NOT_ON_PAD := ["forward", "back", "left", "right", "walk", "chat", "chat_team", "vote_yes", "vote_no", "tuning", "clear_holes"]
 
 var values := DEFAULTS.duplicate()
 ## Keys are positive, mouse buttons negative.

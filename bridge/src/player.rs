@@ -9,7 +9,7 @@ use godot::classes::{
 };
 use godot::global::MouseButton;
 use godot::prelude::*;
-use net::protocol::Refusal;
+use net::protocol::{About, Refusal};
 use net::{DEFAULT_PORT, Mode, Settings, Status};
 use sim::awareness::{HEAR_STEPS, RELOAD_LOUDNESS};
 use sim::game::{Cut, Fighter, Hit, Slot, Victim, YOU};
@@ -25,8 +25,6 @@ use std::time::{Duration, Instant};
 
 /// The least time between two weapons while scrolling.
 const FASTEST_CYCLE: Duration = Duration::from_millis(50);
-/// In the order of the menu. All but the first are drafts.
-const BOMB_MAPS: [Map; 3] = [Map::Depot, Map::Viaduct, Map::Cistern];
 /// After this long without moving, the wheel lies in a notch again.
 const WHEEL_RESTS: Duration = Duration::from_millis(300);
 /// Degrees turned per mouse count at sensitivity 1, as in Counter-Strike.
@@ -97,7 +95,7 @@ struct Player {
     /// Whose last knife hit was already reported.
     knife_hits: u32,
     skin: u8,
-    /// Which of `BOMB_MAPS` bomb rounds with bots happen on.
+    /// Which of `Map::BOMB` bomb rounds with bots happen on.
     map: usize,
 
     /// Which network an own server listens on: all, unless a test says otherwise.
@@ -302,7 +300,7 @@ impl Player {
         let size = team_size.clamp(1, 5) as usize;
         let first_to = first_to.max(1);
         self.start(Client::bomb_rounds_on(
-            BOMB_MAPS[self.map],
+            Map::BOMB[self.map],
             size,
             first_to,
             competitive,
@@ -314,7 +312,13 @@ impl Player {
     /// The map for bomb rounds with bots, by its number in the menu.
     #[func]
     fn choose_map(&mut self, number: u32) {
-        self.map = (number as usize).min(BOMB_MAPS.len() - 1);
+        self.map = (number as usize).min(Map::BOMB.len() - 1);
+    }
+
+    /// The names of all maps for bomb rounds. Their places are their numbers.
+    #[func]
+    fn get_map_names() -> PackedStringArray {
+        Map::BOMB.iter().map(|m| GString::from(m.name())).collect()
     }
 
     /// The bomb map without enemies, to learn throws.
@@ -373,7 +377,8 @@ impl Player {
 
     /// Opens a server on this computer. Returns what went wrong, or nothing.
     /// Join it at `127.0.0.1`. A `size` is the players per team in rounds and
-    /// all fighters in a deathmatch; a `goal` is rounds or minutes.
+    /// all fighters in a deathmatch; a `goal` is rounds or minutes. Bomb rounds
+    /// begin on the map with this number and go on with the others.
     #[func]
     #[allow(clippy::too_many_arguments)]
     fn host(
@@ -383,6 +388,7 @@ impl Player {
         size: u32,
         goal: u32,
         difficulty: u32,
+        map: u32,
         password: GString,
     ) -> GString {
         self.leave();
@@ -398,8 +404,11 @@ impl Player {
                 minutes: goal.max(1) as f64,
             }
         };
+        let mut maps = Map::BOMB.to_vec();
+        maps.rotate_left(map as usize % Map::BOMB.len());
         let settings = Settings {
             mode,
+            maps,
             bots: skill(difficulty),
             password: password.to_string(),
         };
@@ -652,6 +661,69 @@ impl Player {
     #[func]
     fn change_team(&mut self, change: bool) {
         self.client.change_team(change);
+    }
+
+    /// The numbers of the maps the server plays, in its order. Empty offline and
+    /// in deathmatch.
+    #[func]
+    fn get_server_maps(&self) -> PackedInt32Array {
+        let maps = self.online.as_ref().map_or(&[][..], |o| o.link.maps());
+        maps.iter().filter_map(|m| map_number(*m)).collect()
+    }
+
+    /// The number of the map of this online match, or -1.
+    #[func]
+    fn get_map_number(&self) -> i64 {
+        let map = self.online.as_ref().and_then(|o| o.link.map());
+        map.and_then(map_number).map_or(-1, |m| m as i64)
+    }
+
+    /// Asks everyone on the server for the map with this number, or with -1 for
+    /// starting this one again.
+    #[func]
+    fn propose(&mut self, map: i64) {
+        if self.online.is_some() && map < Map::BOMB.len() as i64 {
+            let map = usize::try_from(map).ok().map(|m| Map::BOMB[m]);
+            self.client.propose(map);
+        }
+    }
+
+    /// Votes for an option of `get_vote`.
+    #[func]
+    fn vote(&mut self, option: i64) {
+        if let (true, Ok(option)) = (self.online.is_some(), u8::try_from(option)) {
+            self.client.vote(option);
+        }
+    }
+
+    /// What people on the server vote about, or nothing. `about` is `next_map`,
+    /// with a map for each option, or `restart` or `map`, where option 0 is yes
+    /// and 1 is no. `yours` and `result` are options, or -1.
+    #[func]
+    fn get_vote(&self) -> VarDictionary {
+        let Some(vote) = self.online.as_ref().and_then(|o| o.link.vote()) else {
+            return VarDictionary::new();
+        };
+        let number = |map: Map| map_number(map).unwrap_or(0);
+        let (about, map) = match vote.about {
+            About::NextMap => ("next_map", -1),
+            About::Restart => ("restart", -1),
+            About::Map(map) => ("map", number(map)),
+        };
+        let maps: PackedInt32Array = vote.maps.iter().map(|m| number(*m)).collect();
+        let votes: PackedInt32Array = vote.votes.iter().map(|v| *v as i32).collect();
+        let option = |option: Option<u8>| option.map_or(-1, |o| o as i64);
+        vdict! {
+            "about" => about,
+            "by" => &GString::from(&vote.by),
+            "map" => map,
+            "maps" => &maps,
+            "votes" => &votes,
+            "yours" => option(vote.yours),
+            "people" => vote.people as i64,
+            "seconds" => vote.seconds as i64,
+            "result" => option(vote.result),
+        }
     }
 
     /// Whether walls leave the view from `eye` to at least one of the spots
@@ -1625,6 +1697,10 @@ impl Player {
 }
 
 /// 0 is easy, 1 normal, 2 hard.
+fn map_number(map: Map) -> Option<i32> {
+    Map::BOMB.iter().position(|m| *m == map).map(|m| m as i32)
+}
+
 fn skill(level: u32) -> BotSkill {
     match level {
         0 => BotSkill::easy(),

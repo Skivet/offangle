@@ -1,4 +1,4 @@
-//! A draft of a third bomb map, with an underground floor. Site A is a yard at
+//! The third bomb map, with an underground floor. Site A is a yard at
 //! street level, site B the bottom of a drained pool. A cistern under the plaza
 //! joins them: whoever holds it threatens both. Attackers start in the south.
 

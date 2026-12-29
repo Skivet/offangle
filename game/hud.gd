@@ -4,6 +4,7 @@ extends ScaledLayer
 const ScoreBar := preload("res://score_bar.gd")
 const Scoreboard := preload("res://scoreboard.gd")
 const Chat := preload("res://chat.gd")
+const Vote := preload("res://vote.gd")
 ## In the order of the number keys.
 const STRIP := [0, 7, 6, 1, 2, 3, 4, 5, 8]
 ## Shown above the weapons while you carry it.
@@ -33,6 +34,7 @@ var prompt := VBoxContainer.new()
 var feed := VBoxContainer.new()
 var board := Scoreboard.new()
 var chat := Chat.new()
+var vote := Vote.new()
 ## When each fighter last marked something.
 var marked := {}
 var hurt_view := Control.new()
@@ -129,6 +131,10 @@ func _ready() -> void:
 	board.setup(player)
 	_place(chat, Control.PRESET_BOTTOM_LEFT, Vector2(34, -560), Vector2(600, 380))
 	chat.setup(player)
+	vote.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	vote.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_place(vote, Control.PRESET_CENTER_BOTTOM, Vector2(0, -36))
+	vote.setup(player)
 
 	shop.set_script(preload("res://shop.gd"))
 	root.add_child(shop)

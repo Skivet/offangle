@@ -126,12 +126,16 @@ survive, you keep your things. Some servers let you pick guns for free instead.
 4. What you carry, and the key for each.
 5. Bullets left.
 
-### Other maps
+### The maps
 
-Servers play the map *Depot*. Against bots, you can also try two drafts under
-*Bomb rounds → Map*: *Viaduct*, with a bridge between the sites, and *Cistern*,
-where B is at the bottom of a drained pool and an underground hall leads to both
-sites.
+There are three: *Depot*, *Viaduct*, with a bridge between the sites, and
+*Cistern*, where B is at the bottom of a drained pool and an underground hall
+leads to both sites. To get to know them against bots, choose one under *Bomb
+rounds → Map*.
+
+After a match on a server, everyone votes for the next map: press its number. To
+start a match again or go to another map right away, press Esc and choose *Vote*.
+The others are asked, and more than half of the people have to agree.
 
 ![Site B on Cistern, with the way into the underground hall at the back](images/cistern.jpg)
 
@@ -154,6 +158,7 @@ sites.
 | G | Throw your gun to a teammate; hold it to throw the bomb at once |
 | Middle click | Mark a spot for your team |
 | U, Y | Chat with your team, with everyone |
+| J, N | Vote yes or no, when someone on the server asks |
 | Tab | Scoreboard |
 
 You pick up guns by walking over them. If you'd rather not, turn that off under

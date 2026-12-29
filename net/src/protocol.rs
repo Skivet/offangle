@@ -128,6 +128,36 @@ pub struct Snapshot {
     pub said: u32,
     /// What was said in the last seconds.
     pub chat: Vec<Line>,
+    /// The maps of this server, in their order.
+    pub maps: Vec<Map>,
+    pub vote: Option<VoteInfo>,
+}
+
+/// What a vote is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum About {
+    /// Where to play after this match. Each map is an option.
+    NextMap,
+    /// Whether to start again, or on another map: yes is option 0, no is 1.
+    Restart,
+    Map(Map),
+}
+
+/// A vote, as one player sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VoteInfo {
+    pub about: About,
+    /// Who asked for it. Nobody asks for the next map.
+    pub by: String,
+    pub maps: Vec<Map>,
+    /// The votes for each option.
+    pub votes: Vec<u8>,
+    pub yours: Option<u8>,
+    /// How many people are on the server.
+    pub people: u8,
+    pub seconds: u8,
+    /// The option that won.
+    pub result: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

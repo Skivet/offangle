@@ -10,6 +10,7 @@ const Crosshair := preload("res://crosshair.gd")
 const SideButton := preload("res://side_button.gd")
 const Choice := preload("res://choice.gd")
 const Toggle := preload("res://toggle.gd")
+const Vote := preload("res://vote.gd")
 
 var shade := ColorRect.new()
 var blur := ShaderMaterial.new()
@@ -34,6 +35,9 @@ var team_buttons: Array[Button] = []
 var team_names: Array[Label] = []
 var team_lists: Array[Label] = []
 var team_note: Label
+## The vote on the open page, to notice when it changes.
+var vote_shown := {}
+var vote_note: Label
 var updates: HTTPRequest = preload("res://updates.gd").new()
 
 
@@ -109,6 +113,8 @@ func play(start: Callable) -> void:
 func _process(_delta: float) -> void:
 	if team_note and team_note.is_visible_in_tree():
 		_fill_teams()
+	if page.visible and current == "Vote":
+		_watch_vote()
 	# Nothing in the way of the city before a game starts.
 	if root.visible and not in_game:
 		viewmodel.hide()
@@ -236,6 +242,7 @@ func _fill_side() -> void:
 	if online:
 		if not player.get_round().is_empty():
 			_side_button("Change team", _show_teams)
+		_side_button("Vote", _show_vote)
 		_side_button("Leave server", _leave)
 		_space(side, 18)
 	side.add_child(caption("Play"))
@@ -270,7 +277,7 @@ func _side_button(text: String, action: Callable) -> void:
 
 func _show_rounds() -> void:
 	var rows := _new_page("Bomb rounds", "Attackers plant the bomb at A or B, defenders stop them. No respawns until the next\nround, and the teams swap sides at half time.")
-	_choice(rows, "Map", "map", ["Depot", "Viaduct (draft)", "Cistern (draft)"], [0, 1, 2])
+	_map_choice(rows, "Map")
 	_choice(rows, "Guns", "competitive", ["Cost points you earn", "Free to pick"], [true, false])
 	_number(rows, "Players per team", "team_size", 1, 5, 1, "%d")
 	_choice(rows, "Difficulty", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
@@ -367,6 +374,59 @@ func _fill_teams() -> void:
 	team_note.text = note
 
 
+## Answers the vote that is going on, or starts one.
+func _show_vote() -> void:
+	var vote := player.get_vote()
+	vote_shown = _without_time(vote)
+	vote_note = plain(17, DIM)
+	if vote:
+		var rows := _new_page("Vote", Vote.question(vote))
+		var names := Vote.options(vote)
+		var buttons := []
+		for i in names.size():
+			var button := _button("%s  ·  %d" % [names[i], vote.votes[i]], func() -> void:
+				player.vote(i)
+				resume(), vote.yours == i)
+			button.disabled = vote.result >= 0
+			buttons.append(button)
+		_side_by_side(rows, buttons)
+		rows.add_child(vote_note)
+		_watch_vote()
+		return
+	var rows := _new_page("Vote", "It happens as soon as more than half of the people on the server say yes.")
+	rows.add_child(_button("Start the match again", _propose.bind(-1)))
+	var others := Array(player.get_server_maps()).filter(func(map: int) -> bool: return map != player.get_map_number())
+	if others:
+		_space(rows, 10)
+		rows.add_child(caption("Or go to another map now"))
+		_side_by_side(rows, others.map(func(map: int) -> Button:
+			return _button(Player.get_map_names()[map], _propose.bind(map))))
+	vote_note.text = "You can ask once a minute."
+	if player.get_server_maps().size() > 1:
+		vote_note.text += " After each match, everyone votes for the next map."
+	rows.add_child(vote_note)
+
+
+func _propose(map: int) -> void:
+	player.propose(map)
+	resume()
+
+
+func _without_time(vote: Dictionary) -> Dictionary:
+	var rest := vote.duplicate()
+	rest.erase("seconds")
+	return rest
+
+
+func _watch_vote() -> void:
+	var vote := player.get_vote()
+	if _without_time(vote) != vote_shown:
+		_show_vote()
+	elif vote:
+		var decided := Vote.outcome(vote)
+		vote_note.text = decided if decided else "%d seconds left" % vote.seconds
+
+
 func _show_online(trouble := "") -> void:
 	var rows := _new_page("Play online", "Got an invite? Copy it, then press the button. The game remembers it.")
 	if trouble:
@@ -401,6 +461,7 @@ func _show_online(trouble := "") -> void:
 	_space(rows, 18)
 	rows.add_child(caption("Or open a server on this computer"))
 	_choice(rows, "Mode", "host_mode", ["Bomb rounds", "Deathmatch"], [0, 1])
+	_map_choice(rows, "First map in bomb rounds")
 	_choice(rows, "Guns in bomb rounds", "competitive", ["Cost points you earn", "Free to pick"], [true, false])
 	_choice(rows, "Bots", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
 	_text(rows, "Password", "host_password", "none: anyone can join", 64, true)
@@ -425,7 +486,7 @@ func _host() -> void:
 	var values: Dictionary = Settings.values
 	var rounds: bool = values.host_mode == 0
 	var trouble: String = player.host(rounds, values.competitive, values.team_size if rounds else values.bots + 1,
-			values.first_to if rounds else values.minutes, values.difficulty, values.host_password)
+			values.first_to if rounds else values.minutes, values.difficulty, values.map, values.host_password)
 	if trouble:
 		_show_online(trouble)
 	else:
@@ -468,7 +529,7 @@ func _show_settings(which := "Mouse") -> void:
 			var keys := GridContainer.new()
 			keys.columns = 2
 			keys.add_theme_constant_override("h_separation", 40)
-			keys.add_theme_constant_override("v_separation", 4)
+			keys.add_theme_constant_override("v_separation", 1)
 			for action: Array in Settings.ACTIONS:
 				keys.add_child(_bind_row(action[0], action[1]))
 			rows.add_child(keys)
@@ -783,6 +844,11 @@ func _choice(parent: Node, title: String, key: String, names: Array, options: Ar
 		if after:
 			after.call())
 	row.add_child(picker)
+
+
+func _map_choice(parent: Node, title: String) -> void:
+	var names := Array(Player.get_map_names())
+	_choice(parent, title, "map", names, range(names.size()))
 
 
 func _bind_row(action: String, title: String, pad := false) -> HBoxContainer:

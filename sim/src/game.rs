@@ -1,7 +1,7 @@
 //! One tick of the whole game: everyone's movement, shots, portals, grenades,
 //! hits and deaths.
 
-use crate::arena::{Level, Spawn};
+use crate::arena::{Level, Map, Spawn};
 use crate::body::{self, HEALTH, Part, Pose};
 use crate::dealt::Dealt;
 use crate::duel::{Blow, Fallen, Held, LAST_SHOTS_SECONDS};
@@ -135,6 +135,10 @@ pub enum Act {
     /// Buys something, or gives it back. Where nothing costs points, picks the
     /// main gun.
     Shop(Item),
+    /// Asks everyone on a server for another map, or to start this one again.
+    Propose(Option<Map>),
+    /// Votes for one of the options on a server.
+    Vote(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -200,7 +204,9 @@ impl Input {
                 | Act::Swing(_)
                 | Act::ChangeTeam(_)
                 | Act::Mark
-                | Act::Shop(_) => true,
+                | Act::Shop(_)
+                | Act::Propose(_)
+                | Act::Vote(_) => true,
             };
             time(p.at) && aim(&p.aim) && act
         };
@@ -1326,7 +1332,7 @@ fn act(
     let aim = press.aim.turned(body.turn);
     match press.act {
         // Handled by whoever runs the bots, and by servers.
-        Act::Call(_) | Act::ChangeTeam(_) | Act::Skin(_) => {}
+        Act::Call(_) | Act::ChangeTeam(_) | Act::Skin(_) | Act::Propose(_) | Act::Vote(_) => {}
         Act::Mark => next.mark(world, who, body.eye(), aim, time),
         Act::Shop(item) => next.shop(who, item),
         Act::Drop => {
