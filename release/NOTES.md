@@ -1,16 +1,9 @@
-Early test version. Everyone, including the server, needs this same version: 0.4.5 can't join 0.4.6 servers.
+Early test version. Everyone, including the server, needs this same version: 0.4.6 can't join 0.4.7 servers.
 
-## What's fixed
+## What's new
 
-- **Bots no longer forget the bomb over a duel.** Two bots that kept missing each other from far away could stand there for the rest of the round.
-- **Joining a running match or changing teams** no longer shows old kills, points you didn't earn, a red flash or portal sounds.
-- **The video settings fit on the screen.** They are on two pages now.
-- **Resetting all settings** keeps your name and the server's address and password.
-- **Falling through a floor and ceiling portal for a long time** no longer throws you out of the map. There is a top speed now, far above anything else in the game.
-- **Nobody gets stuck at the foot of a steep ramp** any more. In rare cases you ended up slightly inside it.
-- **Joining a server by a name with several addresses**, such as `localhost`, works.
-- **The menu stays in charge** if it opens while you type in the chat.
-- **The first knife hit in a new match** always shows its hit marker.
+- **Nobody gets out of the map any more.** A portal grenade could open a portal on top of the outer walls. It led up there and out of the map, where you kept falling while the round went on. Now no portal opens there and nobody gets over the walls. Grenades still fly over.
+- **Servers need about 70% less time for each step of the game**, so full matches with ten people run smoothly on slower computers, too. Nothing about what you see or hear changed.
 
 ## Install
 
