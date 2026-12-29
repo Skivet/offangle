@@ -202,7 +202,8 @@ jobs:
         run: |
           chmod +x libraries/fingerprint
           libraries/fingerprint | tee libraries/fingerprint-macos.txt
-          test "$(grep -h rules libraries/fingerprint-*.txt | sort -u | wc -l)" = 1
+          # On a Mac, wc puts spaces before the number.
+          test "$(grep -h rules libraries/fingerprint-*.txt | sort -u | wc -l)" -eq 1
       - run: bash release/start.sh macos
 
   mac-release:
