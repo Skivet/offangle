@@ -14,18 +14,30 @@ It is an early version, and everything may still change.
 | ![An orange portal opening in a ring of glowing triangles, with the other end of the street behind it](docs/images/portals.jpg) | **Portals.** People, bullets, grenades, smoke and sight all go through, and everyone can use everyone's. Blasts destroy them. |
 | ![A green portal with a view of site B behind the wall, and the other half in the hand](docs/images/portal-pair.jpg) | **Portal pairs.** Two grenades that belong together. Throw one over a wall now and the other when you need it. |
 | ![Smoke with a large hole blown into its front](docs/images/smoke.jpg) | **Smoke** fills the space it lands in, pours through portals, and is torn open by blasts. |
+| ![A sensor on the ground, reporting that it hears one person](docs/images/sensor.jpg) | **Sensors**, only for defenders. They warn the team when enemies run past. Attackers can walk by silently or shoot them. |
 | ![The gun held at an angle during a slide](docs/images/slide.jpg) | **Movement.** Counter-strafing and air-strafing as in Counter-Strike, plus a slide out of a sprint. Good hops are rewarded, within limits. |
 | ![The shop with its prices before a round](docs/images/shop.jpg) | **Bomb rounds** with points to spend, and bots on both sides that follow a team plan. |
 
 ## Download
 
-Ready-made versions for Linux and Windows are under *Releases* on GitHub, with
-instructions. The one for Mac can follow hours later; until then, build it from
-source as below. A release can only join servers of the same version.
+Get the newest version from [Releases](https://github.com/Skivet/offangle/releases),
+then unpack it and start it:
+
+| System | File | Start |
+|---|---|---|
+| Windows | `Offangle-windows.zip` | `Offangle.exe` |
+| Mac | `Offangle-macos.zip` | *Offangle*, from the Applications folder |
+| Linux | `Offangle-linux.tar.gz` | `Offangle.x86_64` |
+
+**[How to play](docs/PLAY.md)** shows every step with pictures: installing, the
+warnings from Windows and macOS, joining a server, and your first round.
+
+A release can only join servers of the same version. The Mac file can appear
+later than the others.
 
 ## Play
 
-Needs Rust and Godot 4.8.
+To run it from source, you need Rust and Godot 4.8.
 
 ```sh
 cargo build && godot --path game
@@ -377,7 +389,7 @@ docker compose up -d --build
   - `pad.gd`: controllers. Their buttons become the same actions as keys.
   - `icons/`: the weapon pictures, drawn from the real models. After changing a
     gun, run `godot --path game -s tools/make_icons.gd`.
-- `docs/images/`: the pictures on this page.
+- `docs/`: `PLAY.md` is the guide for players, and `images/` has all pictures.
 
 ## Test
 
@@ -402,7 +414,8 @@ git tag v0.4.0 && git push origin v0.4.0
 ```
 
 `.github/workflows/build.yml` tests and packs the game, and starts each package
-once before publishing it. The Mac version follows when GitHub has a Mac free.
+once before publishing it. If the menus or the display changed, take new pictures
+for `docs/images/`, too. The Mac version follows when GitHub has a Mac free.
 Versions below 1.0 are marked as pre-releases.
 
 ## License
