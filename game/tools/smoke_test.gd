@@ -33,6 +33,16 @@ func _run() -> void:
 		else:
 			bot_shots += 1)
 
+	# On a Mac the window comes to the front, goes back and returns. Controllers
+	# only count in front.
+	var in_front := 0
+	for i in 40:
+		in_front = in_front + 1 if root.has_focus() else 0
+		if in_front == 5:
+			break
+		await _seconds(0.1)
+	_check("opens in the menu, paused", player.paused and menu.root.visible)
+
 	# Parts named on the command line, or all of them.
 	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"], [KEY_6, 6, "sniper"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "watching": _watching, "sensor": _sensor, "bomb": _bomb, "bomb_in_hand": _bomb_in_hand, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
@@ -572,6 +582,7 @@ func _shooting() -> void:
 	_check("mouse turns by the CS amount (%.2f deg)" % turned, absf(turned + 30.0) < 0.05)
 
 	var frame := Engine.get_process_frames()
+	shots.clear()
 	_mouse(true)
 	_mouse(false)
 	while shots.is_empty() and Engine.get_process_frames() < frame + 20:
@@ -648,7 +659,7 @@ func _shift(down: bool) -> void:
 
 func _menus() -> void:
 	await _key_labels()
-	_check("opens in the menu, paused", player.paused and menu.root.visible)
+	menu.open()
 	await _save("menu")
 	menu._show_deathmatch()
 	await _save("menu_deathmatch")
@@ -757,9 +768,11 @@ func _weapons() -> void:
 		seen.append(player.get_slot())
 	_check("a notch in small steps is one weapon %s" % [seen], seen == [7, 6, 1])
 	await _seconds(0.4)
-	_turn_wheel(0.25)
-	await _seconds(0.1)
-	_check("touching the wheel does nothing", player.get_slot() == 1)
+	# macOS reports how fast it turns instead, so there every event counts.
+	if OS.get_name() != "macOS":
+		_turn_wheel(0.25)
+		await _seconds(0.1)
+		_check("touching the wheel does nothing", player.get_slot() == 1)
 	await _seconds(0.4)
 	var changes := 0
 	var last := player.get_slot()

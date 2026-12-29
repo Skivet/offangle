@@ -241,7 +241,13 @@ func _send(action: String, pressed: bool) -> void:
 	var event := InputEventAction.new()
 	event.action = action
 	event.pressed = pressed
-	Input.parse_input_event(event)
+	# Windows and macOS drop what parse_input_event sends while another event is
+	# being handled, as is the case here.
+	if pressed:
+		Input.action_press(action)
+	else:
+		Input.action_release(action)
+	get_viewport().push_input(event)
 
 
 # The menu.
