@@ -219,6 +219,12 @@ pub struct World {
 }
 
 impl World {
+    /// The height of the lowest floor. The street is at 0.
+    pub fn bottom(&self) -> f32 {
+        let tops = self.brushes.iter().map(|b| b.maxs.y);
+        tops.fold(0.0, f32::min)
+    }
+
     pub fn trace(&self, start: Vec3, end: Vec3, hull: Hull) -> Trace {
         Self::trace_brushes(self.brushes.iter(), start, end, hull)
     }

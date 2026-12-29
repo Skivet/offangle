@@ -297,7 +297,7 @@ fn it_comes_back_from_where_nobody_gets() {
 /// From anywhere to anywhere, running and jumping.
 #[test]
 fn no_throw_gets_it_stuck() {
-    let maps = [Map::Depot, Map::Viaduct].map(|map| {
+    let maps = [Map::Depot, Map::Viaduct, Map::Cistern].map(|map| {
         std::thread::spawn(move || {
             let mut scene = Scene::new(map);
             let spots = Nav::build(&scene.level).reachable(scene.plant());

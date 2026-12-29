@@ -22,6 +22,8 @@ impl ArenaMesh {
         tool.begin(PrimitiveType::TRIANGLES);
         let mut shade = SurfaceTool::new_gd();
         shade.begin(PrimitiveType::TRIANGLES);
+        // Nothing lies below the lowest floor, so its shadow falls nowhere.
+        let bottom = world.bottom();
         for (index, face) in world
             .brushes
             .iter()
@@ -29,7 +31,7 @@ impl ArenaMesh {
             .flat_map(|(i, b)| b.faces.iter().map(move |face| (i, face)))
         {
             let color = look(index, &world.brushes[index]);
-            let is_floor = color.r == 0.0;
+            let is_lowest = world.brushes[index].bounds().1.y <= bottom;
             let normal = (face[1] - face[0]).cross(face[2] - face[0]).normalize();
             // Where a point lies on the face, from its lower left corner.
             let right = if normal.y.abs() > 0.9 {
@@ -54,7 +56,7 @@ impl ArenaMesh {
                     tool.set_uv2(high - low);
                     tool.set_normal(Vector3::new(normal.x, normal.y, normal.z));
                     tool.add_vertex(to_meters(vertex));
-                    if !is_floor {
+                    if !is_lowest {
                         shade.add_vertex(to_meters(vertex));
                     }
                 }
@@ -87,13 +89,14 @@ pub fn look(index: usize, brush: &Brush) -> Color {
     let mins = points().fold(sim::Vec3::INFINITY, sim::Vec3::min);
     let maxs = points().fold(sim::Vec3::NEG_INFINITY, sim::Vec3::max);
     let size = maxs - mins;
+    let (long, short) = (size.x.max(size.z), size.x.min(size.z));
     let kind = if brush.wooden {
         1.0
-    } else if maxs.y <= 0.0 {
+    } else if maxs.y <= 0.0 && (long > 145.0 || short < 40.0) {
         0.0
     } else if size.y >= 200.0 {
         0.25
-    } else if size.x.max(size.z) <= 145.0 && size.y >= 60.0 {
+    } else if long <= 145.0 && size.y >= 60.0 {
         0.75
     } else {
         0.5

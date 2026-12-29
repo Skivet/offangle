@@ -270,7 +270,7 @@ func _side_button(text: String, action: Callable) -> void:
 
 func _show_rounds() -> void:
 	var rows := _new_page("Bomb rounds", "Attackers plant the bomb at A or B, defenders stop them. No respawns until the next\nround, and the teams swap sides at half time.")
-	_choice(rows, "Map", "draft_map", ["Depot", "Viaduct (a draft)"], [false, true])
+	_choice(rows, "Map", "map", ["Depot", "Viaduct (draft)", "Cistern (draft)"], [0, 1, 2])
 	_choice(rows, "Guns", "competitive", ["Cost points you earn", "Free to pick"], [true, false])
 	_number(rows, "Players per team", "team_size", 1, 5, 1, "%d")
 	_choice(rows, "Difficulty", "difficulty", ["Easy", "Normal", "Hard"], [0, 1, 2])
@@ -279,7 +279,7 @@ func _show_rounds() -> void:
 	var start := func(watch: bool) -> void:
 		play(func() -> void:
 			player.set_difficulty(Settings.values.difficulty)
-			player.use_draft_map(Settings.values.draft_map)
+			player.choose_map(Settings.values.map)
 			player.start_rounds(Settings.values.team_size, Settings.values.first_to, Settings.values.competitive, watch))
 	_side_by_side(rows, [_button("Start", start.bind(false), true), _button("Just watch the bots", start.bind(true))])
 

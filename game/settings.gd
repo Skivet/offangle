@@ -49,7 +49,7 @@ const DEFAULTS := {
 	"team_size": 5,
 	"first_to": 7,
 	"competitive": true,
-	"draft_map": false,
+	"map": 0,
 	"name": "",
 	"address": "",
 	"password": "",

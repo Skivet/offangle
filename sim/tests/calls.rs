@@ -81,12 +81,16 @@ fn all<T: Send>(maps: &[Map], seeds: u64, run: impl Fn(Map, u64, usize) -> T + S
 
 #[test]
 fn bots_follow_a_person_who_pushes_without_a_call() {
-    let runs = all(&[Map::Depot, Map::Viaduct], 6, |map, seed, site| {
-        let (plan, came) = push(map, site, None, site, seed);
-        let name = ["A", "B"][site];
-        println!("LAB {map:?} {seed}, pushing {name}, plan \"{plan}\": {came} of 4 came");
-        (plan.ends_with(name), came)
-    });
+    let runs = all(
+        &[Map::Depot, Map::Viaduct, Map::Cistern],
+        6,
+        |map, seed, site| {
+            let (plan, came) = push(map, site, None, site, seed);
+            let name = ["A", "B"][site];
+            println!("LAB {map:?} {seed}, pushing {name}, plan \"{plan}\": {came} of 4 came");
+            (plan.ends_with(name), came)
+        },
+    );
     // One may be held up by a fight on the way.
     assert!(runs.iter().all(|(_, came)| *came >= 3));
     assert!(runs.iter().any(|(fits, _)| !fits), "every plan fit anyway");

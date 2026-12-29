@@ -56,8 +56,7 @@ Godot reports missing sounds or an unknown `Player` type.
   know to be waiting outside. You can overrule your team's plan with a call, or
   by pushing the other site: after a second, the bots come along. "Just watch
   the bots" shows how they do it.
-  *Viaduct* is the draft of a second map, only for matches against bots so far:
-  A is up on a terrace, B down in a yard, and a bridge joins them.
+  You choose the map before you start, see [Maps](#maps).
 - **Deathmatch**: everyone against everyone.
 - **Throws**, under Practice: the bomb map with marked throws. Stand in a ring,
   put the crosshair on the dot, throw. While you hold a grenade, a line shows
@@ -67,6 +66,22 @@ Godot reports missing sounds or an unknown `Player` type.
 ![The start screen, with the modes on the left and the city behind them](docs/images/menu.jpg)
 
 All keys can be changed under Settings. Esc opens the menu during a game.
+
+### Maps
+
+| Bomb map | A | B | Between them |
+|---|---|---|---|
+| *Depot* | On a low platform | In a yard | Mid, with doors |
+| *Viaduct*, a draft | Up on a terrace | Down in a yard | A bridge over the plaza |
+| *Cistern*, a draft | In a yard with a ledge | At the bottom of a drained pool | A plaza, and a hall below it |
+
+The drafts are only for matches against bots so far. Servers always play Depot.
+
+![Site B on Cistern: a drained pool with crates, and the way into the hall below the plaza](docs/images/cistern.jpg)
+
+On *Cistern*, whoever holds the hall below the plaza threatens both sites. Ways
+into it are a ramp and a shaft from the plaza, a gate from B and a ramp from A.
+You can also jump into the pool from its rim. Bots rarely go through the hall.
 
 | Key | Action |
 |---|---|
@@ -119,8 +134,9 @@ button under Buttons.
 - **Top**: the time and both scores, with a mark for everyone who is still alive.
   Your team is blue, the other one orange-red. The middle turns red once the bomb
   is planted.
-- **Left**: the map of the level, with your team and the enemies it sees. Health
-  is at the bottom, and your points above it in competitive rounds.
+- **Left**: the map of the level, with your team and the enemies it sees. What
+  lies below the street is green, on *Cistern*. Health is at the bottom, and your
+  points above it in competitive rounds.
 - **Right**: who killed whom and with what. A yellow target stands for a
   headshot. Below that is everything you carry, with its key, and your ammo.
 - **Tab** shows kills, deaths, your team's points and, online, everyone's ping.
@@ -378,7 +394,7 @@ docker compose up -d --build
   units and a 128 Hz tick.
   - `movement`, `rifle`, `body`, `portal`, `grenade`: how things behave.
   - `game`: one tick of everything together. `rounds`: the bomb mode.
-  - `arena`, `depot`, `viaduct`: the levels. `nav`: finds routes on any level.
+  - `arena`, `depot`, `viaduct`, `cistern`: the levels. `nav`: finds routes on any level.
   - `bot`: one bot. `tactics`: the plan of a team.
   - `client`: turns mouse and keys at any frame rate into ticks, and makes
     shots appear on the next frame.
@@ -416,11 +432,12 @@ docker compose up -d --build
 
 ```sh
 cargo test
-godot --path game -s tools/smoke_test.gd -- --no-save   # opens a window for two minutes
+godot --path game -s tools/smoke_test.gd -- --no-save   # opens a window for a few minutes
 ```
 
 Add part names such as `portals` or `rounds` after `--no-save` to run only
-those. `join` needs a running server: `join address=127.0.0.1`.
+those. `join` needs a running server: `join address=127.0.0.1`. Keep the window in
+front and leave the mouse alone, or some checks fail.
 
 Godot 4.8 occasionally hangs while exiting on Wayland, even with an empty
 project. The game then ends itself after four seconds, with exit code 142.

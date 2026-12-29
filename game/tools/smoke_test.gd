@@ -45,7 +45,7 @@ func _run() -> void:
 
 	# Parts named on the command line, or all of them.
 	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"], [KEY_6, 6, "sniper"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "watching": _watching, "sensor": _sensor, "bomb": _bomb, "bomb_in_hand": _bomb_in_hand, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
-		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
+		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "cistern": _cistern, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
 		await parts[part].call()
@@ -1457,6 +1457,21 @@ func _sounds() -> void:
 	if not out.is_empty():
 		record.get_recording().save_to_wav(out.path_join("sounds.wav"))
 	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
+
+
+## The map with a floor below the street.
+func _cistern() -> void:
+	player.choose_map(2)
+	menu.play(player.start_rounds.bind(1, 4, false, false))
+	while player.get_round().phase != "live":
+		await _seconds(0.1)
+	player.teleport(Vector3(0, -100, 200), 0.0, 0.0)
+	await _seconds(0.5)
+	var feet: float = player.get_fighters()[0].position.y
+	_check("stands in the cistern (%.2f m)" % feet, player.is_on_ground() and absf(feet + 3.25) < 0.05)
+	_check("which is on the radar", not player.get_map_depths().is_empty())
+	await _save("cistern")
+	player.choose_map(0)
 
 
 func _marks() -> void:

@@ -177,6 +177,7 @@ func _dress_walls() -> void:
 			_roof(box, luck)
 		elif box.size.y > 12.0:
 			_billboards(box, luck)
+	_light_depths(boxes)
 	surface.set_shader_parameter("fronts", ImageTexture.create_from_image(fronts))
 	for color: Color in by_color:
 		var material := ShaderMaterial.new()
@@ -211,8 +212,9 @@ func _give_mirror(surface: ShaderMaterial, boxes: Array) -> void:
 	var low := PackedVector4Array()
 	var high := PackedVector4Array()
 	var cuts := PackedVector4Array()
-	# The floor doesn't mirror itself.
-	var seen := range(boxes.size()).filter(func(i: int) -> bool: return boxes[i].end.y >= 0.1)
+	# The floor doesn't mirror itself, but a pit mirrors its walls.
+	var bottom := _bottom(boxes)
+	var seen := range(boxes.size()).filter(func(i: int) -> bool: return boxes[i].end.y >= bottom + 0.1)
 	var ramps := seen.filter(func(i: int) -> bool: return slopes[i] != Vector4.ZERO).slice(0, MAX_RAMPS)
 	var others := seen.filter(func(i: int) -> bool: return slopes[i] == Vector4.ZERO).slice(0, MAX_MIRRORED - ramps.size())
 	var groups: Array[Array] = []
@@ -260,6 +262,32 @@ func _group(boxes: Array, which: Array, groups: Array[Array]) -> void:
 	var half := which.size() / 2
 	_group(boxes, which.slice(0, half), groups)
 	_group(boxes, which.slice(half), groups)
+
+
+## The height of the lowest floor. The street is at 0.
+func _bottom(boxes: Array) -> float:
+	return boxes.reduce(func(low: float, box: AABB) -> float: return minf(low, box.end.y), 0.0)
+
+
+## Lamps below the street, lower than elsewhere because of the ceiling.
+func _light_depths(boxes: Array) -> void:
+	var bottom := _bottom(boxes)
+	if bottom > -2.5:
+		return
+	for box: AABB in boxes:
+		if box.position.y > bottom + 0.1 or box.end.y < bottom + 2.5:
+			continue
+		var middle := box.get_center()
+		for turn in 4:
+			var out := Vector3(0, 0, 1).rotated(Vector3.UP, turn * PI / 2).round()
+			var along := Vector3(1, 0, 0).rotated(Vector3.UP, turn * PI / 2).round()
+			var count := floori((absf(box.size.dot(along)) - 0.6) / SPACING)
+			# Each lamp costs time to draw, so there are only as many as it takes.
+			for i in range(count / 2 % 4, count, 4):
+				var at := middle + out * absf(box.size.dot(out)) / 2.0 + along * (i - (count - 1) / 2.0) * SPACING
+				at.y = bottom
+				if _is_free(boxes, at, out, along, 0.6, 1.9, 2.5):
+					_lamp(Transform3D(Basis(along, Vector3.UP, out), at), _area_color(at), 2.2)
 
 
 ## Room in front of the wall, and wall behind it.
@@ -461,18 +489,19 @@ func _sign(place: Transform3D, color: Color) -> void:
 
 
 ## A tube of light in a metal rail.
-func _lamp(place: Transform3D, color: Color) -> void:
-	_box(METAL, Vector3(1.10, 0.13, 0.06), place, Vector3(0, 3.05, 0.03))
-	_box(color, Vector3(0.96, 0.045, 0.05), place, Vector3(0, 3.05, 0.08))
-	_halo(color, Vector2(3.4, 2.4), place, Vector3(0, 3.05, 0.14))
+func _lamp(place: Transform3D, color: Color, high := 3.05) -> void:
+	_box(METAL, Vector3(1.10, 0.13, 0.06), place, Vector3(0, high, 0.03))
+	_box(color, Vector3(0.96, 0.045, 0.05), place, Vector3(0, high, 0.08))
+	_halo(color, Vector2(3.4, 2.4), place, Vector3(0, high, 0.14))
 	var shine := OmniLight3D.new()
 	shine.light_color = color.lerp(Color.WHITE, 0.25)
 	shine.light_energy = 1.8
 	shine.omni_range = 6.5
 	shine.distance_fade_enabled = true
-	shine.distance_fade_begin = 35.0
-	shine.distance_fade_length = 10.0
-	shine.position = place * Vector3(0, 3.0, 0.7)
+	# From the street, nobody sees far into what lies below.
+	shine.distance_fade_begin = 35.0 if place.origin.y > -1.0 else 14.0
+	shine.distance_fade_length = 10.0 if place.origin.y > -1.0 else 6.0
+	shine.position = place * Vector3(0, high - 0.05, 0.7)
 	pieces.add_child(shine)
 
 

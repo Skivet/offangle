@@ -9,6 +9,7 @@ pub mod awareness;
 pub mod body;
 pub mod bomb;
 pub mod bot;
+pub mod cistern;
 pub mod client;
 pub mod crew;
 pub mod dealt;

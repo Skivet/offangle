@@ -7,7 +7,7 @@ use sim::{BotSkill, Client, Input, Keys, Map, State, TICK, Tuning, Vec3, step};
 
 #[test]
 fn there_are_ways_over_ledges() {
-    for map in [Map::Yard, Map::Depot, Map::Viaduct] {
+    for map in [Map::Yard, Map::Depot, Map::Viaduct, Map::Cistern] {
         let level = map.load();
         let begin = std::time::Instant::now();
         let nav = Nav::build(&level);
@@ -116,7 +116,7 @@ fn gets_over(map: &sim::Level, from: Vec3, to: Vec3) -> bool {
 
 #[test]
 fn ways_over_ledges_work_even_with_a_bad_run_up() {
-    for map in [Map::Yard, Map::Depot, Map::Viaduct] {
+    for map in [Map::Yard, Map::Depot, Map::Viaduct, Map::Cistern] {
         let level = map.load();
         let nav = Nav::build(&level);
         let all: Vec<_> = nav.leaps().collect();

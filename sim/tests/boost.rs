@@ -205,6 +205,7 @@ fn nobody_gets_over_the_outer_walls() {
         (Map::Yard, 1024.0f32),
         (Map::Depot, 1536.0),
         (Map::Viaduct, 1536.0),
+        (Map::Cistern, 1536.0),
     ] {
         let world = map.load().world;
         let (mut inside, mut outside) = (0.0f32, f32::INFINITY);

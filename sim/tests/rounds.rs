@@ -10,7 +10,7 @@ use sim::{Client, Game, Keys, Map, State, TICK, Tuning, Vec3, depot::depot};
 
 #[test]
 fn every_useful_place_on_the_maps_can_be_reached() {
-    for map in [Map::Depot, Map::Viaduct] {
+    for map in [Map::Depot, Map::Viaduct, Map::Cistern] {
         check_places(&map.load());
     }
 }
@@ -684,7 +684,7 @@ fn reloading_nearby_can_be_heard() {
 
 #[test]
 fn bots_know_where_to_fire_the_portal_gun() {
-    for map in [Map::Depot, Map::Viaduct] {
+    for map in [Map::Depot, Map::Viaduct, Map::Cistern] {
         let level = map.load();
         let nav = Nav::build(&level);
         let tactics = sim::tactics::Tactics::new(1, 10, &level, &nav);
@@ -704,12 +704,19 @@ fn bots_know_where_to_fire_the_portal_gun() {
     }
 }
 
-/// The draft of the second map gets a shorter check than the first.
+/// The drafts get a shorter check than the first map.
 #[test]
-fn bots_can_play_the_draft_map() {
+fn bots_can_play_the_drafts() {
+    for map in [Map::Viaduct, Map::Cistern] {
+        check_matches(map);
+    }
+}
+
+fn check_matches(map: Map) {
+    let bottom = map.load().world.bottom();
     let matches = [1, 2, 3].map(|seed| {
         std::thread::spawn(move || {
-            let mut client = Client::bomb_rounds_on(Map::Viaduct, 5, 2, false, seed, true);
+            let mut client = Client::bomb_rounds_on(map, 5, 2, false, seed, true);
             let mut planted = false;
             for _ in 0..(700.0 / TICK) as usize {
                 client.advance(TICK, Keys::default());
@@ -717,7 +724,7 @@ fn bots_can_play_the_draft_map() {
                 for f in &client.game.fighters {
                     let p = f.body.pos;
                     assert!(
-                        p.x.abs() < 1536.0 && p.z.abs() < 1408.0 && p.y > -1.0,
+                        p.x.abs() < 1536.0 && p.z.abs() < 1408.0 && p.y > bottom - 1.0,
                         "escaped {p}"
                     );
                 }
@@ -725,7 +732,7 @@ fn bots_can_play_the_draft_map() {
                     return planted;
                 }
             }
-            panic!("match {seed} never ended");
+            panic!("match {seed} on {map:?} never ended");
         })
     });
     let planted = matches.map(|m| m.join().unwrap());

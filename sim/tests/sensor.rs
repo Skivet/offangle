@@ -247,7 +247,7 @@ fn bots_use_them() {
 
 #[test]
 fn defenders_can_reach_those_who_wait_outside() {
-    for map in [Map::Depot, Map::Viaduct] {
+    for map in [Map::Depot, Map::Viaduct, Map::Cistern] {
         let level = map.load();
         let nav = Nav::build(&level);
         let start = std::time::Instant::now();

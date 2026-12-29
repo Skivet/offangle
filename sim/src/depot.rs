@@ -396,6 +396,18 @@ fn throws() -> Vec<Wanted> {
 
 /// Works out how to throw each of them.
 pub(crate) fn find_lineups(world: &World, wanted: Vec<Wanted>) -> Vec<Lineup> {
+    let start = |(name, site, attack, kind, from, to): Wanted| {
+        // The highest place to stand on at that spot.
+        let top = vec3(from[0], 220.0, from[1]);
+        (name, site, attack, kind, top, to)
+    };
+    find_lineups_from(world, wanted.into_iter().map(start).collect())
+}
+
+/// Like `Wanted`, but from the ground below a point.
+pub(crate) type WantedFrom = (&'static str, usize, bool, Kind, Vec3, [f32; 3]);
+
+pub(crate) fn find_lineups_from(world: &World, wanted: Vec<WantedFrom>) -> Vec<Lineup> {
     std::thread::scope(|scope| {
         let searches: Vec<_> = wanted
             .into_iter()
@@ -423,15 +435,15 @@ pub(crate) fn find_lineups(world: &World, wanted: Vec<Wanted>) -> Vec<Lineup> {
     })
 }
 
-/// The highest place to stand on at a spot.
-fn on_ground(world: &World, at: [f32; 2]) -> Vec3 {
+/// The first place to stand on below a point.
+fn on_ground(world: &World, top: Vec3) -> Vec3 {
     let point = crate::Hull {
         mins: vec3(-16.0, 0.0, -16.0),
         maxs: vec3(16.0, 1.0, 16.0),
     };
-    let top = vec3(at[0], 220.0, at[1]);
-    let down = world.trace(top, top.with_y(-1.0), point);
-    down.end.with_y(down.end.y.max(0.0) + 0.05)
+    let bottom = world.bottom();
+    let down = world.trace(top, top.with_y(bottom - 1.0), point);
+    down.end.with_y(down.end.y.max(bottom) + 0.05)
 }
 
 /// Tries throws until one goes off as close to `target` as possible.

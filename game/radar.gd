@@ -7,6 +7,8 @@ const ENEMY := ScaledLayer.RED
 
 var player: Player
 var shapes: Array[Rect2] = []
+## What lies below the street.
+var depths: Array[Rect2] = []
 var sites: Array = []
 var half := 1.0
 
@@ -17,6 +19,7 @@ func setup(from: Player) -> void:
 	clip_contents = true
 	player.game_started.connect(func() -> void:
 		shapes = player.get_map_shapes()
+		depths = player.get_map_depths()
 		sites = player.get_sites()
 		half = player.get_map_half_size())
 
@@ -35,6 +38,10 @@ func _draw() -> void:
 	if player.get_round().is_empty():
 		return
 	draw_style_box(ScaledLayer.frame(0), Rect2(Vector2.ZERO, size))
+	for shape in depths:
+		var from := _spot(Vector3(shape.position.x, 0, shape.position.y))
+		var to := _spot(Vector3(shape.end.x, 0, shape.end.y))
+		draw_rect(Rect2(from, to - from), Color(0.10, 0.34, 0.42, 0.45))
 	for shape in shapes:
 		var from := _spot(Vector3(shape.position.x, 0, shape.position.y))
 		var to := _spot(Vector3(shape.end.x, 0, shape.end.y))

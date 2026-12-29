@@ -120,10 +120,20 @@ survive, you keep your things. Some servers let you pick guns for free instead.
 ![A round in progress, with five numbered parts of the screen](images/screen.jpg)
 
 1. Time left, both scores and who's still alive. Your team is blue.
-2. The map, with bomb sites A and B, your team and the enemies it sees.
+2. The map, with bomb sites A and B, your team and the enemies it sees. Green
+   areas lie below the street.
 3. Your health.
 4. What you carry, and the key for each.
 5. Bullets left.
+
+### Other maps
+
+Servers play the map *Depot*. Against bots, you can also try two drafts under
+*Bomb rounds → Map*: *Viaduct*, with a bridge between the sites, and *Cistern*,
+where B is at the bottom of a drained pool and an underground hall leads to both
+sites.
+
+![Site B on Cistern, with the way into the underground hall at the back](images/cistern.jpg)
 
 ## 4. The keys you need
 

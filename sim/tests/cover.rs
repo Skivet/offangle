@@ -125,7 +125,7 @@ fn wood_is_solid_for_everything_else() {
 /// The rule people can rely on: only what you can look over is wooden.
 #[test]
 fn only_low_crates_are_wooden() {
-    for map in [Map::Yard, Map::Depot, Map::Viaduct] {
+    for map in [Map::Yard, Map::Depot, Map::Viaduct, Map::Cistern] {
         let level = map.load();
         let wooden = level.world.brushes.iter().filter(|b| b.wooden);
         let mut count = 0;

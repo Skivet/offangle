@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 /// The least time between two weapons while scrolling.
 const FASTEST_CYCLE: Duration = Duration::from_millis(50);
+/// In the order of the menu. All but the first are drafts.
+const BOMB_MAPS: [Map; 3] = [Map::Depot, Map::Viaduct, Map::Cistern];
 /// After this long without moving, the wheel lies in a notch again.
 const WHEEL_RESTS: Duration = Duration::from_millis(300);
 /// Degrees turned per mouse count at sensitivity 1, as in Counter-Strike.
@@ -95,7 +97,8 @@ struct Player {
     /// Whose last knife hit was already reported.
     knife_hits: u32,
     skin: u8,
-    draft_map: bool,
+    /// Which of `BOMB_MAPS` bomb rounds with bots happen on.
+    map: usize,
 
     /// Which network an own server listens on: all, unless a test says otherwise.
     #[var]
@@ -298,13 +301,8 @@ impl Player {
         let seed = godot::classes::Time::singleton().get_ticks_usec();
         let size = team_size.clamp(1, 5) as usize;
         let first_to = first_to.max(1);
-        let map = if self.draft_map {
-            Map::Viaduct
-        } else {
-            Map::Depot
-        };
         self.start(Client::bomb_rounds_on(
-            map,
+            BOMB_MAPS[self.map],
             size,
             first_to,
             competitive,
@@ -313,10 +311,10 @@ impl Player {
         ));
     }
 
-    /// Whether bomb rounds with bots happen on the map that is still a draft.
+    /// The map for bomb rounds with bots, by its number in the menu.
     #[func]
-    fn use_draft_map(&mut self, draft: bool) {
-        self.draft_map = draft;
+    fn choose_map(&mut self, number: u32) {
+        self.map = (number as usize).min(BOMB_MAPS.len() - 1);
     }
 
     /// The bomb map without enemies, to learn throws.
@@ -1035,6 +1033,24 @@ impl Player {
         let brushes = self.client.level.world.brushes.iter().map(|b| b.bounds());
         brushes
             .filter(|(low, high)| high.y > 40.0 && low.y < 60.0)
+            .map(|(low, high)| {
+                let (low, high) = (to_meters(low), to_meters(high));
+                Rect2::new(
+                    Vector2::new(low.x, low.z),
+                    Vector2::new(high.x - low.x, high.z - low.z),
+                )
+            })
+            .collect()
+    }
+
+    /// What lies below the street, seen from above.
+    #[func]
+    fn get_map_depths(&self) -> Array<Rect2> {
+        let world = &self.client.level.world;
+        let bottom = world.bottom();
+        let floors = world.brushes.iter().map(|b| b.bounds());
+        floors
+            .filter(|(_, high)| bottom < 0.0 && high.y <= bottom)
             .map(|(low, high)| {
                 let (low, high) = (to_meters(low), to_meters(high));
                 Rect2::new(

@@ -53,9 +53,9 @@ func _rebuild() -> void:
 func _build_site(title: String, low: Vector3, high: Vector3) -> void:
 	# Painted onto whatever lies below, platforms included.
 	for x in 2:
-		_stripe(Vector3(high.x if x else low.x, 0, (low.z + high.z) / 2), Vector2(0.08, high.z - low.z), high.y)
+		_stripe(Vector3(high.x if x else low.x, low.y, (low.z + high.z) / 2), Vector2(0.08, high.z - low.z), high.y - low.y)
 	for z in 2:
-		_stripe(Vector3((low.x + high.x) / 2, 0, high.z if z else low.z), Vector2(high.x - low.x, 0.08), high.y)
+		_stripe(Vector3((low.x + high.x) / 2, low.y, high.z if z else low.z), Vector2(high.x - low.x, 0.08), high.y - low.y)
 	var letter := Label3D.new()
 	letter.text = title
 	letter.font_size = 512

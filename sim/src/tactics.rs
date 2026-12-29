@@ -2,7 +2,7 @@
 //! their own orders.
 
 use crate::arena::Level;
-use crate::depot::{Hold, Lineup, Objective, Site, find_lineups};
+use crate::depot::{Hold, Lineup, Objective, Site, find_lineups_from};
 use crate::game::Game;
 use crate::grenade::{Kind, PORTAL_THROWS, blast_damage, portal_pair};
 use crate::movement::STAND_EYE;
@@ -146,12 +146,11 @@ fn find_sensor_throws(level: &Level) -> Vec<Lineup> {
     let sites = level.objective.iter().flat_map(|o| &o.sites).enumerate();
     let wanted = sites.flat_map(|(site, s)| {
         s.holds.iter().map(move |hold| {
-            let from = [hold.pos.x, hold.pos.z];
             let to = hold.look.to_array();
-            ("sensor", site, false, Kind::Sensor, from, to)
+            ("sensor", site, false, Kind::Sensor, hold.pos, to)
         })
     });
-    find_lineups(&level.world, wanted.collect())
+    find_lineups_from(&level.world, wanted.collect())
 }
 
 pub struct Tactics {
@@ -206,11 +205,10 @@ fn find_answers(level: &Level) -> Vec<Lineup> {
     let sites = level.objective.iter().flat_map(|o| &o.sites).enumerate();
     let holds = sites.flat_map(|(site, s)| s.holds.iter().map(move |hold| (site, s, hold)));
     let wanted = holds.clone().flat_map(|(site, s, hold)| {
-        let from = [hold.pos.x, hold.pos.z];
         let to = s.gather.iter().map(|g| g.to_array());
-        to.map(move |to| ("answer", site, false, Kind::Blast, from, to))
+        to.map(move |to| ("answer", site, false, Kind::Blast, hold.pos, to))
     });
-    let mut found = find_lineups(&level.world, wanted.collect()).into_iter();
+    let mut found = find_lineups_from(&level.world, wanted.collect()).into_iter();
     let mut answers = Vec::new();
     for (_, site, _) in holds {
         let damage = |l: &Lineup| {

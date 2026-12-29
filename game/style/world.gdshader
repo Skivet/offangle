@@ -356,6 +356,7 @@ void fragment() {
 	vec2 to_edge = min(p, size - p);
 	float edge = min(to_edge.x, to_edge.y);
 	bool up = world_normal.y > 0.5;
+	bool ceiling = world_normal.y < -0.5;
 	float paint = dabs(up ? world.xz * 0.9 : vec2(world.x + world.z, world.y) * 0.9);
 	vec3 color;
 	float rough = 0.85;
@@ -545,7 +546,7 @@ void fragment() {
 		color = mix(color, color * 0.62, panel.x);
 		color *= 1.0 + 0.14 * panel.y;
 		float from_top = size.y - p.y;
-		if (size.y > 3.0) {
+		if (size.y > 3.0 && !ceiling) {
 			float foot = 1.0 - smoothstep(0.38, 0.385, p.y);
 			color = mix(color, metal * 0.55 * (1.0 + 0.05 * paint), foot);
 			color *= 1.0 + 0.35 * ring(p.y, 0.39, 0.012);
@@ -563,13 +564,13 @@ void fragment() {
 			draw_front(what, built.g, vec2((fract(bay) - 0.5) * BAY, world.y), ray, light, color, glow, slope, rough);
 		}
 		// Shade gathers at the ground.
-		color *= mix(0.72, 1.0, smoothstep(0.0, 0.9, p.y));
+		color *= ceiling ? 0.8 : mix(0.72, 1.0, smoothstep(0.0, 0.9, p.y));
 	}
 	// Worn corners catch the light.
 	color *= 1.0 + 0.16 * smoothstep(0.04, 0.01, edge);
 
 	if (slope != vec2(0.0)) {
-		vec3 right = up ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), world_normal));
+		vec3 right = up || ceiling ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), world_normal));
 		vec3 above = up ? vec3(0.0, 0.0, -1.0) : cross(world_normal, right);
 		vec3 bent = normalize(world_normal - right * slope.x - above * slope.y);
 		NORMAL = normalize((VIEW_MATRIX * vec4(bent, 0.0)).xyz);

@@ -470,9 +470,10 @@ fn leap(
 fn floors(world: &World, x: f32, z: f32) -> Vec<Vec3> {
     let mut found = Vec::new();
     let mut y = 600.0;
-    while y > 0.0 {
+    let bottom = world.bottom();
+    while y > bottom {
         let start = vec3(x, y, z);
-        let down = world.trace(start, vec3(x, -32.0, z), HULL);
+        let down = world.trace(start, vec3(x, bottom - 32.0, z), HULL);
         if down.start_solid {
             y -= 16.0;
             continue;
