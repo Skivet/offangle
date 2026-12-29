@@ -134,26 +134,21 @@ jobs:
           case $GITHUB_REF_NAME in v0.*) early=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --title "Offangle ${GITHUB_REF_NAME#v}" --notes-file release/NOTES.md $early
 
-  # GitHub has few Mac machines, and waiting for one can take hours. So this
-  # only happens for releases or when started by hand, and nothing waits for it.
+  # GitHub has few Mac machines, and waiting for one can take hours. So the
+  # library for Macs is built on Linux, in a container that is only made for
+  # releases or when started by hand. A Mac only starts the finished game, and
+  # nothing else waits for that.
   mac:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - run: rustup update stable && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Test
-        run: cargo test --locked -p sim -p net
       - name: Build
         run: |
           mkdir out
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          export MACOSX_DEPLOYMENT_TARGET=11.0
-          cargo build --release --locked -p bridge --target aarch64-apple-darwin --target x86_64-apple-darwin
-          lipo -create target/{aarch64,x86_64}-apple-darwin/release/libbridge.dylib -output out/libbridge.dylib
-          cargo run --release --locked -p net --example fingerprint | tee out/fingerprint-macos.txt
+          docker build -t offangle-mac release/mac
+          docker run --rm -v "$PWD:/game:ro" -v "$PWD/out:/out" offangle-mac
       - uses: actions/upload-artifact@v7
         with:
           name: mac-library
@@ -171,8 +166,6 @@ jobs:
           pattern: "*library*"
           path: libraries
           merge-multiple: true
-      - name: Compare the systems
-        run: test "$(grep -h rules libraries/fingerprint-*.txt | sort -u | wc -l)" = 1
       - uses: actions/cache@v5
         id: godot
         with:
@@ -199,6 +192,17 @@ jobs:
         with:
           name: mac-package
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "*library*"
+          path: libraries
+          merge-multiple: true
+      - name: Compare the systems
+        shell: bash
+        run: |
+          chmod +x libraries/fingerprint
+          libraries/fingerprint | tee libraries/fingerprint-macos.txt
+          test "$(grep -h rules libraries/fingerprint-*.txt | sort -u | wc -l)" = 1
       - run: bash release/start.sh macos
 
   mac-release:

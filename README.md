@@ -436,8 +436,16 @@ git tag v0.4.0 && git push origin v0.4.0
 
 `.github/workflows/build.yml` tests and packs the game, and starts each package
 once before publishing it. If the menus or the display changed, take new pictures
-for `docs/images/`, too. The Mac version follows when GitHub has a Mac free.
-Versions below 1.0 are marked as pre-releases.
+for `docs/images/`, too. Versions below 1.0 are marked as pre-releases.
+
+The Mac version is built on Linux in a container, `release/mac/Dockerfile`, which
+is only made for releases. It follows once GitHub has a Mac free to start it on.
+To build the library yourself:
+
+```sh
+mkdir -p out && docker build -t offangle-mac release/mac
+docker run --rm -v "$PWD:/game:ro" -v "$PWD/out:/out" offangle-mac
+```
 
 ## License
 
