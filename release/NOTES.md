@@ -1,10 +1,16 @@
-Early test version. Everyone, including the server, needs this same version: 0.4.4 can't join 0.4.5 servers.
+Early test version. Everyone, including the server, needs this same version: 0.4.5 can't join 0.4.6 servers.
 
-## What's new
+## What's fixed
 
-- **Servers play all three maps**: Depot, Viaduct and Cistern, one after the other. If you open a server from the menu, you pick the first one. On a dedicated server, `--maps cistern,depot` sets which maps it plays and in what order.
-- **Vote for the next map** after each match: press its number.
-- **Vote to start again or change the map** at any time: press Esc and choose *Vote*. The others answer with J for yes or N for no, and more than half of the people on the server have to agree. With a controller, vote in the menu.
+- **Bots no longer forget the bomb over a duel.** Two bots that kept missing each other from far away could stand there for the rest of the round.
+- **Joining a running match or changing teams** no longer shows old kills, points you didn't earn, a red flash or portal sounds.
+- **The video settings fit on the screen.** They are on two pages now.
+- **Resetting all settings** keeps your name and the server's address and password.
+- **Falling through a floor and ceiling portal for a long time** no longer throws you out of the map. There is a top speed now, far above anything else in the game.
+- **Nobody gets stuck at the foot of a steep ramp** any more. In rare cases you ended up slightly inside it.
+- **Joining a server by a name with several addresses**, such as `localhost`, works.
+- **The menu stays in charge** if it opens while you type in the chat.
+- **The first knife hit in a new match** always shows its hit marker.
 
 ## Install
 
