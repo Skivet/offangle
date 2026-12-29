@@ -244,8 +244,12 @@ impl World {
         };
         let sweep_mins = start.min(end) + hull.mins - Vec3::ONE;
         let sweep_maxs = start.max(end) + hull.maxs + Vec3::ONE;
+        let inverse = (end - start).recip();
         for brush in brushes {
-            if brush.mins.cmple(sweep_maxs).all() && brush.maxs.cmpge(sweep_mins).all() {
+            if brush.mins.cmple(sweep_maxs).all()
+                && brush.maxs.cmpge(sweep_mins).all()
+                && comes_near(brush, start, inverse, hull)
+            {
                 clip_to_brush(&mut trace, brush, start, end, hull);
             }
         }
@@ -277,16 +281,28 @@ impl World {
 
     /// Whether nothing solid lies between two points.
     pub fn is_clear(&self, a: Vec3, b: Vec3) -> bool {
-        !self
-            .trace(
-                a,
-                b,
-                Hull {
-                    mins: Vec3::ZERO,
-                    maxs: Vec3::ZERO,
-                },
-            )
-            .hit()
+        let point = Hull {
+            mins: Vec3::ZERO,
+            maxs: Vec3::ZERO,
+        };
+        let (mins, maxs) = (a.min(b) - Vec3::ONE, a.max(b) + Vec3::ONE);
+        let inverse = (b - a).recip();
+        // The first thing in the way settles it.
+        !self.brushes.iter().any(|brush| {
+            let mut trace = Trace {
+                fraction: 1.0,
+                end: b,
+                normal: Vec3::ZERO,
+                start_solid: false,
+            };
+            if brush.mins.cmple(maxs).all()
+                && brush.maxs.cmpge(mins).all()
+                && comes_near(brush, a, inverse, point)
+            {
+                clip_to_brush(&mut trace, brush, a, b, point);
+            }
+            trace.hit()
+        })
     }
 
     /// Whether a point is outside of everything solid.
@@ -301,6 +317,18 @@ impl World {
     pub fn is_free(&self, pos: Vec3, hull: Hull) -> bool {
         !self.trace(pos, pos, hull).start_solid
     }
+}
+
+/// Whether a sweep comes near a brush's box at all: a long diagonal misses most
+/// of what lies between its ends. `inverse` is 1 / the way it goes.
+fn comes_near(brush: &Brush, start: Vec3, inverse: Vec3, hull: Hull) -> bool {
+    let low = (brush.mins - hull.maxs - Vec3::ONE - start) * inverse;
+    let high = (brush.maxs - hull.mins + Vec3::ONE - start) * inverse;
+    // Without movement along an axis these are infinite, which is right. NaN is
+    // possible too, but only exactly one unit away, where either answer is.
+    let enter = low.min(high).max_element().max(0.0);
+    let leave = low.max(high).min_element().min(1.0);
+    enter <= leave || enter.is_nan() || leave.is_nan()
 }
 
 fn clip_to_brush(trace: &mut Trace, brush: &Brush, start: Vec3, end: Vec3, hull: Hull) {
@@ -346,5 +374,73 @@ fn clip_to_brush(trace: &mut Trace, brush: &Brush, start: Vec3, end: Vec3, hull:
     if enter < leave && enter > -1.0 && enter < trace.fraction {
         trace.fraction = enter;
         trace.normal = normal;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arena::Map;
+    use crate::random::Rng;
+
+    /// Skipping what is out of the way must not change any answer.
+    #[test]
+    fn shortcuts_find_the_same_as_checking_every_brush() {
+        let point = Hull {
+            mins: Vec3::ZERO,
+            maxs: Vec3::ZERO,
+        };
+        let body = Hull {
+            mins: Vec3::new(-16.0, 0.0, -16.0),
+            maxs: Vec3::new(16.0, 72.0, 16.0),
+        };
+        let (mut hits, mut misses) = (0, 0);
+        for (seed, map) in Map::BOMB.into_iter().enumerate() {
+            let world = map.load().world;
+            let corners: Vec<Vec3> = world
+                .brushes
+                .iter()
+                .flat_map(|b| b.faces.concat())
+                .collect();
+            let mut rng = Rng::new(seed as u64);
+            let mut any = |size: f32| (rng.unit() * 2.0 - 1.0) * size;
+            for turn in 0..60_000 {
+                // Near corners, exactly on them, and along single axes.
+                let at = ((any(0.5) + 0.5) * corners.len() as f32) as usize;
+                let near = [0.0, 1.0, 40.0][turn % 3];
+                let start = corners[at.min(corners.len() - 1)]
+                    + Vec3::new(any(near), any(near), any(near)).round();
+                let mut way = Vec3::new(any(1.0), any(0.4), any(1.0)) * [1500.0, 3.0][turn % 2];
+                for axis in 0..3 {
+                    if any(1.0) < -0.5 {
+                        way[axis] = 0.0;
+                    }
+                }
+                for hull in [point, body] {
+                    let mut plain = Trace {
+                        fraction: 1.0,
+                        end: start + way,
+                        normal: Vec3::ZERO,
+                        start_solid: false,
+                    };
+                    for brush in &world.brushes {
+                        clip_to_brush(&mut plain, brush, start, start + way, hull);
+                    }
+                    let quick = world.trace(start, start + way, hull);
+                    let what = format!("{start} {way} {hull:?}");
+                    assert_eq!(quick.fraction, plain.fraction, "{what}");
+                    assert_eq!(quick.normal, plain.normal, "{what}");
+                    assert_eq!(quick.start_solid, plain.start_solid, "{what}");
+                    if hull.maxs == Vec3::ZERO {
+                        assert_eq!(world.is_clear(start, start + way), !plain.hit(), "{what}");
+                    }
+                    *(if plain.hit() { &mut hits } else { &mut misses }) += 1;
+                }
+            }
+        }
+        assert!(
+            hits > 20_000 && misses > 20_000,
+            "{hits} hits, {misses} misses"
+        );
     }
 }

@@ -690,9 +690,12 @@ impl Server {
         let (game, world) = (&self.game, &self.level.world);
         let seat = self.peers[index].seat;
         let eyes = self.eyes_of(seat);
+        // Working these out for each enemy again would be slow.
+        let spots: Vec<_> = eyes.iter().map(|&who| game.eyes(world, who)).collect();
+        let watchers = || eyes.iter().zip(&spots);
         for other in 0..game.fighters.len() {
             if game.are_enemies(seat, other)
-                && eyes.iter().any(|&eye| game.could_notice(world, eye, other))
+                && watchers().any(|(&who, eyes)| game.could_notice(world, who, eyes, other))
             {
                 self.peers[index].known_until[other] = self.tick + KNOWN_TICKS;
             }

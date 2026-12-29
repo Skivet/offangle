@@ -29,8 +29,9 @@ fn moved(world: &World, from: Vec3, by: Vec3) -> Vec3 {
 }
 
 impl Game {
-    /// Whether `who` could see or hear `other`, now or in a moment.
-    pub fn could_notice(&self, world: &World, who: usize, other: usize) -> bool {
+    /// Whether `who` could see or hear `other`, now or in a moment. `eyes` are
+    /// theirs, which are the same for every `other`.
+    pub fn could_notice(&self, world: &World, who: usize, eyes: &[Vec3], other: usize) -> bool {
         let (you, them) = (&self.fighters[who].body, &self.fighters[other]);
         let reloading = them.gun().is_some_and(|gun| gun.reload_left > 0.0);
         let noise = loudness(them).max(if reloading { RELOAD_LOUDNESS } else { 0.0 });
@@ -53,15 +54,24 @@ impl Game {
         ];
         points.extend(AROUND.map(|side| moved(world, chest, side * ASIDE)));
         points.extend(AROUND.map(|side| moved(world, head, side * ASIDE)));
-        self.could_see(world, who, &points)
+        self.can_see_any(world, eyes, &points)
     }
 
-    /// Whether `who` could see one of these points, now or in a moment.
-    pub fn could_see(&self, world: &World, who: usize, points: &[Vec3]) -> bool {
+    /// Where the eyes of `who` are, and where they could be in a moment.
+    pub fn eyes(&self, world: &World, who: usize) -> Vec<Vec3> {
         let you = &self.fighters[who].body;
         let eye = you.eye();
         let mut eyes = vec![eye, moved(world, eye, you.vel * AHEAD)];
         eyes.extend(AROUND.map(|side| moved(world, eye, side * ASIDE)));
+        eyes
+    }
+
+    /// Whether `who` could see one of these points, now or in a moment.
+    pub fn could_see(&self, world: &World, who: usize, points: &[Vec3]) -> bool {
+        self.can_see_any(world, &self.eyes(world, who), points)
+    }
+
+    fn can_see_any(&self, world: &World, eyes: &[Vec3], points: &[Vec3]) -> bool {
         let space = self.space(world);
         eyes.iter()
             .any(|eye| points.iter().any(|p| space.sight(*eye, *p).is_some()))

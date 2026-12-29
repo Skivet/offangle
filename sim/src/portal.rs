@@ -319,6 +319,20 @@ impl<'a> Space<'a> {
         best
     }
 
+    /// Whether a line could go through any opening. A quick look before `ray`,
+    /// so it ignores walls and is a little generous.
+    fn meets_door(&self, from: Vec3, way: Vec3) -> bool {
+        // As far behind the end as `follow` still looks.
+        let last = 1.0 + 1.0 / way.length();
+        self.doors().any(|(entry, _)| {
+            let (start, speed) = (entry.local(from), -way.dot(entry.normal));
+            let at = start.z / speed;
+            let ahead = speed > 0.0 && start.z > 0.0 && at <= last;
+            let spot = entry.local(from + way * at);
+            ahead && spot.x.abs() < HALF_WIDTH + 1.0 && spot.y.abs() < HALF_HEIGHT + 1.0
+        })
+    }
+
     /// Where `point` appears to be from `eye`: at its real place, or behind a
     /// portal through which it can be seen. `None` if it is out of sight.
     pub fn sight(&self, eye: Vec3, point: Vec3) -> Option<Vec3> {
@@ -329,7 +343,10 @@ impl<'a> Space<'a> {
             let image = exit.carry_point(entry, point);
             let away = image - eye;
             let in_front = entry.local(eye).z > 0.0 && entry.local(image).z < 0.0;
-            let path = in_front.then(|| self.ray(eye, away.normalize(), away.length()))?;
+            if !in_front || !self.meets_door(eye, away) {
+                return None;
+            }
+            let path = self.ray(eye, away.normalize(), away.length());
             let arrives = path.legs.len() > 1 && path.legs.last()?.to.distance(point) < 3.0;
             arrives.then_some(image)
         })
@@ -413,4 +430,54 @@ pub fn place(
         }
     }
     Some(portal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arena::Map;
+    use crate::random::Rng;
+
+    /// The quick look before following a line through portals must never hide
+    /// anything.
+    #[test]
+    fn a_line_that_goes_through_portals_meets_a_door() {
+        let mut through = 0;
+        for (seed, map) in Map::BOMB.into_iter().enumerate() {
+            let level = map.load();
+            let mut rng = Rng::new(seed as u64);
+            let mut any = |size: f32| (rng.unit() * 2.0 - 1.0) * size;
+            for _ in 0..20 {
+                let mut portals: Vec<Pair> = vec![[None; 2]; 4];
+                for _ in 0..60 {
+                    let from = vec3(any(1200.0), any(60.0) + 80.0, any(1200.0));
+                    let dir = vec3(any(1.0), any(0.3), any(1.0)).normalize();
+                    let taken = portals.iter().flatten().flatten().copied();
+                    let taken: Vec<Portal> = taken.collect();
+                    let free = portals.iter_mut().flatten().find(|p| p.is_none());
+                    let Some(free) = free.filter(|_| level.world.is_open(from)) else {
+                        continue;
+                    };
+                    *free = place(&level.world, from, dir, taken.into_iter());
+                }
+                let space = Space {
+                    world: &level.world,
+                    portals: &portals,
+                };
+                for (entry, _) in space.doors() {
+                    for _ in 0..200 {
+                        let from = entry.unfold(vec3(any(90.0), any(90.0), any(200.0) + 201.0));
+                        let aim = entry.unfold(vec3(any(40.0), any(64.0), 0.0));
+                        let way = (aim - from) * (1.0 + any(0.2));
+                        let path = space.ray(from, way.normalize(), way.length());
+                        if path.legs.len() > 1 {
+                            through += 1;
+                            assert!(space.meets_door(from, way), "{from} {way}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(through > 10_000, "only {through} lines went through");
+    }
 }
