@@ -1,23 +1,19 @@
-Early test version. Everyone, including the server, needs this same version: 0.3.0 can't join 0.4.0 servers.
+Early test version. Everyone, including the server, needs this same version: 0.4.0 can't join 0.4.1 servers.
 
 ## What's new
 
-- **Portal gun**: it never runs out any more. Once two portals connect, each color recharges for 10 seconds.
-- **Sensors** for defenders: throw one, and it warns your team when enemies run past. Walk to sneak by, or shoot it.
-- **New guns**: a heavy pistol that rewards one careful shot, and a shotgun for small rooms.
-- **Vaulting**: hold jump to climb over crates and low walls.
-- **Boosting**: stand on a teammate's head to reach new spots.
-- **Sharing**: throw your gun to a teammate, buy one for them, or pick up what the dead dropped. Hold the same key to throw the bomb.
-- **Wooden crates** no longer stop bullets.
-- **Close calls**: when two people shoot each other at nearly the same time, whoever clicked first wins, whatever their ping.
-- **Planting** takes both hands, so you can't shoot until you are done.
-- **Teammates** can be hurt in competitive rounds, but less than enemies.
-- **Smarter bots**: they climb, shoot through wood, use sensors, and throw grenades at attackers who wait outside.
-- **Faster**: reflections, glow and corner shading cost less on High and Ultra.
+- **Heavy sniper**: one hit to the body kills, and the bullet goes on through people. It is slow, bulky and expensive.
+- **Your damage**: once you are dead, a list shows how much you did to each enemy. In competitive rounds it waits until the round is over.
+- **Score**: bars show how many wins each team still needs, with a note when the sides switch, at match point and before the final round. There are no ties.
+- **Picking up guns**: *Settings → Game* has switches for picking guns up by walking over them, and for switching to them.
+- **A logo**, and an icon for the game.
 
 ## Fixed
 
-- Names and chat messages can't hide text or pretend to be part of the game.
+- Guns no longer fire far too fast when a round or match ends while you shoot.
+- When you watch a teammate, you always see their hands and their gun.
+- Changing weapons with the mouse wheel is smoother, and one click of the wheel changes one weapon.
+- The bomb is now listed above your guns instead of covering the view.
 
 ## Install
 
