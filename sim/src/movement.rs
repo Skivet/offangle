@@ -46,6 +46,9 @@ const HEAD_LIFT: f32 = 6.0;
 
 /// Leaving a portal in the floor is at least this fast.
 const FLOOR_EXIT_SPEED: f32 = 270.0;
+/// Nothing gets faster than this. Portals in the floor and ceiling let people
+/// fall forever, and in one tick nobody may get past a wall behind the exit.
+pub(crate) const FASTEST: f32 = 3500.0;
 
 /// Everything the player asked for during one tick.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -345,6 +348,7 @@ impl Mover<'_> {
         self.pass_portal(start, input);
         self.find_ground();
         self.s.vel.y -= half_gravity;
+        self.s.vel = self.s.vel.clamp_length_max(FASTEST);
         if self.s.on_ground {
             self.s.vel.y = 0.0;
         }

@@ -258,8 +258,14 @@ func bind_pad(action: String, code: int) -> void:
 	save()
 
 
+## Everything but who you are and where you play: nobody wants to ask for the
+## invite again.
 func reset() -> void:
+	var kept := {}
+	for key: String in ["name", "address", "password", "host_password"]:
+		kept[key] = values[key]
 	values = DEFAULTS.duplicate()
+	values.merge(kept, true)
 	pad_binds = PAD.duplicate()
 	for action: Array in ACTIONS:
 		binds[action[0]] = action[2]

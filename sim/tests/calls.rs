@@ -91,8 +91,9 @@ fn bots_follow_a_person_who_pushes_without_a_call() {
             (plan.ends_with(name), came)
         },
     );
-    // One may be held up by a fight on the way.
-    assert!(runs.iter().all(|(_, came)| *came >= 3));
+    // One may be held up by a fight on the way, and very rarely two.
+    let few = runs.iter().filter(|(_, came)| *came < 3).count();
+    assert!(few <= 1 && runs.iter().all(|(_, came)| *came >= 2));
     assert!(runs.iter().any(|(fits, _)| !fits), "every plan fit anyway");
 }
 

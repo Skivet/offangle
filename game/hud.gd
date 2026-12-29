@@ -163,12 +163,16 @@ func _place(control: Control, preset: Control.LayoutPreset, offset: Vector2, are
 func _on_game_started() -> void:
 	for line in feed.get_children():
 		line.queue_free()
-	hurt_at = -1.0
-	hurt_strength = 0.0
-	last_health = 100.0
 	last_part.clear()
-	deaths.resize(player.get_fighters().size())
-	deaths.fill(0)
+	# The match may have been going on for a while, and your place was a bot's.
+	# None of that is news.
+	var fighters := player.get_fighters()
+	deaths = PackedInt32Array(fighters.map(func(fighter: Dictionary) -> int: return fighter.deaths))
+	hurt_at = player.get_last_hurt().get("at", -1.0)
+	hurt_strength = 0.0
+	last_health = fighters[0].health
+	last_points = -1
+	earned_for = 0.0
 
 
 func _process(delta: float) -> void:

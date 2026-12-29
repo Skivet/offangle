@@ -924,7 +924,7 @@ impl Peer {
         let count = inputs.len() as u32;
         for (number, input) in (first..first.saturating_add(count)).zip(inputs) {
             // When this input began.
-            let later = (first + count - number) as f64 * TICK as f64;
+            let later = (count - (number - first)) as f64 * TICK as f64;
             let made = times.now - times.age as f64 - later;
             match self.next {
                 // Too late, but a click must not get lost.

@@ -60,8 +60,9 @@ func _ready() -> void:
 	camera.cull_mask = (1 << 10) - 1
 	camera.set_cull_mask_value(LIVE_LAYER, true)
 	player.game_started.connect(func() -> void:
-		last_shot = 0
-		last_passages = 0)
+		whose = player.get_watched()
+		last_shot = player.get_portal_shot()[0]
+		last_passages = player.get_passages())
 
 
 ## The main picture adds the glow and the contrast, once for everything.

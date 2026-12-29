@@ -84,8 +84,12 @@ impl Line {
         } else {
             (address, crate::DEFAULT_PORT).to_socket_addrs()
         };
+        // Nobody notices here if there is no server at an address. Those that
+        // listen everywhere can be reached by IPv4, but not always by IPv6.
+        let mut found: Vec<SocketAddr> = found?.collect();
+        found.sort_by_key(SocketAddr::is_ipv6);
         let mut last = io::Error::new(ErrorKind::NotFound, "no such server");
-        for address in found? {
+        for address in found {
             let any = if address.is_ipv4() {
                 "0.0.0.0:0"
             } else {
@@ -112,5 +116,23 @@ impl Line {
         for bytes in link.outgoing.drain(..) {
             let _ = self.socket.send(&bytes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "localhost" is often `::1` first, and servers listen on IPv4.
+    #[test]
+    fn a_name_with_several_addresses_finds_the_server() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let wait = Some(Duration::from_millis(500));
+        server.set_read_timeout(wait).unwrap();
+        let port = server.local_addr().unwrap().port();
+        let line = Line::open(&format!("localhost:{port}")).unwrap();
+        line.socket.send(b"hello").unwrap();
+        let heard = server.recv_from(&mut [0; 16]);
+        assert!(heard.is_ok(), "sent to {:?}", line.socket.peer_addr());
     }
 }

@@ -36,6 +36,10 @@ const SLIDE_ROOM: f32 = 280.0;
 const MEMORY_SECONDS: f32 = 4.0;
 /// Aim trails a target that changes direction by this long.
 const TRACKING_LAG: f32 = 0.12;
+/// Someone with orders doesn't fight over a long distance for longer than this
+/// without a break, and then goes on for so many of so many seconds.
+const DUEL_SECONDS: f32 = 5.0;
+const MOVE_ON: [f32; 2] = [2.5, 4.0];
 /// They hold a teammate on their shoulders for this long.
 const CARRY_SECONDS: f32 = 20.0;
 /// They fire at wood for this long after someone went behind it.
@@ -194,6 +198,14 @@ impl Bot {
         };
         let throwing = matches!(order, Some(o) if matches!(o.task, Task::Throw(_)));
         let fighting = self.contact.as_ref().is_some_and(noticed);
+        // The bomb doesn't wait until one of two bad shots hits.
+        let expected = order.is_some_and(|o| o.goal.distance(my.body.pos) > 200.0);
+        let drags_on = |c: &Contact| {
+            let [go, lap] = MOVE_ON;
+            let over = c.seen_for - DUEL_SECONDS;
+            over > 0.0 && over % lap < go && c.pos.distance(my.body.pos) > SIGHTS_DISTANCE
+        };
+        let fighting = fighting && !(expected && self.contact.as_ref().is_some_and(drags_on));
         // An empty gun up close is what the pistol is for.
         let empty = |w: &Weapon| w.ammo == 0 || w.reload_left > 0.4;
         // Neither is a shotgun of any use from far away.

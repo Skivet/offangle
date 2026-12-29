@@ -1,6 +1,6 @@
 //! Grenades: throwing, bouncing, and what they do when they go off.
 
-use crate::movement::State;
+use crate::movement::{FASTEST, State};
 use crate::portal::{self, Pair, Portal, Space};
 use crate::rifle::Aim;
 use crate::{Hull, TICK, World};
@@ -73,6 +73,7 @@ pub fn portal_end(portals: &[Pair], pair: usize) -> usize {
 /// Lets something small fall until `left` seconds are over or it hits a surface,
 /// and returns which way that faces. Also stops after going through a portal.
 pub(crate) fn glide(space: Space, pos: &mut Vec3, vel: &mut Vec3, left: &mut f32) -> Option<Vec3> {
+    *vel = vel.clamp_length_max(FASTEST);
     let motion = *vel * *left - Vec3::Y * 0.5 * GRAVITY * *left * *left;
     let hit = space.trace(*pos, *pos + motion, HULL);
     let spent = *left * hit.fraction;

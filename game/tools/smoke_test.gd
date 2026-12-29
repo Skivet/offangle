@@ -670,6 +670,11 @@ func _menus() -> void:
 		_check("the %s settings fit on the screen (%d of %d)" % [tab, end, menu.root.size.y], end <= menu.root.size.y)
 	_crosshairs()
 	_quality_levels()
+	var settings := root.get_node("Settings")
+	settings.values.merge({"name": "Someone", "address": "play.example.org", "password": "ab-c", "fov": 100.0}, true)
+	settings.reset()
+	_check("a reset keeps who and where you are", settings.values.fov == 90.0 and settings.values.name == "Someone"
+			and settings.values.address == "play.example.org" and settings.values.password == "ab-c")
 	menu._show_online()
 	await _save("menu_online")
 	for line: String in ["play.example.org#ab-c#d", " <https://play.example.org/#ab-c#d>\n", "`play.example.org#ab-c#d`"]:
@@ -765,7 +770,9 @@ func _weapons() -> void:
 	for notch in 3:
 		for i in 8:
 			_turn_wheel(0.125)
-			await process_frame
+			# As quick as a finger is, whatever the frame rate.
+			if i % 4 == 3:
+				await process_frame
 		await _seconds(0.08)
 		seen.append(player.get_slot())
 	_check("a notch in small steps is one weapon %s" % [seen], seen == [7, 6, 1])
@@ -987,7 +994,24 @@ func _deathmatch() -> void:
 			_key(KEY_TAB, false)
 	print("deathmatch fps: %d" % ((Engine.get_process_frames() - frames) / 6))
 	_check("bots fight (%d shots)" % bot_shots, bot_shots > 10)
+	await _joins_late()
 	await _bodies()
+
+
+## Whoever comes into a match that is going on hears nothing of what happened
+## before.
+func _joins_late() -> void:
+	var hud: Node = root.get_node("Main/Hud")
+	var died := 0
+	for i in 400:
+		died = player.get_fighters().filter(func(f: Dictionary) -> bool: return f.deaths > 0).size()
+		if died >= 4:
+			break
+		await _seconds(0.1)
+	player.game_started.emit()
+	await _frames(3)
+	var told: int = hud.feed.get_child_count()
+	_check("old kills are no news (%d died, %d told)" % [died, told], died >= 4 and told <= 1)
 
 
 ## The dead lie on the ground, and the head of the living is where it is hit.
@@ -1579,6 +1603,12 @@ func _chat() -> void:
 	await _seconds(0.4)
 	_check("escape closes it without sending", not chat.typing and not menu.root.visible and chat.lines.get_child_count() == 2)
 	_check("the controls work again", not player.paused and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
+	_tap(KEY_Y)
+	await _frames(2)
+	menu.open()
+	await _frames(3)
+	_check("the menu closes it too, and stays in charge", not chat.typing and player.paused and menu.root.visible)
+	menu.resume()
 	_check("everyone sees your skin", player.get_fighters()[0].skin == 1)
 	var skins := {}
 	for fighter in player.get_fighters():

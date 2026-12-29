@@ -85,6 +85,10 @@ func _start_check() -> void:
 
 
 func open() -> void:
+	# Closing the chat goes on with the game, so it comes first.
+	var chat := get_tree().get_first_node_in_group("chat")
+	if chat and chat.typing:
+		chat.close()
 	player.paused = true
 	tuning.close()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

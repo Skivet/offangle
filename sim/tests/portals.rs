@@ -403,3 +403,21 @@ fn the_portal_gun_shoots_through_portals() {
         assert!((new.center - other.center).length() > 63.0, "{new:?}");
     }
 }
+
+/// With a portal in the ceiling right above one in the floor.
+#[test]
+fn falling_forever_stays_in_the_room() {
+    let w = room();
+    let floor = shoot(&w, [0.0, 100.0, 0.0], [0.01, -1.0, 0.0]);
+    let ceiling = shoot(&w, [0.0, 500.0, 0.0], [0.01, 1.0, 0.0]);
+    let pairs = [[Some(floor), Some(ceiling)]];
+    let space = Space {
+        world: &w,
+        portals: &pairs,
+    };
+    let middle = Vec3::new(floor.center.x, 300.0, floor.center.z);
+    let s = run(space, State::at(middle), Input::default(), 128 * 120);
+    println!("{} times around, at {:.0} u/s", s.passages, -s.vel.y);
+    assert!(s.passages > 100);
+    assert!((-80.0..680.0).contains(&s.pos.y), "escaped to {}", s.pos);
+}

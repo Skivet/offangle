@@ -1,5 +1,6 @@
 use sim::nav::Nav;
-use sim::{BotSkill, Client, Keys, TICK, Vec3, arena};
+use sim::rounds::{Bomb, Phase};
+use sim::{BotSkill, Client, Keys, Map, TICK, Vec3, arena};
 
 struct Report {
     kills: u32,
@@ -111,4 +112,47 @@ fn harder_bots_kill_more() {
     let (easy, hard) = (kills(BotSkill::easy()), kills(BotSkill::hard()));
     println!("easy {easy} kills, hard {hard}");
     assert!(hard as f32 > easy as f32 * 1.25, "easy {easy}, hard {hard}");
+}
+
+/// Two bots that keep missing each other from far away must not forget the bomb
+/// over it. In these matches some did.
+#[test]
+fn no_duel_goes_on_forever() {
+    let watch = |seed: u64| {
+        let mut client = Client::bomb_rounds_on(Map::Viaduct, 5, 7, seed % 2 == 0, seed, true);
+        let o = client.level.objective.as_ref().unwrap();
+        // Where it is fine to stand and wait.
+        let mut posts: Vec<Vec3> = o.mid_holds.iter().map(|h| h.pos).collect();
+        posts.extend(o.lineups.iter().map(|l| l.from));
+        for site in &o.sites {
+            posts.extend(site.holds.iter().chain(&site.guards).map(|h| h.pos));
+            posts.extend(&site.gather);
+            posts.push(site.plant);
+        }
+        let mut since = vec![(Vec3::ZERO, 0.0); 10];
+        while client.game.rounds.as_ref().unwrap().number <= 2 && !client.game.is_over() {
+            client.advance(TICK, Keys::default());
+            let game = &client.game;
+            let rounds = game.rounds.as_ref().unwrap();
+            for (who, fighter) in game.fighters.iter().enumerate() {
+                let at = fighter.body.pos;
+                let bomb = match rounds.bomb {
+                    Bomb::Planted { pos, .. } | Bomb::Dropped { pos, .. } => Some(pos),
+                    _ => None,
+                };
+                let waits = posts.iter().chain(&bomb).any(|p| p.distance(at) < 100.0);
+                let moved = since[who].0.distance(at) > 30.0;
+                if moved || waits || !fighter.is_alive() || rounds.phase != Phase::Live {
+                    since[who] = (at, game.time);
+                }
+                let idle = game.time - since[who].1;
+                assert!(idle < 8.0, "seed {seed}: {who} stands at {at}");
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for seed in [19, 20, 26, 36] {
+            scope.spawn(move || watch(seed));
+        }
+    });
 }

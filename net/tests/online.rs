@@ -589,6 +589,46 @@ fn garbage_is_ignored() {
     }
 }
 
+/// Inputs are counted, and the count can come to its end.
+#[test]
+fn the_last_numbers_of_all_are_fine() {
+    use net::protocol::{FromPlayer, pack, unpack};
+    let mut net = Net::new(DUEL, vec![person(0, LAN, 60.0)]);
+    net.wait(1.0);
+    let packets = |net: &Net| {
+        let sent = net.flying.iter().filter(|p| p.1.is_none());
+        sent.map(|p| p.3.clone()).collect::<Vec<_>>()
+    };
+    let mut tried = 0;
+    for _ in 0..60 {
+        net.frame(|_, _| Keys::default());
+        for bytes in packets(&net) {
+            let Some(FromPlayer::Play {
+                session,
+                have,
+                inputs,
+                times,
+                ..
+            }) = unpack(&bytes)
+            else {
+                continue;
+            };
+            tried += (inputs.len() > 1) as u32;
+            let first = u32::MAX - inputs.len() as u32 / 2;
+            let message = FromPlayer::Play {
+                session,
+                have,
+                first,
+                inputs,
+                times,
+            };
+            let from = net.people[0].address;
+            net.server.receive(from, &pack(&message), 0.0);
+        }
+    }
+    assert!(tried > 0, "no packet had several inputs");
+}
+
 /// You fire, but the server says you were dead by then. The shot is taken
 /// back, and the first one after coming back must appear at once.
 #[test]

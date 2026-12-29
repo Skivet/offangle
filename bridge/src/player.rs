@@ -350,6 +350,8 @@ impl Player {
     /// Shows a game that just began.
     fn show_game(&mut self) {
         self.watched = YOU;
+        // Whoever had this place before may have used the knife.
+        self.knife_hits = self.now.fighters[YOU].swings;
         self.last_drawn = None;
         self.stair_offset = 0.0;
         self.tilt = Quaternion::IDENTITY;

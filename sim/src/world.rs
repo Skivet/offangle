@@ -330,7 +330,9 @@ fn clip_to_brush(trace: &mut Trace, brush: &Brush, start: Vec3, end: Vec3, hull:
                 normal = plane.normal;
             }
         } else {
-            leave = leave.min((d1 + SURFACE_GAP) / (d1 - d2));
+            // Exactly there. Any sooner, and someone who touches a slope right
+            // at its edge would get inside.
+            leave = leave.min(d1 / (d1 - d2));
         }
     }
 

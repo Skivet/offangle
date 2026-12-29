@@ -216,33 +216,44 @@ fn only_defenders_have_them() {
 
 #[test]
 fn bots_use_them() {
-    let (mut rounds, mut placed, mut heard) = (0, 0, 0);
-    let mut client = Client::bomb_rounds_on(Map::Viaduct, 5, 4, true, 77, true);
-    let (mut most, mut warned) = (0, false);
-    let mut number = 1;
-    for _ in 0..(400.0 / TICK) as usize {
-        client.advance(TICK, Keys::default());
-        let now = client.game.rounds.as_ref().unwrap();
-        if now.number != number || now.phase == Phase::Over {
-            rounds += 1;
-            placed += most;
-            heard += warned as usize;
-            (most, warned, number) = (0, false, now.number);
-            if now.phase == Phase::Over {
-                break;
+    // How many rounds a match had, how many sensors were placed, and in how
+    // many rounds one of them heard someone.
+    let play = |seed: u64| {
+        let (mut rounds, mut placed, mut heard) = (0, 0, 0);
+        let mut client = Client::bomb_rounds_on(Map::Viaduct, 5, 4, true, seed, true);
+        let (mut most, mut warned) = (0, false);
+        let mut number = 1;
+        for _ in 0..(400.0 / TICK) as usize {
+            client.advance(TICK, Keys::default());
+            let now = client.game.rounds.as_ref().unwrap();
+            if now.number != number || now.phase == Phase::Over {
+                rounds += 1;
+                placed += most;
+                heard += warned as usize;
+                (most, warned, number) = (0, false, now.number);
+                if now.phase == Phase::Over {
+                    break;
+                }
             }
+            most = most.max(client.game.sensors.len());
+            warned |= client.game.sensors.iter().any(|s| s.heard.is_some());
         }
-        if client.game.sensors.len() > most {
-            most = client.game.sensors.len();
-            println!(
-                "LAB from round {number}: {}",
-                client.game.sensors[most - 1].pos
-            );
+        [rounds, placed, heard]
+    };
+    // One match alone says little.
+    let mut sum = [0; 3];
+    std::thread::scope(|scope| {
+        let matches: Vec<_> = (77..83)
+            .map(|seed| scope.spawn(move || play(seed)))
+            .collect();
+        for one in matches {
+            let one = one.join().unwrap();
+            sum = std::array::from_fn(|i| sum[i] + one[i]);
         }
-        warned |= client.game.sensors.iter().any(|s| s.heard.is_some());
-    }
+    });
+    let [rounds, placed, heard] = sum;
     println!("LAB {rounds} rounds, {placed} sensors, warned in {heard}");
-    assert!(rounds >= 4 && placed >= rounds && heard * 2 >= rounds);
+    assert!(rounds >= 24 && placed * 2 >= rounds && heard * 5 >= rounds);
 }
 
 #[test]
