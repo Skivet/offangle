@@ -3,11 +3,13 @@ extends PanelContainer
 ## buy, and pressing one again returns the item. Two smokes fit, so there the
 ## third press returns them.
 
-const NAMES := ["Heavy pistol", "SMG", "Shotgun", "Rifle", "Marksman rifle", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Sensor"]
-const HINTS := ["One careful shot to the head kills. Replaces the pistol", "Fast, strong up close", "One shot clears a room, useless across a street", "Good at everything", "Slow, two hits kill at any distance",
+const NAMES := ["Heavy pistol", "SMG", "Shotgun", "Rifle", "Marksman rifle", "Heavy sniper", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Sensor"]
+const HINTS := ["One careful shot to the head kills. Replaces the pistol", "Fast, strong up close", "One shot clears a room, useless across a street", "Good at everything", "Slow, two hits kill at any distance", "One hit to the body kills, and it goes through people. Very slow",
 	"As many pairs as you like, one every 10 seconds", "Blocks the view. You can carry two", "Blinds", "Hurts, and destroys portals", "Two halves to throw, one portal each", "Sticks to a wall and hears attackers run by"]
-const ICONS := ["heavy", "smg", "shotgun", "rifle", "marksman", "portal_gun", "smoke", "flash", "blast", "portal_pair", "sensor"]
-const GUNS := 5
+const ICONS := ["heavy", "smg", "shotgun", "rifle", "marksman", "sniper", "portal_gun", "smoke", "flash", "blast", "portal_pair", "sensor"]
+const GUNS := 6
+## The keys to the right of the 9.
+const LAST_KEYS := {KEY_0: 9, KEY_MINUS: 10, KEY_EQUAL: 11}
 const CARD := Vector2(224, 164)
 
 var player: Player
@@ -56,7 +58,7 @@ func _card(index: int) -> Dictionary:
 	column.add_theme_constant_override("separation", 3)
 	card.add_child(column)
 	var top := HBoxContainer.new()
-	var key := ScaledLayer.key_cap("-" if index == 10 else str((index + 1) % 10), 16)
+	var key := ScaledLayer.key_cap(["-", "="][index - 10] if index >= 10 else str((index + 1) % 10), 16)
 	top.add_child(key)
 	var price := ScaledLayer.plain(18, Color.WHITE, ScaledLayer.STRONG)
 	price.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -99,9 +101,8 @@ func _input(event: InputEvent) -> void:
 		wanted = not wanted
 		get_viewport().set_input_as_handled()
 	elif visible and wanted and event is InputEventKey and event.pressed and not event.echo:
-		# The keys 0 and minus follow the 9.
 		var code: int = event.physical_keycode
-		var index: int = 9 if code == KEY_0 else 10 if code == KEY_MINUS else code - KEY_1 if code <= KEY_9 else -1
+		var index: int = LAST_KEYS.get(code, code - KEY_1 if code <= KEY_9 else -1)
 		if index >= 0 and index < _offered():
 			player.shop(index)
 			get_viewport().set_input_as_handled()
@@ -142,7 +143,7 @@ func _fill() -> void:
 			else "Press a number. You keep it until you pick another. The heavy pistol replaces the small one.   %s closes this." % close
 	if Pad.active:
 		note.text = "%s %s.   %s closes this." % [Settings.pad_name(JOY_BUTTON_A), "buys it, and again returns it" if costs else "picks it", Settings.pad_name(JOY_BUTTON_B)]
-	grid.columns = 6 if costs else 5
+	grid.columns = 6
 	var offers := player.get_shop()
 	for i in cards.size():
 		var offer: Dictionary = offers[i]

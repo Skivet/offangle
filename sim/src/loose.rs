@@ -283,10 +283,11 @@ impl Game {
 
     /// Whoever has no main gun or portal gun gets one by walking over it.
     /// Never the one they dropped themselves, or it would come right back.
+    /// People can turn this off.
     pub(crate) fn pick_up(&mut self, world: &World) {
         for who in 0..self.fighters.len() {
             let fighter = &self.fighters[who];
-            if !fighter.is_alive() {
+            if !fighter.is_alive() || fighter.no_pickup {
                 continue;
             }
             let feet = fighter.body.pos;
@@ -304,7 +305,8 @@ impl Game {
                 // Not in the middle of a fight with the pistol.
                 let busy = self.time < fighter.last_shot_at + 1.5
                     || matches!(fighter.slot, Slot::Grenade(_) | Slot::PortalGun);
-                self.take(index, who, feet, self.time, main && !busy);
+                let hold = main && !busy && !fighter.no_equip;
+                self.take(index, who, feet, self.time, hold);
             }
         }
     }

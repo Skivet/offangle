@@ -6,8 +6,10 @@ const Scoreboard := preload("res://scoreboard.gd")
 const Chat := preload("res://chat.gd")
 ## In the order of the number keys.
 const STRIP := [0, 7, 6, 1, 2, 3, 4, 5, 8]
+## Shown above the weapons while you carry it.
+const BOMB := -1
 const STRIP_NAMES := ["", "Portal gun", "Smoke", "Flash", "Blast", "Portal pair", "Knife", "Pistol", "Sensor"]
-const GUN_NAMES := ["Rifle", "SMG", "Marksman rifle", "Pistol", "Heavy pistol", "Shotgun"]
+const GUN_NAMES := ["Rifle", "SMG", "Marksman rifle", "Pistol", "Heavy pistol", "Shotgun", "Heavy sniper"]
 
 @onready var player: Player = $"../Player"
 @onready var camera: Camera3D = $"../Player/Camera"
@@ -34,6 +36,10 @@ var marked := {}
 var hurt_view := Control.new()
 var strip := VBoxContainer.new()
 var strip_rows := {}
+## Where the weapons were, once you are dead.
+var damage := PanelContainer.new()
+var damage_known := ""
+var bomb_since := 0
 var blind := ColorRect.new()
 var was_blind := 0.0
 var radar := Control.new()
@@ -93,13 +99,21 @@ func _ready() -> void:
 	strip.alignment = BoxContainer.ALIGNMENT_END
 	strip.add_theme_constant_override("separation", 3)
 	_place(strip, Control.PRESET_BOTTOM_RIGHT, Vector2(-336, -540), Vector2(300, 400))
+	_add_to_strip(BOMB)
+	strip_rows[BOMB].back.hide()
 	for slot: int in STRIP:
 		_add_to_strip(slot)
 
-	_place(score, Control.PRESET_CENTER_TOP, Vector2(-400, 22), Vector2(800, 64))
+	damage.add_theme_stylebox_override("panel", box(Color(INK, 0.62), 14, 6))
+	damage.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	damage.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	damage.hide()
+	_place(damage, Control.PRESET_BOTTOM_RIGHT, Vector2(-36, -44))
+
+	_place(score, Control.PRESET_CENTER_TOP, Vector2(-400, 22), Vector2(800, 82))
 	banner.alignment = BoxContainer.ALIGNMENT_BEGIN
 	banner.add_theme_constant_override("separation", 2)
-	_place(banner, Control.PRESET_CENTER_TOP, Vector2(-600, 100), Vector2(1200, 110))
+	_place(banner, Control.PRESET_CENTER_TOP, Vector2(-600, 112), Vector2(1200, 110))
 	verdict.set_script(preload("res://round_end.gd"))
 	_place(verdict, Control.PRESET_CENTER_TOP, Vector2(-600, 118), Vector2(1200, 140))
 	prompt.add_theme_constant_override("separation", 8)
@@ -325,7 +339,7 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 	var planted: bool = now.bomb == "planted"
 	var team := fighters.size() / 2
 	score.show_state({"time": "BOMB" if planted and now.phase == "live" else _time(now.time_left), "below": "Round %d" % now.number, "urgent": planted and now.phase == "live",
-		"wins": [now.wins, now.losses], "alive": alive, "teams": [team, team]})
+		"wins": [now.wins, now.losses], "alive": alive, "teams": [team, team], "needed": now.first_to, "stage": ScoreBar.stage(now)})
 
 	var you: Dictionary = fighters[0]
 	var about := []
@@ -335,8 +349,6 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 		"freeze":
 			about = [["#title", "Attack" if now.attacking else "Defend", GOLD if now.attacking else FRIEND],
 				["#small", "%s      |@call_a|go to A   |@call_b|go to B   |@buy|%s" % [now.plan, "buy" if player.is_competitive() else "pick a gun"]]]
-			if now.bomb_carrier == 0:
-				tip = [["#line", "You have the bomb", GOLD]]
 			tip = _offer_gun(tip)
 		"live":
 			if not you.alive:
@@ -345,8 +357,6 @@ func _show_round(now: Dictionary, fighters: Array, work: Vector2) -> void:
 						[["#line", "Watching %s" % _name_of(fighters[watched])], ["#small", "|@fire|next"]]
 			elif work.y > 0.0 and work.x == 0.0:
 				tip = [["#line", "Hold |@use|to %s" % ("plant the bomb" if now.attacking else "defuse")]]
-			elif now.bomb_carrier == 0:
-				tip = [["#small", "You have the bomb   |@drop_bomb|hold to throw it"]]
 			if you.alive and work.y == 0.0:
 				tip = _offer_gun(tip)
 		"after", "over":
@@ -444,7 +454,7 @@ func _add_to_strip(slot: int) -> void:
 	back.add_child(row)
 	var name := label(17, Color.WHITE, STRONG)
 	row.add_child(name)
-	var picture := icon(SLOT_ICONS[slot], 27)
+	var picture := icon("bomb" if slot == BOMB else SLOT_ICONS[slot], 27)
 	row.add_child(picture)
 	var count := label(17, Color.WHITE, STRONG)
 	count.custom_minimum_size.x = 24
@@ -457,6 +467,7 @@ func _add_to_strip(slot: int) -> void:
 
 
 func _show_slots() -> void:
+	_show_bomb()
 	var grenades := player.get_grenades()
 	for slot: int in STRIP:
 		var row: Dictionary = strip_rows[slot]
@@ -494,8 +505,73 @@ func _show_slots() -> void:
 	ammo_rest.visible = shoots
 	reload_bar.visible = shoots and player.get_reload_progress() >= 0.0
 	strip.visible = playing
+	_show_damage(player.get_fighters())
 	health.visible = playing
 	health_bar.visible = playing
+
+
+## The bomb, if you carry it. Its name only shows for a moment.
+func _show_bomb() -> void:
+	var row: Dictionary = strip_rows[BOMB]
+	var now := player.get_round()
+	var yours: bool = not now.is_empty() and now.bomb == "carried" and now.bomb_carrier == 0
+	if yours and not row.back.visible:
+		bomb_since = Time.get_ticks_msec()
+	row.back.visible = yours
+	if not yours:
+		return
+	if row.held == null:
+		row.held = false
+		row.name.text = "Bomb"
+		row.name.modulate = GOLD
+		var style := box(Color(INK, 0.38), 4, 6)
+		style.content_margin_left = 14
+		row.back.add_theme_stylebox_override("panel", style)
+	row.name.visible = Time.get_ticks_msec() - bomb_since < 4000
+	row.key.text = Settings.hint("drop_bomb")
+	row.key.get_parent().visible = row.key.text != ""
+
+
+## What you did to whom, once you may know.
+func _show_damage(fighters: Array) -> void:
+	damage.visible = player.knows_damage()
+	if not damage.visible:
+		return
+	var dealt := player.get_damage()
+	if str(dealt) == damage_known and damage.get_child_count() > 0:
+		return
+	damage_known = str(dealt)
+	for child in damage.get_children():
+		damage.remove_child(child)
+		child.queue_free()
+	dealt.sort_custom(func(a: Array, b: Array) -> bool: return a[1] > b[1])
+	var rows := [["Your damage", "", ""]] if dealt else [["You did no damage", "", ""]]
+	var total := 0
+	for one: Array in dealt:
+		# Never "0" for someone who was hit.
+		var lost := maxi(roundi(one[1]), 1)
+		total += lost
+		var how := "killed" if one[3] else "1 hit" if one[2] == 1 else "%d hits" % one[2]
+		if fighters[one[0]].friend:
+			how += ", teammate"
+		rows.append([fighters[one[0]].name, how, str(lost)])
+	if dealt.size() > 1:
+		rows.append(["Total", "", str(total)])
+	var table := GridContainer.new()
+	table.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	table.columns = 3
+	table.add_theme_constant_override("h_separation", 18)
+	table.add_theme_constant_override("v_separation", 3)
+	for i in rows.size():
+		var heading: bool = i == 0 or rows[i][0] == "Total" and i == rows.size() - 1 and dealt.size() > 1
+		for column in 3:
+			var quiet: bool = i == 0 or column == 1
+			var text := label(15 if quiet else 18, Color(0.86, 0.89, 0.97) if quiet else ACCENT if column == 2 else Color.WHITE, STRONG if heading or column == 2 else TEXT)
+			text.text = rows[i][column]
+			if column == 2:
+				text.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			table.add_child(text)
+	damage.add_child(table)
 
 
 ## The points, and what was just earned.

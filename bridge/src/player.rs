@@ -4,12 +4,15 @@ use crate::{METERS_PER_UNIT, from_meters, to_godot, to_meters};
 use godot::classes::image::Format;
 use godot::classes::input::MouseMode;
 use godot::classes::notify::Node3DNotification;
-use godot::classes::{Camera3D, INode3D, Image, InputEvent, InputEventMouseMotion};
+use godot::classes::{
+    Camera3D, INode3D, Image, InputEvent, InputEventMouseButton, InputEventMouseMotion,
+};
+use godot::global::MouseButton;
 use godot::prelude::*;
 use net::protocol::Refusal;
 use net::{DEFAULT_PORT, Mode, Settings, Status};
 use sim::awareness::{HEAR_STEPS, RELOAD_LOUDNESS};
-use sim::game::{Cut, Hit, Slot, Victim, YOU};
+use sim::game::{Cut, Fighter, Hit, Slot, Victim, YOU};
 use sim::grenade::{CELL, Kind, SMOKE_SECONDS, Smoke, cell_center};
 use sim::gun::Gun;
 use sim::loose::Thing;
@@ -18,7 +21,12 @@ use sim::portal::Portal;
 use sim::rounds::{BOMB_SECONDS, Bomb, Phase, Reason};
 use sim::shop::Item;
 use sim::{BotSkill, Client, Game, Keys, Map, Shot, State, Tuning, body, bot};
+use std::time::{Duration, Instant};
 
+/// The least time between two weapons while scrolling.
+const FASTEST_CYCLE: Duration = Duration::from_millis(50);
+/// After this long without moving, the wheel lies in a notch again.
+const WHEEL_RESTS: Duration = Duration::from_millis(300);
 /// Degrees turned per mouse count at sensitivity 1, as in Counter-Strike.
 const DEGREES_PER_COUNT: f32 = 0.022;
 /// How quickly the camera catches up after a stair, per second.
@@ -53,6 +61,13 @@ struct Player {
     #[var]
     #[init(val = 1.0)]
     sights_sensitivity: f32,
+    /// Whether walking over a gun picks it up, and also takes it in hand.
+    #[var]
+    #[init(val = true)]
+    auto_pickup: bool,
+    #[var]
+    #[init(val = true)]
+    auto_equip: bool,
     /// Where a controller's left stick points, right and forward, and whether
     /// it is tilted so little that you walk silently.
     #[var]
@@ -103,6 +118,7 @@ struct Player {
     slide: sim::Vec3,
     last_eye: sim::Vec3,
     last_basis: Basis,
+    wheel: Wheel,
 
     base: Base<Node3D>,
 }
@@ -138,6 +154,10 @@ impl INode3D for Player {
         if event.is_action_released("drop_bomb") {
             self.client.release_drop();
         }
+        let notches = self.wheel.notches(&event);
+        if notches == 0 {
+            return;
+        }
         let watching = self.now.rounds.is_some() && !self.now.fighters[YOU].is_alive();
         if watching && event.is_action_pressed("fire") {
             self.watch_next();
@@ -157,9 +177,9 @@ impl INode3D for Player {
         } else if event.is_action_pressed("portal_b") {
             self.client.quick_portal(1);
         } else if event.is_action_pressed("next_weapon") {
-            self.client.cycle(true);
+            self.cycle(true, notches);
         } else if event.is_action_pressed("previous_weapon") {
-            self.client.cycle(false);
+            self.cycle(false, notches);
         } else if event.is_action_pressed("last_weapon") {
             self.client.switch_back();
         } else if let Some(i) =
@@ -436,6 +456,15 @@ impl Player {
         self.client.look(turn.x, turn.y);
     }
 
+    /// What counts even while you are in a menu.
+    fn no_keys(&self) -> Keys {
+        Keys {
+            no_pickup: !self.auto_pickup,
+            no_equip: !self.auto_equip,
+            ..Keys::default()
+        }
+    }
+
     fn read_keys(&self) -> Keys {
         let input = godot::classes::Input::singleton();
         let down = |action: &str| input.is_action_pressed(action);
@@ -456,6 +485,7 @@ impl Player {
             sprint: down("sprint"),
             aim: down("alt_fire"),
             using: down("use"),
+            ..self.no_keys()
         }
     }
 
@@ -464,7 +494,7 @@ impl Player {
         let mut online = self.online.take()?;
         let keys = if self.paused {
             self.client.cancel_drop();
-            Keys::default()
+            self.no_keys()
         } else {
             self.read_keys()
         };
@@ -519,19 +549,19 @@ impl Player {
 
     #[func]
     fn get_speed(&self) -> f32 {
-        self.now.fighters[YOU].body.speed()
+        self.shown().body.speed()
     }
 
     /// How far the sights are up, from 0 to 1, for whoever is on screen.
     #[func]
     fn get_sights(&self) -> f32 {
-        self.now.fighters[self.watched].body.sights
+        self.shown().body.sights
     }
 
     /// How much closer everything looks with these sights.
     #[func]
     fn get_sights_zoom(&self) -> f32 {
-        let gun = self.now.fighters[self.watched].gun();
+        let gun = self.shown().gun();
         gun.map_or(1.0, |w| w.gun.stats().zoom)
     }
 
@@ -539,7 +569,7 @@ impl Player {
     /// pistol, 5 shotgun, -1 none.
     #[func]
     fn get_gun(&self) -> i64 {
-        gun_number(self.now.fighters[YOU].gun().map(|w| w.gun))
+        gun_number(self.shown().gun().map(|w| w.gun))
     }
 
     #[func]
@@ -562,7 +592,7 @@ impl Player {
 
     #[func]
     fn get_magazine(&self) -> u32 {
-        let gun = self.now.fighters[YOU].gun();
+        let gun = self.shown().gun();
         gun.map_or(0, |w| w.gun.stats().magazine)
     }
 
@@ -751,27 +781,27 @@ impl Player {
     /// Whether your hands are on the bomb instead of a gun.
     #[func]
     fn is_planting(&self) -> bool {
-        self.now.is_planting(YOU)
+        self.now.is_planting(self.watched)
     }
 
     #[func]
     fn is_sliding(&self) -> bool {
-        self.now.fighters[YOU].body.sliding
+        self.shown().body.sliding
     }
 
     #[func]
     fn is_vaulting(&self) -> bool {
-        self.now.fighters[YOU].body.vault.is_some()
+        self.shown().body.vault.is_some()
     }
 
     #[func]
     fn is_sprinting(&self) -> bool {
-        bot::loudness(&self.now.fighters[YOU]) > 1.0
+        bot::loudness(self.shown()) > 1.0
     }
 
     #[func]
     fn is_on_ground(&self) -> bool {
-        self.now.fighters[YOU].body.on_ground
+        self.shown().body.on_ground
     }
 
     /// Time the last stop took to become accurate; zero before the first.
@@ -782,13 +812,13 @@ impl Player {
 
     #[func]
     fn get_ammo(&self) -> u32 {
-        self.now.fighters[YOU].gun().map_or(0, |w| w.ammo)
+        self.shown().gun().map_or(0, |w| w.ammo)
     }
 
     /// From 0 to 1 while reloading, otherwise -1.
     #[func]
     fn get_reload_progress(&self) -> f32 {
-        match self.now.fighters[YOU].gun() {
+        match self.shown().gun() {
             Some(w) if w.reload_left > 0.0 => 1.0 - w.reload_left / w.gun.stats().reload_seconds,
             _ => -1.0,
         }
@@ -869,6 +899,24 @@ impl Player {
                     "holding" => SLOTS.iter().position(|s| *s == f.slot).unwrap_or(0) as i64,
                 }
             })
+            .collect()
+    }
+
+    /// Whether you may see the damage you did.
+    #[func]
+    fn knows_damage(&self) -> bool {
+        self.now.knows_damage(YOU)
+    }
+
+    /// The damage you did in this life, as `[fighter, damage, hits, killed]`.
+    #[func]
+    fn get_damage(&self) -> Array<VarArray> {
+        if !self.knows_damage() {
+            return Array::new();
+        }
+        let dealt = self.now.fighters[YOU].dealt.iter();
+        dealt
+            .map(|d| varray![d.to as i64, d.damage, d.hits as i64, d.killed])
             .collect()
     }
 
@@ -1054,14 +1102,14 @@ impl Player {
     /// grenade.
     #[func]
     fn get_slot(&self) -> i64 {
-        let slot = self.now.fighters[YOU].slot;
+        let slot = self.shown().slot;
         SLOTS.iter().position(|s| *s == slot).unwrap_or(0) as i64
     }
 
     /// Grenades left: smoke, flash, blast, portal. -1 is endless.
     #[func]
     fn get_grenades(&self) -> Array<i64> {
-        let left = self.now.fighters[YOU].grenades;
+        let left = self.shown().grenades;
         left.iter()
             .map(|&n| if self.now.endless { -1 } else { n as i64 })
             .collect()
@@ -1070,7 +1118,7 @@ impl Player {
     /// Seconds until each end of the portal gun's pair is charged again.
     #[func]
     fn get_portal_waits(&self) -> Vector2 {
-        let wait = |end| self.now.fighters[YOU].portal_wait(end, self.now.time) as f32;
+        let wait = |end| self.shown().portal_wait(end, self.now.time) as f32;
         Vector2::new(wait(0), wait(1))
     }
 
@@ -1103,7 +1151,7 @@ impl Player {
     /// Your last portal shot as `[count, end, position, opened]`.
     #[func]
     fn get_portal_shot(&self) -> VarArray {
-        let you = &self.now.fighters[YOU];
+        let you = self.shown();
         match you.portal_shot {
             Some((end, to, opened)) => {
                 varray![you.portal_shots as i64, end as i64, to_meters(to), opened]
@@ -1306,7 +1354,7 @@ impl Player {
 
     #[func]
     fn is_pin_pulled(&self) -> bool {
-        self.client.is_pin_pulled()
+        self.watched == YOU && self.client.is_pin_pulled()
     }
 
     /// Whether this is practice, where grenades are endless.
@@ -1428,6 +1476,24 @@ impl Player {
                 }
             })
             .collect()
+    }
+
+    /// Takes the next or previous weapon. A wheel that spins freely would
+    /// otherwise rush through all of them.
+    fn cycle(&mut self, forward: bool, notches: usize) {
+        let rushed = |at: Instant| at.elapsed() < FASTEST_CYCLE;
+        if self.wheel.cycled.is_some_and(rushed) {
+            return;
+        }
+        self.wheel.cycled = Some(Instant::now());
+        for _ in 0..notches {
+            self.client.cycle(forward);
+        }
+    }
+
+    /// Whoever's eyes you look through. What the hands on screen do is theirs.
+    fn shown(&self) -> &Fighter {
+        &self.now.fighters[self.watched]
     }
 
     fn choose_watched(&mut self) {
@@ -1587,6 +1653,8 @@ fn describe(shot: &Shot, world: &sim::World) -> VarDictionary {
         "gun" => gun_number(Some(shot.gun)),
         // Bullets of the same shot count up from zero.
         "pellet" => shot.pellet as i64,
+        // The rest of a bullet, behind someone it went through.
+        "goes_on" => shot.goes_on(),
         "from" => to_meters(shot.from()),
         "to" => to_meters(shot.to()),
         "legs" => &legs,
@@ -1609,4 +1677,42 @@ fn add_hit(info: &mut VarDictionary, hit: Option<Hit>) {
     info.set("part", hit.map_or("", |h| h.part.name()));
     info.set("damage", hit.map_or(0.0, |h| h.damage));
     info.set("killed", hit.is_some_and(|h| h.killed));
+}
+
+/// Adds up the movement of the mouse wheel. Many wheels report every notch you
+/// feel as several small steps.
+#[derive(Default)]
+struct Wheel {
+    /// In notches, and down is positive.
+    turned: f32,
+    moved: Option<Instant>,
+    cycled: Option<Instant>,
+}
+
+impl Wheel {
+    /// How many times something on the wheel is pressed by this event. For
+    /// everything but the wheel that is always once.
+    fn notches(&mut self, event: &Gd<InputEvent>) -> usize {
+        let Ok(event) = event.clone().try_cast::<InputEventMouseButton>() else {
+            return 1;
+        };
+        let way = match event.get_button_index() {
+            MouseButton::WHEEL_DOWN => 1.0,
+            MouseButton::WHEEL_UP => -1.0,
+            _ => return 1,
+        };
+        // macOS reports how fast it turns instead.
+        if !event.is_pressed() || cfg!(target_os = "macos") {
+            return 1;
+        }
+        if self.moved.is_none_or(|at| at.elapsed() > WHEEL_RESTS) {
+            self.turned = 0.0;
+        }
+        self.moved = Some(Instant::now());
+        // Halfway through a notch it counts, so touching the wheel does nothing.
+        self.turned += way * event.get_factor();
+        let whole = (self.turned * way + 0.5).floor().max(0.0);
+        self.turned -= whole * way;
+        whole as usize
+    }
 }

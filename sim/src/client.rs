@@ -42,6 +42,9 @@ pub struct Keys {
     pub aim: bool,
     /// Plants and defuses.
     pub using: bool,
+    /// Settings rather than keys: see `Input`.
+    pub no_pickup: bool,
+    pub no_equip: bool,
 }
 
 pub struct Client {
@@ -457,6 +460,11 @@ impl Client {
     }
 
     fn run(&self, inputs: &[Input], dt: f32) -> (Game, Vec<Shot>) {
+        // A server stops when the match is over. Going on alone would take back
+        // and repeat the same shot with every message from it.
+        if self.game.is_over() {
+            return (self.game.clone(), Vec::new());
+        }
         static NOTHING: Past = Past::new();
         let past = self.online.as_ref().map_or(&NOTHING, |o| &o.past);
         step_with(&self.level, &self.tuning, &self.game, inputs, past, dt)
@@ -609,6 +617,8 @@ impl Client {
             trigger: self.trigger,
             reload: self.reload_pressed,
             using: keys.using,
+            no_pickup: keys.no_pickup,
+            no_equip: keys.no_equip,
             presses: self.presses.clone(),
             aims: self.aims.clone(),
             sees: self.online.as_ref().map(|o| o.view - self.leftover as f64),

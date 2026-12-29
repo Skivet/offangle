@@ -4,12 +4,32 @@ extends Control
 const FRIEND := ScaledLayer.FRIEND
 const ENEMY := ScaledLayer.ENEMY
 
+## From the time in the middle to the outer end of a team's marks.
+const INNER := 80.0
+const OUTER := 252.0
+
 var player: Player
 var shown := {}
 
 
+## What is special about this round: `[text, whether it is urgent]`. Sides switch
+## before round number `first_to`, and whoever wins that many wins the match, so
+## there is never a tie.
+static func stage(now: Dictionary) -> Array:
+	var needed: int = now.first_to
+	if now.phase in ["freeze", "live"]:
+		var close := [now.wins, now.losses].map(func(won: int) -> bool: return won == needed - 1)
+		if close[0] and close[1]:
+			return ["FINAL ROUND", true]
+		if close[0] or close[1]:
+			return ["MATCH POINT", true]
+		if now.number == needed - 1:
+			return ["Sides switch next", false]
+	return ["First to %d wins" % needed, false]
+
+
 ## `state` has the text in the middle, a small one below it, and for rounds the
-## score and the living of both teams.
+## score, the living of both teams, how many wins they need and the stage.
 func show_state(state: Dictionary) -> void:
 	if state != shown:
 		shown = state
@@ -41,6 +61,15 @@ func _draw() -> void:
 			var lives: bool = i < shown.alive[team]
 			var mark := PackedVector2Array([Vector2(x - 5, 18), Vector2(x + 9, 18), Vector2(x + 5, 44), Vector2(x - 9, 44)])
 			draw_colored_polygon(mark, color if lives else Color(ScaledLayer.INK, 0.6))
+		# One field for every round needed to win the match.
+		var wide: float = (OUTER - INNER) / shown.needed
+		for i: int in shown.needed:
+			var from := middle + out * (INNER + i * wide)
+			var field := Rect2(minf(from, from + out * (wide - 3.0)), 68, wide - 3.0, 7)
+			draw_rect(field.grow(1.0), Color(ScaledLayer.INK, 0.80))
+			draw_rect(field, color if i < shown.wins[team] else Color(1, 1, 1, 0.26))
+	draw_style_box(ScaledLayer.box(Color(ScaledLayer.INK, 0.72), 0, 5), Rect2(middle - half, 65, half * 2.0, 18))
+	_text(ScaledLayer.STRONG, shown.stage[0], Vector2(middle, 78), 14, ScaledLayer.GOLD if shown.stage[1] else Color.WHITE)
 
 
 func _text(font: Font, text: String, at: Vector2, height: int, color: Color) -> void:

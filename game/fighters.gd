@@ -256,8 +256,8 @@ func _move_left_hand(body: Dictionary, model: int, reload: float, delta: float) 
 	var goal := hold.lerp(on_magazine, smoothstep(0.0, Hands.AT_MAGAZINE, reload))
 	var away := smoothstep(Hands.OUT, 0.27, reload) * (1.0 - smoothstep(0.34, Hands.IN - 0.02, reload))
 	goal = goal.lerp(LeftArm.POUCH, away)
-	# The marksman rifle's bolt is on the other side.
-	if model != GunModels.MARKSMAN:
+	# With a scope, the bolt is on the other side.
+	if not GunModels.has_scope(model):
 		goal = goal.lerp(on_bolt, smoothstep(Hands.IN + 0.04, Hands.BOLT - 0.12, reload))
 		goal.z += 0.055 * smoothstep(Hands.BOLT - 0.07, Hands.BOLT, reload)
 		goal = goal.lerp(hold, smoothstep(Hands.BOLT + 0.02, 0.99, reload))

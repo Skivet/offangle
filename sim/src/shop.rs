@@ -32,12 +32,13 @@ pub enum Item {
 
 impl Item {
     /// The order they are offered in.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Gun(Gun::Heavy),
         Self::Gun(Gun::Smg),
         Self::Gun(Gun::Shotgun),
         Self::Gun(Gun::Rifle),
         Self::Gun(Gun::Marksman),
+        Self::Gun(Gun::Sniper),
         Self::PortalGun,
         Self::Grenade(Kind::Smoke),
         Self::Grenade(Kind::Flash),
@@ -62,6 +63,7 @@ impl Item {
             Item::Gun(Gun::Shotgun) => 1500,
             Item::Gun(Gun::Rifle) => 2700,
             Item::Gun(Gun::Marksman) => 3200,
+            Item::Gun(Gun::Sniper) => 4750,
             // Two holes in the map, where you want them. A team has to save
             // up for one.
             Item::PortalGun => 4750,
@@ -81,6 +83,7 @@ pub fn reward(with: Slot, gun: Option<Gun>) -> u32 {
         (_, Some(Gun::Shotgun)) => 900,
         (_, Some(Gun::Smg)) => 600,
         (_, Some(Gun::Marksman)) => 200,
+        (_, Some(Gun::Sniper)) => 100,
         _ => 300,
     }
 }

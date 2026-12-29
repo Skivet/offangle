@@ -39,6 +39,7 @@ const BOLT := 0.84
 #   magazine, bolt: the hold on each, before it moves
 #   well: the way the magazine slides out, and how far until it is free
 #   loads: the part that moves for the first round, how far, and with which hand
+#   by_hand: the right hand works the bolt after every shot
 #   pump: the left hand rests on that part and moves along
 #   turned, moved: how the gun is held up during a reload
 const GUNS := [
@@ -91,6 +92,14 @@ const GUNS := [
 		"turned": Vector3(0.20, -0.10, -0.38), "moved": Vector3(-0.045, 0.040, 0.0),
 	},
 	{
+		"right": [Vector3(0.031, -0.078, 0.163), Vector3(4, -10, -90), AROUND_GRIP, -20.0],
+		"left": [Vector3(-0.061, -0.069, -0.250), Vector3(-50, 8, 180), UNDER_BARREL, UNDER_TWIST],
+		"magazine": [Vector3(-0.037, -0.126, -0.010), Vector3(-6, 14, 90), AROUND_MAGAZINE, SIDE_TWIST],
+		"bolt": [Vector3(0.101, -0.036, 0.134), Vector3(14, 4, -84), ON_BOLT, -20.0],
+		"well": Vector3(0.0, -0.99, -0.14), "free": 0.065, "loads": "Bolt", "travel": 0.085, "with": 1, "by_hand": true,
+		"turned": Vector3(0.18, -0.06, -0.26), "moved": Vector3(-0.045, 0.030, 0.0),
+	},
+	{
 		"right": [Vector3(0.031, -0.082, 0.198), Vector3(4, -10, -90), AROUND_GRIP, -20.0],
 		"left": [Vector3(-0.066, -0.074, 0.006), Vector3(-50, 8, 180), UNDER_BARREL, UNDER_TWIST],
 	},
@@ -102,6 +111,8 @@ var bones: Array[Skeleton3D] = []
 ## The gun in hand, and how the left hand holds it right now.
 var held := -1
 var left := []
+## Whether the next gun is already held firmly, as when you begin to watch someone.
+var settled := false
 ## What each hand was last bent to: every change costs some work.
 var bent := [[], []]
 var aimed: Array[Quaternion] = [Quaternion(), Quaternion()]
@@ -138,7 +149,8 @@ func hold_gun(number: int, gun: Node3D, reload: float, sights: float, view: Tran
 	if number != held:
 		held = number
 		# The left hand comes up a moment after the gun.
-		left = [rest[1][0].translated(Vector3(-0.07, -0.20, 0.10)), OPEN, rest[1][2]]
+		left = rest[1] if settled else [rest[1][0].translated(Vector3(-0.07, -0.20, 0.10)), OPEN, rest[1][2]]
+	settled = false
 	arms[0].show()
 	if how.has("loads"):
 		var magazine: Node3D = gun.get_node("Magazine")
@@ -151,6 +163,8 @@ func hold_gun(number: int, gun: Node3D, reload: float, sights: float, view: Tran
 		if how.has("pump"):
 			# The hand that holds the gun up also does the loading.
 			rest[1][0].origin.z += moving.position.z
+		if how.has("by_hand") and reload < 0.0 and cycle > 0.0:
+			rest[0] = _reach(rest[0], _hold(how.bolt, moving.transform), smoothstep(0.0, 0.35, cycle))
 		if reload >= 0.0:
 			var on_magazine := _hold(how.magazine, magazine.transform)
 			var on_bolt := _hold(how.bolt, moving.transform)

@@ -299,3 +299,44 @@ fn nothing_can_be_dropped_in_deathmatch() {
     game = step(&level, &Tuning::default(), &game, &inputs, TICK).0;
     assert!(game.loose.is_empty() && game.fighters[0].main.is_some());
 }
+
+#[test]
+fn picking_up_and_switching_to_guns_can_be_turned_off() {
+    let choices = [(false, false), (false, true), (true, false), (true, true)];
+    for (no_pickup, no_equip) in choices {
+        let mut scene = Scene::new(true);
+        scene.until(Phase::Live);
+        let feet = scene.game.fighters[0].body.pos;
+        assert_eq!(scene.main(0), None);
+        scene.game.loose.push(Loose {
+            id: 1,
+            thing: Thing::Gun(Gun::Rifle, 12),
+            by: 2,
+            at: scene.game.time,
+            pos: feet + Vec3::Y * 2.0,
+            vel: Vec3::ZERO,
+            resting: true,
+        });
+        let mut inputs = vec![Input::default(); 4];
+        (inputs[0].no_pickup, inputs[0].no_equip) = (no_pickup, no_equip);
+        for _ in 0..20 {
+            scene.tick(&inputs);
+        }
+        let expected = (!no_pickup).then_some(Gun::Rifle);
+        assert_eq!(scene.main(0), expected);
+        let held = scene.game.fighters[0].slot == Slot::Main;
+        assert_eq!(held, !no_pickup && !no_equip);
+        if no_pickup {
+            // Asking for it still works.
+            let aim = scene.towards(0, feet + Vec3::Y * 2.0);
+            inputs[0].presses.push(Press {
+                at: 0.0,
+                aim,
+                act: Act::Take,
+            });
+            scene.tick(&inputs);
+            assert_eq!(scene.main(0), Some(Gun::Rifle));
+            assert_eq!(scene.game.fighters[0].slot, Slot::Main);
+        }
+    }
+}

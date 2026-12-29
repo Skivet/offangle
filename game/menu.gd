@@ -225,7 +225,7 @@ func _mark_side() -> void:
 
 func _fill_side() -> void:
 	_clear(side)
-	side.add_child(Logo.new(54))
+	side.add_child(Logo.new(330))
 	_space(side, 34)
 	if was_over:
 		side.add_child(_button("Play again", func() -> void: play(restart), true))
@@ -441,7 +441,7 @@ func _own_addresses() -> PackedStringArray:
 	return found
 
 
-const TABS: Array[String] = ["Mouse", "Keys", "Controller", "Buttons", "Crosshair", "Video", "Sound"]
+const TABS: Array[String] = ["Mouse", "Game", "Keys", "Controller", "Buttons", "Crosshair", "Video", "Sound"]
 
 
 func _show_settings(which := "Mouse") -> void:
@@ -457,6 +457,13 @@ func _show_settings(which := "Mouse") -> void:
 		"Mouse":
 			_number(rows, "Mouse sensitivity (same as CS)", "sensitivity", 0.1, 8.0, 0.01, "%.2f")
 			_number(rows, "Sensitivity with sights up", "sights_sensitivity", 0.3, 2.0, 0.01, "%.2f")
+		"Game":
+			_toggle(rows, "Pick up guns by walking over them", "auto_pickup")
+			_toggle(rows, "Switch to a gun picked up that way", "auto_equip")
+			_space(rows, 8)
+			var note := label(17, Color(0.86, 0.89, 0.97))
+			note.text = "You can always take a gun you look at with %s. The bomb is picked up either way." % Settings.hint("use")
+			rows.add_child(note)
 		"Keys":
 			var keys := GridContainer.new()
 			keys.columns = 2
@@ -605,6 +612,8 @@ func _apply_settings() -> void:
 	player.sights_sensitivity = Settings.values.sights_sensitivity
 	player.pad_sights = Settings.values.pad_sights
 	player.wear(Settings.values.gun_skin)
+	player.auto_pickup = Settings.values.auto_pickup
+	player.auto_equip = Settings.values.auto_equip
 
 
 func _take_bind(event: InputEvent) -> void:

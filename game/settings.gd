@@ -30,6 +30,8 @@ const DEFAULTS := {
 	"glow": true,
 	"show_stats": true,
 	"view_bob": 1.0,
+	"auto_pickup": true,
+	"auto_equip": true,
 	"gun_skin": 0,
 	"crosshair_size": 7.0,
 	"crosshair_gap": 3.0,

@@ -34,7 +34,7 @@ func _run() -> void:
 			bot_shots += 1)
 
 	# Parts named on the command line, or all of them.
-	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "sensor": _sensor, "bomb": _bomb, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
+	var parts := {"weapons": _weapons, "guns": _guns.bind([[KEY_2, 1, "smg"], [KEY_5, 2, "marksman"], [KEY_4, 0, "rifle"], [0, 3, "pistol"]]), "new_guns": _guns.bind([[KEY_1, 4, "heavy"], [KEY_3, 5, "shotgun"], [KEY_6, 6, "sniper"]]), "shop": _shop, "menus": _menus, "controller": _controller, "controller_plant": _controller_plant, "loose": _loose, "cover": _cover, "boost": _boost, "mates": _mates, "watching": _watching, "sensor": _sensor, "bomb": _bomb, "movement": _movement, "shooting": _shooting, "deathmatch": _deathmatch,
 		"portals": _portals, "grenades": _grenades, "rounds": _rounds, "marks": _marks, "chat": _chat, "sounds": _sounds, "throws": _throws, "portal_grenade": _portal_grenade, "portal_blast": _portal_blast, "host": _host, "join": _join}
 	var wanted := Array(OS.get_cmdline_user_args()).filter(func(a: String) -> bool: return a in parts)
 	for part: String in wanted if wanted else parts.keys().filter(func(p: String) -> bool: return p != "join"):
@@ -207,11 +207,11 @@ func _controller() -> void:
 	var shop: Control = get_first_node_in_group("shop")
 	_check("the shop is open", shop.visible)
 	for i in 12:
-		if shop.marked == 6:
+		if shop.marked == 7:
 			break
 		await _pad_tap(JOY_BUTTON_DPAD_DOWN if shop.marked < 5 else JOY_BUTTON_DPAD_LEFT)
 	await _pad_tap(JOY_BUTTON_A)
-	_check("buys the marked thing", player.get_shop()[6].owned == 1)
+	_check("buys the marked thing", player.get_shop()[7].owned == 1)
 	await _save("controller_shop")
 	await _pad_tap(JOY_BUTTON_B)
 	_check("and closes without ducking", not shop.visible and not Input.is_action_pressed("duck"))
@@ -285,6 +285,19 @@ func _bomb() -> void:
 	player.teleport(Vector3(middle.x, 1, middle.z), 90.0, 8.0)
 	await _seconds(0.4)
 	var from: Vector3 = player.get_fighters()[0].position
+	var hud: Node = root.get_node("Main/Hud")
+	var row: Dictionary = hud.strip_rows[hud.BOMB]
+	_check("the bomb is listed with your weapons", row.back.is_visible_in_tree() and row.key.text == "G")
+	player.teleport(Vector3(0, 1, 900), 0.0, 0.0)
+	await _seconds(0.4)
+	_check("and nothing about it covers the view", hud.prompt.get_child_count() == 0)
+	# As if four seconds had passed: the enemy is on the way.
+	hud.bomb_since -= 4000
+	await _seconds(0.1)
+	_check("its name goes away", row.back.visible and not row.name.visible)
+	await _save("bomb_listed")
+	player.teleport(Vector3(middle.x, 1, middle.z), 90.0, 8.0)
+	await _seconds(0.4)
 	_key(KEY_G, true)
 	await _seconds(0.12)
 	_check("a moment is not enough", player.get_round().bomb == "carried")
@@ -294,6 +307,7 @@ func _bomb() -> void:
 	await _save("bomb_thrown")
 	_key(KEY_G, false)
 	await _seconds(0.1)
+	_check("and it leaves the list", not row.back.visible)
 	_check("and leaves you the gun", player.get_fighters()[0].gun >= 0 and player.get_loose().is_empty())
 	await _seconds(2.0)
 	var lying := player.get_round()
@@ -307,6 +321,50 @@ func _bomb() -> void:
 	_tap(KEY_G)
 	await _seconds(0.15)
 	_check("a short press throws the gun", player.get_fighters()[0].gun < 0 and player.get_round().bomb == "carried")
+
+
+## After you died: the hands and the gun of the teammate you look through.
+func _watching() -> void:
+	menu.play(player.start_rounds.bind(5, 4, false, false))
+	var hands: Node3D = root.get_node("Main/Player/Camera/Viewmodel")
+	var seen := {}
+	var looks := 0
+	var missing := 0
+	var wrong := 0
+	var untold := 0
+	var began := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - began < 58000 and (looks < 400 or seen.size() < 2):
+		await process_frame
+		if player.get_round().phase == "live" and player.get_fighters()[0].alive:
+			# Right in front of an enemy, that doesn't take long.
+			for other: Dictionary in player.get_fighters():
+				if other.alive and not other.friend and other != player.get_fighters()[0]:
+					var ahead := Vector3(-sin(other.yaw), 0.0, -cos(other.yaw)) * 90.0
+					player.teleport(other.position / 0.0254 + ahead + Vector3.UP * 2.0, 0.0, 0.0)
+			await _seconds(0.5)
+		var who := player.get_watched()
+		var now: Dictionary = player.get_fighters()[who]
+		if who == 0 or not now.alive or hands.whose != who:
+			continue
+		looks += 1
+		untold += int(not root.get_node("Main/Hud").damage.is_visible_in_tree())
+		if not seen.has(who):
+			seen[who] = true
+			await _save("watching_%d" % seen.size())
+			continue
+		if looks % 150 == 0:
+			_mouse(true)
+			_mouse(false)
+		if hands.crosshair.scope:
+			continue
+		missing += int(not hands.is_visible_in_tree() or not hands.hands.is_visible_in_tree())
+		var held: int = now.gun if now.holding == 0 else now.sidearm if now.holding == 7 else -1
+		if held >= 0 and not now.planting:
+			wrong += int(not hands.guns[held].is_visible_in_tree())
+	_check("teammates were watched (%d, %d frames)" % [seen.size(), looks], looks >= 400 and seen.size() >= 2)
+	_check("in casual rounds your damage shows right away (%d without)" % untold, untold <= 1)
+	_check("always with their hands (%d without)" % missing, missing == 0)
+	_check("and the gun they hold (%d without)" % wrong, wrong <= seen.size() * 3)
 
 
 ## Hurting a teammate: less than an enemy, with a warning and no hit marker.
@@ -504,7 +562,7 @@ func _menus() -> void:
 	await _save("menu")
 	menu._show_deathmatch()
 	await _save("menu_deathmatch")
-	for tab: String in ["Mouse", "Keys", "Crosshair", "Video"]:
+	for tab: String in ["Mouse", "Game", "Keys", "Crosshair", "Video"]:
 		menu._show_settings(tab)
 		await _save("settings_" + tab.to_lower())
 	_crosshairs()
@@ -596,9 +654,32 @@ func _weapons() -> void:
 	for i in 9:
 		_mouse(true, MOUSE_BUTTON_WHEEL_DOWN)
 		_mouse(false, MOUSE_BUTTON_WHEEL_DOWN)
-		await _frames(4)
+		await _seconds(0.08)
 		seen.append(player.get_slot())
 	_check("scrolling goes through everything %s" % [seen], seen == [7, 6, 1, 2, 3, 4, 5, 8, 0])
+	# Fine wheels report every notch as eight small steps.
+	seen.clear()
+	for notch in 3:
+		for i in 8:
+			_turn_wheel(0.125)
+			await process_frame
+		await _seconds(0.08)
+		seen.append(player.get_slot())
+	_check("a notch in small steps is one weapon %s" % [seen], seen == [7, 6, 1])
+	await _seconds(0.4)
+	_turn_wheel(0.25)
+	await _seconds(0.1)
+	_check("touching the wheel does nothing", player.get_slot() == 1)
+	await _seconds(0.4)
+	var changes := 0
+	var last := player.get_slot()
+	var began := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - began < 1000:
+		_turn_wheel(1.0)
+		await process_frame
+		changes += int(player.get_slot() != last)
+		last = player.get_slot()
+	_check("a wheel that spins freely doesn't rush (%d in a second)" % changes, changes >= 10 and changes <= 21)
 	_tap(KEY_3)
 	await _seconds(0.5)
 	_check("knife in hand", player.get_slot() == 6)
@@ -706,15 +787,17 @@ func _guns(picks: Array) -> void:
 		_mouse(true)
 		await _seconds(0.5)
 		_mouse(false)
+		if pick[1] == 6:
+			await _save("gun_sniper_bolt")
 		var automatic: bool = pick[1] < 2
 		_check("%s shoots (%d)" % [pick[2], shots.size()], shots.size() > 3 if automatic else shots.size() == (8 if pick[1] == 5 else 1))
 		_check("shots know their gun", shots.all(func(s: Dictionary) -> bool: return s.gun == pick[1]))
 		await _seconds(0.6)
 		_mouse(true, MOUSE_BUTTON_RIGHT)
-		await _seconds(0.6)
+		await _seconds(0.9)
 		await _save("gun_%s_sights" % pick[2])
 		var scope: bool = root.get_node("Main/Sight/Crosshair").scope
-		_check("only the marksman rifle has a scope", scope == (pick[1] == 2))
+		_check("only the two long rifles have a scope", scope == (pick[1] in [2, 6]))
 		_mouse(false, MOUSE_BUTTON_RIGHT)
 		await _seconds(0.5)
 		_key(KEY_R, true)
@@ -723,7 +806,7 @@ func _guns(picks: Array) -> void:
 		if pick[1] == 0:
 			await _save("gun_reload")
 		_check("%s reloads" % pick[2], player.get_reload_progress() > 0.0)
-		await _seconds(2.4)
+		await _seconds(3.2)
 		_check("%s is full again" % pick[2], player.get_ammo() == player.get_magazine())
 
 
@@ -741,15 +824,15 @@ func _shop() -> void:
 	_tap(KEY_4)
 	await _seconds(0.1)
 	_check("a rifle is too expensive", player.get_points() == 800 and player.get_main_gun() == -1)
-	_tap(KEY_7)
+	_tap(KEY_8)
 	await _seconds(0.1)
 	_check("a smoke costs 300", player.get_points() == 500 and player.carries(2))
 	_check("buying doesn't switch weapons", player.get_slot() == 7)
 	await _save("shop_bought")
-	_tap(KEY_7)
+	_tap(KEY_8)
 	await _seconds(0.1)
 	_check("two smokes fit", player.get_points() == 200)
-	_tap(KEY_7)
+	_tap(KEY_8)
 	await _seconds(0.1)
 	_check("pressing again returns them", player.get_points() == 800 and not player.carries(2))
 	_tap(KEY_1)
@@ -1100,9 +1183,12 @@ func _rounds() -> void:
 	var planted := false
 	var ended := false
 	# The longest of 109 measured rounds took 50 seconds.
+	var damage: Control = root.get_node("Main/Hud").damage
+	var too_soon := false
 	for i in 500:
 		await _seconds(0.1)
 		var now := player.get_round()
+		too_soon = too_soon or now.phase == "live" and damage.visible
 		if now.bomb == "planted" and not planted:
 			planted = true
 			await _save("round_planted")
@@ -1115,9 +1201,15 @@ func _rounds() -> void:
 			var banner: Control = root.get_node("Main/Hud").verdict
 			_check("the banner says who won (%s, %s)" % [banner.shown.get("title"), banner.shown.get("wins")], banner.is_visible_in_tree()
 					and banner.shown.title == ("ROUND WON" if now.won else "ROUND LOST") and banner.shown.wins == [now.wins, now.losses] and now.wins + now.losses == 1)
+			_check("damage shows once the round is over, not before", not too_soon and damage.visible != player.get_fighters()[0].alive)
 			await _save("round_after")
 			break
 	_check("the round came to an end", ended)
+	var bar: Script = load("res://score_bar.gd")
+	var stages := []
+	for at: Array in [[1, 0, 0], [6, 3, 2], [7, 3, 3], [10, 6, 3], [12, 5, 6], [13, 6, 6]]:
+		stages.append(bar.stage({"phase": "live", "first_to": 7, "number": at[0], "wins": at[1], "losses": at[2]})[0])
+	_check("the score says how far the match is %s" % [stages], stages == ["First to 7 wins", "Sides switch next", "First to 7 wins", "MATCH POINT", "MATCH POINT", "FINAL ROUND"])
 	var hud: Node = root.get_node("Main/Hud")
 	var place := VBoxContainer.new()
 	hud._say(place, [["#line", "Killed by %s" % hud._name_of({"name": "a|@x|b"})]])
@@ -1505,6 +1597,16 @@ func _online_starts() -> void:
 func _tap(code: Key) -> void:
 	_key(code, true)
 	_key(code, false)
+
+
+## Down by a share of a notch.
+func _turn_wheel(share: float) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		event.pressed = pressed
+		event.factor = share
+		Input.parse_input_event(event)
 
 
 func _mouse(pressed: bool, button := MOUSE_BUTTON_LEFT) -> void:

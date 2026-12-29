@@ -2,8 +2,9 @@
 
 use sim::game::{Input, Slot, Trigger, step};
 use sim::grenade::{Grenade, Kind};
+use sim::gun::Gun;
 use sim::mates::{BLAST_SHARE, BULLET_SHARE, KILL_COST};
-use sim::rifle::Aim;
+use sim::rifle::{Aim, Weapon};
 use sim::rounds::Phase;
 use sim::{Client, Game, Keys, Level, Map, State, TICK, Tuning, Vec3};
 
@@ -237,4 +238,58 @@ fn bots_rarely_hurt_each_other() {
     // Without looking out for each other it is 3 %.
     assert!(lost[1] + lost[2] < lost[0] * 0.01, "{lost:?}");
     assert!(kills[1] * 40 <= kills[0], "{kills:?}");
+}
+
+/// Two pistol shots, then a blast, and what the shooter may know of it when.
+#[test]
+fn the_dead_learn_how_much_damage_they_did() {
+    for competitive in [false, true] {
+        let mut scene = Scene::new(competitive);
+        scene.line_up(&[(0, 0.0), (2, 60.0)]);
+        scene.shoot(0);
+        scene.line_up(&[(0, 0.0), (2, 60.0)]);
+        scene.shoot(0);
+        let dealt = scene.game.fighters[0].dealt.clone();
+        let before = dealt[0].damage;
+        assert_eq!(dealt.len(), 1);
+        assert_eq!((dealt[0].to, dealt[0].hits, dealt[0].killed), (2, 2, false));
+        assert!((dealt[0].damage - scene.lost(2)).abs() < 0.01);
+        assert!(!scene.game.knows_damage(0), "still alive");
+
+        scene.game.fighters[2].health = 3.0;
+        scene.line_up(&[(2, 110.0), (0, 900.0)]);
+        scene.blast(0);
+        let dealt = &scene.game.fighters[0].dealt;
+        // Only what there was left to lose.
+        let total = dealt.iter().find(|d| d.to == 2).unwrap();
+        assert!(total.killed && total.hits == 3, "{total:?}");
+        assert!((total.damage - before - 3.0).abs() < 0.01, "{total:?}");
+
+        scene.game.fighters[0].health = 0.0;
+        assert_eq!(scene.phase(), Phase::Live);
+        assert_eq!(scene.game.knows_damage(0), !competitive);
+        scene.game.fighters[3].health = 0.0;
+        scene.tick(&vec![Input::default(); 4]);
+        assert_eq!(scene.phase(), Phase::After);
+        assert!(scene.game.knows_damage(0));
+        while scene.phase() != Phase::Freeze {
+            scene.tick(&vec![Input::default(); 4]);
+        }
+        assert!(scene.game.fighters[0].dealt.is_empty());
+    }
+}
+
+#[test]
+fn the_heavy_sniper_goes_through_a_teammate_into_an_enemy() {
+    let mut scene = Scene::new(true);
+    scene.line_up(&[(0, 0.0), (1, 60.0), (2, 120.0)]);
+    let shooter = &mut scene.game.fighters[0];
+    (shooter.main, shooter.slot) = (Some(Weapon::new(Gun::Sniper)), Slot::Main);
+    // Up, or the shot would go wide.
+    shooter.body.sights = 1.0;
+    scene.shoot(0);
+    let (mate, enemy) = (scene.lost(1), scene.lost(2));
+    println!("teammate lost {mate}, the enemy behind {enemy}");
+    assert!(mate > 20.0 && mate < 60.0, "{mate}");
+    assert!(enemy > 60.0, "{enemy}");
 }

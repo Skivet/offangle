@@ -33,6 +33,7 @@ const MARGIN := 0.05
 var shown := {}
 var cameras: Array[Dictionary] = []
 var last_shot := 0
+var whose := 0
 var last_passages := 0
 
 
@@ -259,6 +260,10 @@ func _is_uncovered(place: Transform3D) -> bool:
 
 func _play_sounds() -> void:
 	var shot := player.get_portal_shot()
+	if player.get_watched() != whose:
+		# Portals of someone you only now begin to watch aren't new.
+		whose = player.get_watched()
+		last_shot = shot[0]
 	if shot[0] > last_shot:
 		Sound.play("portal" if shot[3] else "portal_fail", -8.0)
 	last_shot = shot[0]

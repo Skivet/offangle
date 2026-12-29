@@ -1,5 +1,7 @@
 # Offangle
 
+![OFF/ANGLE](docs/images/logo.png)
+
 Shooter chess: Counter-Strike-style rounds with portals, thinking smoke and
 team plans. Fluid gunplay and movement come before everything else.
 
@@ -77,7 +79,7 @@ All keys can be changed under Settings. Esc opens the menu during a game.
 | Left click / R | Fire / reload |
 | 1–4 | Main gun, pistol, knife, portal gun |
 | 5–9 | Smoke, flash, blast, portal pair, sensor |
-| B, then 1–9, 0 and - | Buy before a round, or pick your guns |
+| B, then 1–9, 0, - and = | Buy before a round, or pick your guns |
 | Wheel, Q | Next weapon, previous one |
 | Guns: right click | Aim down the sights: steadier, but slower |
 | Knife: left / right click | Slash / stab, deadly from behind |
@@ -204,11 +206,17 @@ RX 5700 XT:
   recharging where it was, and practice has no wait at all.
 - In competitive bomb rounds, everything but the pistol and the knife costs
   points: heavy pistol 700, SMG 1300, shotgun 1500, rifle 2700, marksman rifle
-  3200, portal gun 4750, smoke 300, flash 200, blast 300, portal pair 1500,
+  3200, heavy sniper 4750, portal gun 4750, smoke 300, flash 200, blast 300, portal pair 1500,
   sensor 400. You start each half with 800, and whoever survives keeps their things.
 - A won round pays 3250, a lost one 1400 and more after several in a row. Kills
-  pay 300, with the shotgun 900, the SMG 600, the marksman rifle 200 and the
-  knife 1500. Planting and defusing pay 300.
+  pay 300, with the shotgun 900, the SMG 600, the marksman rifle 200, the
+  heavy sniper 100 and the knife 1500. Planting and defusing pay 300.
+- The heavy sniper kills with one hit to the head, chest or stomach. Its bullet
+  goes on through people and keeps 75 % of its damage behind each: a full-health
+  enemy survives a second-hand hit to the chest, but not to the stomach. In
+  competitive rounds that includes your teammates. It holds 5, fires every 1.5
+  seconds, reloads in 3.7, needs its scope, and slows you down more than any
+  other gun.
 - Planting takes 3 seconds and both hands. Your gun is away, a reload you had
   started is lost, and once the bomb is down or you let go, it takes 0.3 seconds
   to draw it again. Whoever defuses can shoot as soon as they let go.
@@ -225,7 +233,11 @@ RX 5700 XT:
   can't be returned for points.
 - The dead drop everything but the small pistol and their grenades, with the
   bullets that were left. You can swap your gun for one you look at.
-  Whatever is on the ground when a round ends is gone.
+  Whatever is on the ground when a round ends is gone. Under Settings → Game
+  you can turn off picking guns up by touch, and switching to them.
+- Once you are dead, the lower right corner lists the damage you did to each
+  enemy, blasts included. In competitive rounds it only appears when the round
+  is over, because it tells how weak the enemies are.
 - Whoever has the bomb throws it by holding the same key for a quarter of a
   second, or at once with the knife, a grenade or the small pistol in hand. It
   flies as far as a gun, bounces off walls and goes through portals. A teammate
@@ -389,6 +401,8 @@ docker compose up -d --build
   - `pad.gd`: controllers. Their buttons become the same actions as keys.
   - `icons/`: the weapon pictures, drawn from the real models. After changing a
     gun, run `godot --path game -s tools/make_icons.gd`.
+  - `icon.png`, `logo.png`, `start.png`: the logo, drawn by `tools/make_logo.py`,
+    which needs Python with Pillow and also makes the icons for Windows and Mac.
 - `docs/`: `PLAY.md` is the guide for players, and `images/` has all pictures.
 
 ## Test

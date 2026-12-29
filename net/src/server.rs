@@ -661,6 +661,12 @@ impl Server {
                 game.fighters[other].conceal(hidden);
             }
         }
+        let knows = self.game.knows_damage(peer.seat);
+        for (who, fighter) in game.fighters.iter_mut().enumerate() {
+            if who != peer.seat || !knows {
+                fighter.dealt.clear();
+            }
+        }
         // Your own is there at once, or it would vanish for a moment.
         game.loose
             .retain(|l| l.by == peer.seat || peer.seen_guns.contains(&l.id));

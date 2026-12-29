@@ -423,13 +423,16 @@ fn guns_differ_in_what_they_do_to_people() {
         (Gun::Pistol, 300.0, 65.0, 1),
         (Gun::Heavy, 800.0, 52.0, 2),
         (Gun::Heavy, 3000.0, 65.0, 1),
+        (Gun::Sniper, 3000.0, 52.0, 1),
+        (Gun::Sniper, 300.0, 20.0, 2),
     ] {
         let target = Target::standing(Vec3::new(30.0, 0.0, -distance));
         let at = Vec3::new(30.0, height, -distance);
         let (mut game, aim) = armed_with(&w, gun, vec![target], at);
         let mut shots = 0;
         while game.targets[0].is_up() && shots < 20 {
-            shots += click(&w, &t, &mut game, aim, TICK * 2.0).len();
+            let new = click(&w, &t, &mut game, aim, TICK * 2.0);
+            shots += new.iter().filter(|s| !s.goes_on()).count();
             run(&w, &t, &mut game, &input(None, aim), 0.03);
         }
         assert_eq!(shots, needed, "{gun:?} at {distance}");
@@ -500,4 +503,41 @@ fn one_blast_kills_only_once() {
     assert_eq!(kills.count(), 1);
     // Those that came later fly on.
     assert!(shots.last().unwrap().hit.is_none());
+}
+
+#[test]
+fn the_heavy_sniper_goes_through_people() {
+    let w = world(vec![]);
+    let t = Tuning {
+        recoil_scale: 0.0,
+        ..no_spread()
+    };
+    let line = || {
+        let place = |i: i32| {
+            let away = 1.0 + 0.3 * i as f32;
+            Target::standing(Vec3::new(30.0 * away, 0.0, -200.0 * away))
+        };
+        (0..3).map(place).collect::<Vec<_>>()
+    };
+    let at = Vec3::new(30.0, 52.0, -200.0);
+    let hits = |gun: Gun| {
+        let (mut game, aim) = armed_with(&w, gun, line(), at);
+        click(&w, &t, &mut game, aim, TICK * 2.0)
+    };
+    assert_eq!(hits(Gun::Marksman).len(), 1);
+    let shots = hits(Gun::Sniper);
+    let damage: Vec<f32> = shots
+        .iter()
+        .filter_map(|s| s.hit)
+        .map(|h| h.damage)
+        .collect();
+    println!("through people: {damage:?}");
+    assert_eq!((shots.len(), damage.len()), (4, 3));
+    assert!(damage[0] >= 100.0 && damage[1] < 100.0 && damage[2] < damage[1]);
+    // The pieces of its way follow each other, up to the wall.
+    for pair in shots.windows(2) {
+        assert_eq!(pair[0].to(), pair[1].from());
+        assert_eq!(pair[0].number, pair[1].number);
+        assert!(pair[1].goes_on() && !shots[0].goes_on());
+    }
 }

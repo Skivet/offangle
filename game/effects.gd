@@ -6,7 +6,7 @@ const TRACER_LENGTH := 4.0
 const METERS := 0.0254
 const STEP := preload("res://fighters.gd").STEP_DISTANCE
 ## How loud your own guns are, in the order of GunModels.
-const OWN_SHOTS: Array[float] = [-6.0, -7.0, -4.0, -6.0, -5.0, -4.5]
+const OWN_SHOTS: Array[float] = [-6.0, -7.0, -4.0, -6.0, -5.0, -4.5, -3.0]
 
 @onready var player: Player = $"../Player"
 @onready var viewmodel: Node3D = $"../Player/Camera/Viewmodel"
@@ -73,21 +73,24 @@ func clear_holes() -> void:
 func _on_shot(info: Dictionary) -> void:
 	var yours: bool = info.shooter == 0
 	var first: bool = info.pellet == 0
+	# From the hands on screen, which are a teammate's while you watch one.
+	var shown: bool = info.shooter == player.get_watched()
 	if yours and first:
 		Sound.play(Sound.SHOTS[info.gun], OWN_SHOTS[info.gun], randf_range(0.98, 1.02))
+	if shown and first:
 		_eject(info.gun)
 	for i in range(0, info.legs.size(), 2):
 		var start: Vector3 = info.legs[i]
-		if i == 0:
-			start = viewmodel.muzzle.global_position if yours else fighters.muzzle(info.shooter, info.from)
+		if i == 0 and not info.goes_on:
+			start = viewmodel.muzzle.global_position if shown else fighters.muzzle(info.shooter, info.from)
 		_fire_tracer(start, info.legs[i + 1])
-		if not yours and first:
+		if not shown and first:
 			_hear_bullet(info.legs[i], info.legs[i + 1])
 
 	if info.target >= 0 or info.fighter >= 0:
 		_spark(info.to, (info.legs[-2] - info.to).normalized(), Color(1.0, 0.45, 0.3))
 	elif info.normal != Vector3.ZERO:
-		_mark_surface(info.to, info.normal, info.pellet % 3 == 0)
+		_mark_surface(info.to, info.normal, info.pellet % 3 == 0 or info.goes_on)
 	for i in range(0, info.holes.size(), 2):
 		_mark_surface(info.holes[i], info.holes[i + 1], i == 0 and info.pellet % 3 == 0)
 

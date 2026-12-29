@@ -94,7 +94,9 @@ server.
 ## 3. How a round works
 
 Bomb rounds are the main mode, usually five against five. The first team to win 7
-rounds wins the match, unless the server is set up differently.
+rounds wins the match, unless the server is set up differently. There are no ties:
+at 6 to 6, one last round decides. The sides switch after round 6. The bars below
+the score show how many wins each team still needs.
 
 - **Attackers** carry a bomb to site A or B, plant it and guard it for 35 seconds.
 - **Defenders** stop them, or defuse the bomb once it's planted.
@@ -142,6 +144,9 @@ survive, you keep your things. Some servers let you pick guns for free instead.
 | Middle click | Mark a spot for your team |
 | U, Y | Chat with your team, with everyone |
 | Tab | Scoreboard |
+
+You pick up guns by walking over them. If you'd rather not, turn that off under
+*Settings → Game*.
 
 You can change every key under *Settings*. Controllers work too, but there's no
 aim assist yet. The [README](../README.md#play) has the full list.

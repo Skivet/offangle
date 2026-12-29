@@ -8,8 +8,9 @@ const MARKSMAN := 2
 const PISTOL := 3
 const HEAVY := 4
 const SHOTGUN := 5
-const PORTAL := 6
-const COUNT := 7
+const SNIPER := 6
+const PORTAL := 7
+const COUNT := 8
 const SIGHT := 0.066
 const SCOPE_SIGHT := 0.088
 
@@ -36,6 +37,8 @@ static func build(gun: int) -> Node3D:
 			muzzle = _heavy(body, magazine, slide)
 		SHOTGUN:
 			muzzle = _shotgun(body, magazine, stock, bolt)
+		SNIPER:
+			muzzle = _sniper(body, magazine, stock, bolt)
 		PORTAL:
 			muzzle = _portal_gun(body, model)
 		_:
@@ -54,6 +57,10 @@ static func build(gun: int) -> Node3D:
 
 static func is_sidearm(gun: int) -> bool:
 	return gun == PISTOL or gun == HEAVY
+
+
+static func has_scope(gun: int) -> bool:
+	return gun == MARKSMAN or gun == SNIPER
 
 
 # Each gun is a dark core under plates with gaps between them. The plates' ends
@@ -323,6 +330,67 @@ static func _shotgun(b: Builder, m: Builder, s: Builder, pump: Builder) -> float
 
 
 ## The one that everybody saves up for: white shells around a floating charge.
+## Longer and heavier than anything else: a barrel in a square shroud, a bipod
+## folded under it, and a bolt that is worked by hand.
+static func _sniper(b: Builder, m: Builder, s: Builder, bolt: Builder) -> float:
+	b.side("dark", [0.130, -0.030, 0.130, 0.036, -0.50, 0.032, -0.50, -0.010, -0.12, -0.034], 0.034, 0.004)
+	b.side("steel", [0.146, 0.008, 0.140, 0.038, 0.118, 0.048, -0.200, 0.048, -0.232, 0.036, -0.210, 0.008], 0.050, 0.007)
+	b.side("green", [0.136, 0.006, 0.126, -0.036, 0.040, -0.042, 0.014, -0.034, -0.010, 0.006], 0.046, 0.007)
+	b.side("green", [-0.016, 0.006, -0.036, -0.036, -0.042, -0.062, -0.126, -0.062, -0.146, -0.036, -0.126, 0.006], 0.052, 0.008)
+	# The shroud: two long slabs with a gap that shows the barrel.
+	b.side("green", [-0.134, 0.004, -0.156, -0.038, -0.470, -0.034, -0.560, -0.010, -0.560, 0.004], 0.056, 0.009)
+	b.side("green", [-0.226, 0.014, -0.244, 0.046, -0.500, 0.046, -0.550, 0.026, -0.550, 0.014], 0.052, 0.008)
+	b.pair("inlay", [-0.230, 0.0070, -0.230, 0.0125, -0.520, 0.0125, -0.520, 0.0070], 0.0185, 0.003, 0.0)
+	for i in 5:
+		var z := -0.268 - i * 0.046
+		b.pair("dark", [z, 0.020, z - 0.012, 0.040, z - 0.030, 0.040, z - 0.018, 0.020], 0.0257, 0.002, 0.0)
+		b.pair("steel", [z, -0.028, z - 0.010, -0.010, z - 0.026, -0.010, z - 0.016, -0.028], 0.0280, 0.002, 0.0)
+	# The barrel, and a brake as big as a fist.
+	b.tube("steel", 0.0165, -0.50, -0.66, 0.022)
+	b.tube("dark", 0.0130, -0.66, -0.90, 0.022)
+	b.tube("steel", 0.0180, -0.690, -0.706, 0.022)
+	b.side("dark", [-0.860, -0.002, -0.874, 0.046, -0.985, 0.046, -1.006, 0.034, -1.006, 0.010, -0.990, -0.002], 0.044, 0.008)
+	for i in 4:
+		var z := -0.886 - i * 0.025
+		b.side("steel", [z, 0.006, z - 0.009, 0.038, z - 0.019, 0.038, z - 0.010, 0.006], 0.0455, 0.0)
+	# The bipod, folded forward.
+	b.side("steel", [-0.470, -0.034, -0.478, -0.052, -0.512, -0.050, -0.520, -0.026], 0.030, 0.004)
+	b.pair("dark", [-0.490, -0.036, -0.494, -0.050, -0.730, -0.030, -0.740, -0.016, -0.728, -0.014], 0.020, 0.010, 0.002)
+	b.pair("steel", [-0.724, -0.010, -0.730, -0.034, -0.752, -0.032, -0.754, -0.012], 0.020, 0.014, 0.003)
+	# A skeleton stock with a thick pad and a cheek rest.
+	s.side("green", [0.132, 0.030, 0.214, 0.026, 0.240, 0.040, 0.392, 0.040, 0.402, 0.026, 0.402, 0.004, 0.262, 0.004, 0.132, -0.010], 0.044, 0.008)
+	s.side("green", [0.402, 0.006, 0.404, -0.122, 0.368, -0.124, 0.330, -0.060, 0.346, 0.006], 0.042, 0.008)
+	s.side("steel", [0.334, -0.050, 0.344, -0.082, 0.240, -0.024, 0.246, 0.006], 0.026, 0.004)
+	s.side("dark", [0.236, 0.042, 0.252, 0.064, 0.352, 0.064, 0.366, 0.042], 0.036, 0.007)
+	s.side("dark", [0.400, 0.038, 0.426, 0.032, 0.428, -0.116, 0.402, -0.126], 0.042, 0.007)
+	_grip(b, "dark", 0.09, -0.032)
+	_trigger(b, 0.045, -0.034)
+	b.box("dark", Vector3(0.002, 0.010, 0.120), Vector3(0.0256, 0.028, 0.060))
+	bolt.box("steel", Vector3(0.034, 0.010, 0.014), Vector3(0.038, 0.026, 0.050))
+	bolt.box("steel", Vector3(0.012, 0.030, 0.014), Vector3(0.056, 0.014, 0.050))
+	bolt.box("dark", Vector3(0.020, 0.020, 0.022), Vector3(0.060, -0.002, 0.050))
+	# The scope: a long tube with a wide front.
+	_rail(b, 0.1, -0.20, 0.047)
+	b.tube("dark", 0.0165, 0.1, -0.20, SCOPE_SIGHT)
+	b.tube("dark", 0.0220, 0.16, 0.085, SCOPE_SIGHT)
+	b.tube("steel", 0.0185, 0.082, 0.068, SCOPE_SIGHT)
+	b.tube("dark", 0.0300, -0.19, -0.310, SCOPE_SIGHT)
+	b.tube("steel", 0.0314, -0.284, -0.296, SCOPE_SIGHT)
+	b.tube("glass", 0.0265, -0.306, -0.3115, SCOPE_SIGHT)
+	b.side("dark", [-0.012, SCOPE_SIGHT - 0.019, -0.012, SCOPE_SIGHT + 0.021, -0.062, SCOPE_SIGHT + 0.021, -0.062, SCOPE_SIGHT - 0.019], 0.040, 0.007)
+	b.box("steel", Vector3(0.022, 0.016, 0.024), Vector3(0, SCOPE_SIGHT + 0.028, -0.037))
+	b.box("steel", Vector3(0.016, 0.022, 0.024), Vector3(0.026, SCOPE_SIGHT, -0.037))
+	for z in [0.05, -0.15]:
+		b.side("steel", [z + 0.020, 0.048, z + 0.012, SCOPE_SIGHT - 0.008, z - 0.014, SCOPE_SIGHT - 0.008, z - 0.022, 0.048], 0.028, 0.004)
+	b.box("dark", Vector3(0.034, 0.002, 0.074), Vector3(0, -0.0622, -0.084))
+	# Five long cartridges fit in here.
+	m.side("dark", [-0.046, -0.034, -0.116, -0.034, -0.122, -0.060, -0.046, -0.060], 0.029, 0.003)
+	m.side("steel", [-0.052, -0.034, -0.052, -0.024, -0.090, -0.024, -0.110, -0.030, -0.110, -0.034], 0.014, 0.002)
+	m.side("dark", [-0.044, -0.056, -0.120, -0.056, -0.126, -0.118, -0.050, -0.124], 0.032, 0.005)
+	m.side("steel", [-0.048, -0.114, -0.128, -0.108, -0.130, -0.126, -0.052, -0.133], 0.037, 0.004)
+	return -1.01
+
+
 static func _portal_gun(b: Builder, model: Node3D) -> float:
 	b.side("ivory", [0.21, -0.002, 0.175, 0.042, 0.03, 0.056, -0.11, 0.046, -0.15, 0.008, -0.11, -0.034, 0.03, -0.046, 0.16, -0.038], 0.068, 0.014)
 	b.side("inlay", [0.18, 0.040, 0.03, 0.066, -0.12, 0.054, -0.165, 0.010, -0.115, 0.044, 0.03, 0.054, 0.175, 0.030], 0.024, 0.004)

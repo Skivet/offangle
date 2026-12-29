@@ -5,20 +5,20 @@ extends Node3D
 const CLIP_SCALE := 0.15
 const REST := Vector3(0.15, -0.17, -0.42)
 ## Where each gun is held, in the order of GunModels.
-const HELD: Array[Vector3] = [Vector3(0.14, -0.165, -0.36), Vector3(0.14, -0.165, -0.34), Vector3(0.14, -0.175, -0.34), Vector3(0.16, -0.16, -0.44), Vector3(0.16, -0.165, -0.43), Vector3(0.14, -0.165, -0.35)]
+const HELD: Array[Vector3] = [Vector3(0.14, -0.165, -0.36), Vector3(0.14, -0.165, -0.34), Vector3(0.14, -0.175, -0.34), Vector3(0.16, -0.16, -0.44), Vector3(0.16, -0.165, -0.43), Vector3(0.14, -0.165, -0.35), Vector3(0.175, -0.235, -0.40)]
 ## Distance from the eye with the sights up.
-const SIGHTS_AT: Array[float] = [-0.34, -0.32, -0.2, -0.42, -0.42, -0.33]
+const SIGHTS_AT: Array[float] = [-0.34, -0.32, -0.2, -0.42, -0.42, -0.33, -0.2]
 const FLASH_SECONDS := 0.03
 ## Where the empty shells come out, and the seconds in which a shot throws the
 ## bolt back and it comes home again.
-const PORTS: Array[Vector3] = [Vector3(0.025, 0.024, -0.070), Vector3(0.024, 0.022, -0.052), Vector3(0.025, 0.026, -0.050), Vector3(0.010, 0.046, 0.000), Vector3(0.012, 0.050, -0.004), Vector3(0.028, 0.022, -0.062)]
-const CYCLES: Array[float] = [0.075, 0.065, 0.15, 0.09, 0.13, 0.36]
-## A pump is pulled by hand, so it takes a moment until it moves.
-const CYCLE_AFTER: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.20]
+const PORTS: Array[Vector3] = [Vector3(0.025, 0.024, -0.070), Vector3(0.024, 0.022, -0.052), Vector3(0.025, 0.026, -0.050), Vector3(0.010, 0.046, 0.000), Vector3(0.012, 0.050, -0.004), Vector3(0.028, 0.022, -0.062), Vector3(0.029, 0.028, -0.060)]
+const CYCLES: Array[float] = [0.075, 0.065, 0.15, 0.09, 0.13, 0.36, 0.80]
+## A pump and a bolt are pulled by hand, so it takes a moment until it moves.
+const CYCLE_AFTER: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.20, 0.35]
 ## How hard each gun kicks and how far that may add up, and how it rolls.
-const KICKS: Array[float] = [0.75, 0.5, 1.6, 1.0, 1.7, 1.8]
-const MOST_KICK: Array[float] = [1.3, 1.3, 1.9, 1.3, 1.9, 1.9]
-const ROLLS: Array[float] = [0.022, 0.018, 0.035, 0.030, 0.045, 0.040]
+const KICKS: Array[float] = [0.75, 0.5, 1.6, 1.0, 1.7, 1.8, 2.5]
+const MOST_KICK: Array[float] = [1.3, 1.3, 1.9, 1.3, 1.9, 1.9, 2.5]
+const ROLLS: Array[float] = [0.022, 0.018, 0.035, 0.030, 0.045, 0.040, 0.050]
 ## You can shoot this long after taking something in hand, so it is up by then.
 const DRAW_SECONDS := 0.3
 ## After a throw the arm follows through, and the rest is for what comes next.
@@ -121,6 +121,8 @@ var bob_phase := 0.0
 var bob_amount := 0.0
 var flash_left := 0.0
 var last_view := Vector3.ZERO
+## Whose hands these are: yours, or those of the teammate you watch.
+var whose := 0
 
 
 func _ready() -> void:
@@ -195,6 +197,8 @@ func port(number: int) -> Vector3:
 
 
 func _process(delta: float) -> void:
+	if player.get_watched() != whose:
+		_become(player.get_watched())
 	# The camera also carries recoil, so the gun trails that a little too.
 	var view := camera.rotation
 	var turned := Vector2(angle_difference(last_view.y, view.y), view.x - last_view.x)
@@ -219,7 +223,7 @@ func _process(delta: float) -> void:
 	var pushed := _bump(progress, Hands.IN + 0.005)
 	var pulled := _bump(progress, Hands.BOLT)
 
-	visible = player.get_fighters()[0].alive
+	visible = player.get_fighters()[whose].alive
 	_throw(delta)
 	_show_slot(delta)
 	# Quick at first, and settled when you can use it.
@@ -231,12 +235,12 @@ func _process(delta: float) -> void:
 	var waits := player.get_portal_waits() / Player.get_portal_recharge()
 	crosshair.charge = Vector2.ONE - waits if slot == 1 else Vector2.ONE
 	# Through a scope you see no gun.
-	crosshair.scope = zoom > 2.0 and sights > 0.85 and player.get_fighters()[player.get_watched()].alive
+	crosshair.scope = zoom > 2.0 and sights > 0.85 and visible
 	visible = visible and not crosshair.scope
 	var hip := 1.0 - sights
 	sprint = move_toward(sprint, 1.0 if player.is_sprinting() and slot != 6 else 0.0, delta / 0.15)
 	var carry := smoothstep(0.0, 1.0, sprint) * hip
-	var eye := Vector3(0, -(GunModels.SCOPE_SIGHT if gun == GunModels.MARKSMAN else GunModels.SIGHT), SIGHTS_AT[gun])
+	var eye := Vector3(0, -(GunModels.SCOPE_SIGHT if GunModels.has_scope(gun) else GunModels.SIGHT), SIGHTS_AT[gun])
 	position = (HELD[gun] if slot in [0, 7] else BOMB_AT if slot == BOMB else REST).lerp(eye, sights) + bob * (1.0 - 0.85 * sights)
 	position += Vector3(sway.x * hip, -sway.y * hip - lowered * 0.22 - carry * 0.04 + dip * (1.0 - 0.85 * sights), kick * 0.055)
 	position += Hands.GUNS[gun].moved * work + Vector3(0, 0.010 * pushed, 0.014 * pulled)
@@ -252,8 +256,10 @@ func _process(delta: float) -> void:
 	var climbing := smoothstep(0.0, 1.0, vault) * hip
 	position += Vector3(0.02, -0.10, 0.03) * climbing
 	rotation += Vector3(-0.25, 0.20, 0.50) * climbing
-	if player.is_sliding() != slide_sound.playing and (slide_sound.playing or slide < 0.2):
-		slide_sound.playing = player.is_sliding()
+	# A teammate's is heard from where they are.
+	var heard := player.is_sliding() and whose == 0
+	if heard != slide_sound.playing and (slide_sound.playing or slide < 0.2):
+		slide_sound.playing = heard
 
 	# The stock is at your shoulder then, below what you see.
 	guns[gun].get_node("Stock").visible = sights < 0.4
@@ -287,6 +293,29 @@ func _process(delta: float) -> void:
 	flash_left -= delta
 	flash.visible = flash_left > 0.0
 	flash_light.visible = flash.visible
+
+
+## Other eyes to look through: what they hold is up already, and nothing that you
+## did a moment ago goes on in their hands.
+func _become(who: int) -> void:
+	whose = who
+	slot = BOMB if player.is_planting() else player.get_slot()
+	if player.get_gun() >= 0 and player.get_gun() != gun:
+		gun = player.get_gun()
+		muzzle.reparent(guns[gun].get_node("Muzzle"), false)
+	portal_shots = player.get_portal_shot()[0]
+	raise = 1.0
+	since_shot = 1.0
+	since_slash = 1.0
+	for still: String in ["throwing", "wound", "swing", "kick", "roll", "sprint", "slide", "vault", "dip", "dip_speed", "in_air", "flash_left"]:
+		set(still, 0.0)
+	pin = false
+	hands.held = -1
+	hands.settled = true
+	sway = Vector2.ZERO
+	last_view = camera.rotation
+	last_spot = camera.global_position
+	_change_skin()
 
 
 ## What you hold sinks when you land, more after a longer fall, and springs back.
@@ -345,10 +374,12 @@ func _bump(progress: float, moment: float) -> float:
 
 func _show_slot(delta: float) -> void:
 	var now := BOMB if player.is_planting() else player.get_slot()
-	if now != slot:
+	var switched := now != slot
+	if switched:
 		slot = now
-		raise = 0.0
-		raise_seconds = DRAW_SECONDS
+		# While scrolling, the next one takes over on the way up.
+		raise = minf(raise, 0.35) if raise < 1.0 and throwing <= 0.0 else 0.0
+		raise_seconds = DRAW_SECONDS / (1.0 - raise)
 		wound = 0.0
 		since_pin = 1.0
 		if not _just_threw():
@@ -361,7 +392,9 @@ func _show_slot(delta: float) -> void:
 	var held := player.get_gun()
 	if held >= 0 and held != gun:
 		gun = held
-		raise = 0.0
+		if not switched:
+			raise = 0.0
+			raise_seconds = DRAW_SECONDS
 		muzzle.reparent(guns[gun].get_node("Muzzle"), false)
 	for number in GunModels.PORTAL:
 		guns[number].visible = number == held and slot != BOMB and throwing <= 0.0
@@ -390,7 +423,7 @@ func _just_threw() -> bool:
 
 
 func _on_swung(info: Dictionary) -> void:
-	if info.shooter != 0:
+	if info.shooter != whose:
 		return
 	swing = 1.0
 	backhand = not info.stab and since_slash < 0.8 and not backhand
@@ -399,11 +432,12 @@ func _on_swung(info: Dictionary) -> void:
 	since_slash = 1.0 if info.stab else 0.0
 
 
-## Puts on the skin from the settings.
+## Puts on the skin from the settings, or the one a teammate chose.
 func _change_skin() -> void:
-	if skin == Settings.values.gun_skin:
+	var now: int = Settings.values.gun_skin if whose == 0 else player.get_fighters()[whose].skin % Style.SKINS.size()
+	if skin == now:
 		return
-	skin = Settings.values.gun_skin
+	skin = now
 	for model in guns:
 		Style.dress_gun(model, Style.SKINS[skin], CLIP_SCALE)
 		for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
@@ -418,7 +452,7 @@ func _light_portal_gun(color: Color) -> void:
 
 
 func _on_shot(info: Dictionary) -> void:
-	if info.shooter != 0 or info.pellet > 0:
+	if info.shooter != whose or info.pellet > 0:
 		return
 	kick = minf(kick + KICKS[info.gun], MOST_KICK[info.gun])
 	since_shot = 0.0

@@ -8,10 +8,12 @@ const GRAVITY := 9.8
 const LIES := 5.0
 const FADE := 0.3
 ## Radius and length, in the order of GunModels.
-const SIZES: Array[Vector2] = [Vector2(0.0045, 0.030), Vector2(0.0045, 0.019), Vector2(0.0058, 0.044), Vector2(0.0045, 0.018), Vector2(0.0056, 0.026), Vector2(0.0095, 0.052)]
+const SIZES: Array[Vector2] = [Vector2(0.0045, 0.030), Vector2(0.0045, 0.019), Vector2(0.0058, 0.044), Vector2(0.0045, 0.018), Vector2(0.0056, 0.026), Vector2(0.0095, 0.052), Vector2(0.0078, 0.074)]
+## How they sound on the ground.
+const PITCHES: Array[float] = [1.0, 1.2, 0.8, 1.2, 0.95, 0.55, 0.62]
 ## How hard each gun throws them: to the right, up, and back. Low enough that
 ## they never cross what you aim at.
-const THROWN: Array[Vector3] = [Vector3(2.1, 0.45, 0.30), Vector3(2.0, 0.40, 0.25), Vector3(1.8, 0.60, 0.40), Vector3(1.6, 0.40, 0.35), Vector3(1.6, 0.45, 0.40), Vector3(1.7, 0.40, 0.45)]
+const THROWN: Array[Vector3] = [Vector3(2.1, 0.45, 0.30), Vector3(2.0, 0.40, 0.25), Vector3(1.8, 0.60, 0.40), Vector3(1.6, 0.40, 0.35), Vector3(1.6, 0.45, 0.40), Vector3(1.7, 0.40, 0.45), Vector3(1.5, 0.55, 0.50)]
 
 var player: Player
 var shells := []
@@ -90,7 +92,7 @@ func _move(i: int, shell: Dictionary) -> void:
 	else:
 		if not shell.landed:
 			shell.landed = true
-			Sound.play_at("shell", shell.below, -19.0, 1.5, randf_range(0.9, 1.1) * [1.0, 1.2, 0.8, 1.2, 0.95, 0.55][shell.gun], 8.0)
+			Sound.play_at("shell", shell.below, -19.0, 1.5, randf_range(0.9, 1.1) * PITCHES[shell.gun], 8.0)
 		var hop := minf(after, hops)
 		spot = shell.below + shell.on * hop + Vector3.UP * (shell.hop * hop - GRAVITY * hop * hop / 2.0)
 		# Flat on the ground in the end.

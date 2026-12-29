@@ -3,6 +3,7 @@
 
 use crate::arena::{Level, Spawn};
 use crate::body::{self, HEALTH, Part, Pose};
+use crate::dealt::Dealt;
 use crate::duel::{Blow, Fallen, Held, LAST_SHOTS_SECONDS};
 use crate::grenade::{self, Gap, Grenade, Kind, Smoke};
 use crate::gun::Gun;
@@ -158,6 +159,10 @@ pub struct Input {
     pub reload: bool,
     /// Holding the key that plants and defuses.
     pub using: bool,
+    /// Leaves guns on the ground that you walk over.
+    pub no_pickup: bool,
+    /// Doesn't take a gun in hand that you walked over.
+    pub no_equip: bool,
     /// Oldest first.
     pub presses: Vec<Press>,
     /// `(seconds from the start of the tick, aim)`, oldest first.
@@ -243,7 +248,8 @@ pub struct Shot {
     /// Counts up from zero for each shooter.
     pub number: u32,
     pub gun: Gun,
-    /// Which bullet of the shot this is; most guns fire only one.
+    /// Which bullet of the shot this is; most guns fire only one. A bullet that
+    /// goes through someone counts as another one from there on.
     pub pellet: u8,
     pub aim: Aim,
     /// The way the bullet went, with one piece more than portals passed.
@@ -263,6 +269,11 @@ pub fn swapped(i: usize, who: usize) -> usize {
 }
 
 impl Shot {
+    /// Whether this is the rest of a bullet, behind someone it went through.
+    pub fn goes_on(&self) -> bool {
+        self.pellet > 0 && self.gun.stats().pellets == 1
+    }
+
     pub fn seen_by(&self, who: usize) -> Self {
         let mut shot = self.clone();
         shot.shooter = swapped(shot.shooter, who);
@@ -345,6 +356,11 @@ pub struct Fighter {
     /// Your last shot would have hit, but you had lost this many seconds
     /// before it. Negative if it was in time but took too long to arrive.
     pub late_by: Option<f32>,
+    /// Damage done to others in this life. See `Game::knows_damage`.
+    pub dealt: Vec<Dealt>,
+    /// See `Input`.
+    pub no_pickup: bool,
+    pub no_equip: bool,
     #[serde(skip)]
     pub(crate) fallen: Option<Fallen>,
 }
@@ -389,6 +405,9 @@ impl Fighter {
             portal_ready_at: 0.0,
             knife_ready_at: 0.0,
             late_by: None,
+            dealt: Vec::new(),
+            no_pickup: false,
+            no_equip: false,
             fallen: None,
         }
     }
@@ -744,6 +763,7 @@ impl Game {
             if let Some(hurt) = &mut fighter.last_hurt {
                 swap(&mut hurt.by);
             }
+            fighter.dealt.iter_mut().for_each(|d| swap(&mut d.to));
             if let Some(Swing {
                 hit:
                     Some(Hit {
@@ -1005,6 +1025,7 @@ impl Game {
         fighter.health = HEALTH;
         fighter.last_hurt = None;
         fighter.late_by = None;
+        fighter.dealt.clear();
         fighter.fallen = None;
         fighter.slot = Slot::Main;
         fighter.grenades = self.loadout;
@@ -1103,6 +1124,7 @@ pub fn step_with(
         if let Some(gun) = fighter.firing_mut().filter(|_| clicked) {
             gun.spent = false;
         }
+        (fighter.no_pickup, fighter.no_equip) = (input.no_pickup, input.no_equip);
     }
 
     // Fire in the order the shots happen, so whoever shoots first wins. Knives
@@ -1601,7 +1623,7 @@ fn shoot(
 
     let bodies = everyone(world, tuning, game, next, inputs, past, who, at);
     let mut shots = Vec::with_capacity(fan.len());
-    for (pellet, dir) in fan.into_iter().enumerate() {
+    for dir in fan {
         let pierce = gun.stats().pierce;
         let (path, wood) = game.space(world).bullet(from, dir, MAX_RANGE, pierce);
         let path_end = path.legs.last().map(|l| l.to);
@@ -1622,32 +1644,36 @@ fn shoot(
             at: time,
         };
         let harmless = past.harmless || late;
-        let (legs, mut hit) = strike(
+        let pieces = strike(
             next, inputs, &bodies, blow, harmless, gun, path.legs, &wood, dir,
         );
-        // Everyone hears it and sees where it went, but it hurts nobody.
-        if late && hit.take().is_some() {
-            next.note_late(who, click);
+        for (legs, mut hit) in pieces {
+            // Everyone hears it and sees where it went, but it hurts nobody.
+            if late && hit.take().is_some() {
+                next.note_late(who, click);
+            }
+            if !harmless {
+                next.shoot_sensors(who, &legs);
+            }
+            let stopped = legs.last().map(|l| l.to) != path_end;
+            shots.push(Shot {
+                shooter: who,
+                number,
+                gun,
+                pellet: shots.len() as u8,
+                aim,
+                legs,
+                normal: if stopped { Vec3::ZERO } else { path.normal },
+                hit,
+            });
         }
-        if !harmless {
-            next.shoot_sensors(who, &legs);
-        }
-        let stopped = legs.last().map(|l| l.to) != path_end;
-        shots.push(Shot {
-            shooter: who,
-            number,
-            gun,
-            pellet: pellet as u8,
-            aim,
-            legs,
-            normal: if stopped { Vec3::ZERO } else { path.normal },
-            hit,
-        });
     }
     shots
 }
 
-/// Follows one bullet to the first body in its way, and hurts it.
+/// Follows one bullet and hurts whoever is in its way: the first body, or all of
+/// them if the gun is strong enough. Each piece of the way ends at a body or at
+/// the end of the path.
 #[allow(clippy::too_many_arguments)]
 fn strike(
     next: &mut Game,
@@ -1659,29 +1685,35 @@ fn strike(
     path: Vec<Leg>,
     wood: &Wood,
     dir: Vec3,
-) -> (Vec<Leg>, Option<Hit>) {
+) -> Vec<(Vec<Leg>, Option<Hit>)> {
     let (who, time) = (blow.by, blow.at);
     // Another bullet of the same shot may have been faster.
-    let stands = |victim: Victim| match victim {
+    let stands = |next: &Game, victim: Victim| match victim {
         Victim::Target(i) => next.targets[i].is_up(),
         Victim::Fighter(i) => next.fighters[i].is_alive(),
     };
+    let mut pieces = Vec::new();
+    let mut struck: Vec<Victim> = Vec::new();
+    let mut kept = 1.0;
     let mut legs = Vec::new();
     let mut travelled = 0.0;
-    for leg in path {
+    let mut path = path.into_iter().enumerate();
+    let mut next_leg = path.next();
+    while let Some((passed, leg)) = next_leg {
         let length = leg.from.distance(leg.to);
         let dir = (leg.to - leg.from).normalize_or(dir);
         let nearest = bodies
             .iter()
             // A portal can lead a bullet back to its shooter.
-            .filter(|(victim, _)| *victim != Victim::Fighter(who) || !legs.is_empty())
-            .filter(|(victim, _)| stands(*victim))
+            .filter(|(victim, _)| *victim != Victim::Fighter(who) || passed > 0)
+            .filter(|(victim, _)| !struck.contains(victim) && stands(next, *victim))
             .filter_map(|(v, pose)| body::hit(*pose, leg.from, dir).map(|(d, part)| (d, part, *v)))
             .filter(|(d, ..)| *d < length)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((distance, part, victim)) = nearest else {
             legs.push(leg);
             travelled += length;
+            next_leg = path.next();
             continue;
         };
         legs.push(Leg {
@@ -1693,8 +1725,8 @@ fn strike(
         } else {
             1.0
         };
-        let travelled = travelled + distance;
-        let base = gun.damage_at(travelled) * wood.left_at(travelled) * head;
+        travelled += distance;
+        let base = gun.damage_at(travelled) * wood.left_at(travelled) * head * kept;
         let (damage, killed) = match victim {
             _ if harmless => (0.0, false),
             Victim::Target(i) => {
@@ -1727,9 +1759,17 @@ fn strike(
             damage,
             killed,
         };
-        return (legs, Some(hit));
+        pieces.push((std::mem::take(&mut legs), Some(hit)));
+        kept *= gun.stats().through;
+        if kept == 0.0 {
+            return pieces;
+        }
+        struck.push(victim);
+        let from = leg.from + dir * distance;
+        next_leg = Some((passed, Leg { from, to: leg.to }));
     }
-    (legs, None)
+    pieces.push((legs, None));
+    pieces
 }
 
 /// Returns the damage that was dealt and whether it killed.
@@ -1749,8 +1789,12 @@ pub(crate) fn hurt(
     if harmless || victim.is_protected(time) {
         return (0.0, false);
     }
+    let before = victim.health;
     victim.health = (victim.health - damage).max(0.0);
     victim.last_hurt = Some(Hurt { by, at: time, from });
+    let lost = before - victim.health;
+    game.count_damage(by, who, lost, time);
+    let victim = &mut game.fighters[who];
     if victim.is_alive() {
         return (damage, false);
     }

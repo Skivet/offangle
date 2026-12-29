@@ -16,9 +16,9 @@ const STRONG := preload("res://fonts/ChakraPetch-SemiBold.ttf")
 const TEXT := preload("res://fonts/ChakraPetch-Medium.ttf")
 
 ## By number of a gun, and of `get_slot` for everything else.
-const GUN_ICONS := ["rifle", "smg", "marksman", "pistol", "heavy", "shotgun"]
+const GUN_ICONS := ["rifle", "smg", "marksman", "pistol", "heavy", "shotgun", "sniper"]
 const SLOT_ICONS := ["rifle", "portal_gun", "smoke", "flash", "blast", "portal_pair", "knife", "pistol", "sensor"]
-const ICON_COLORS := {"smoke": Color(0.55, 0.95, 0.82), "flash": Color(1.0, 0.90, 0.55), "blast": Color(1.0, 0.52, 0.42), "portal_pair": Color(0.80, 0.62, 1.0), "sensor": Color(0.55, 0.90, 1.0)}
+const ICON_COLORS := {"smoke": Color(0.55, 0.95, 0.82), "flash": Color(1.0, 0.90, 0.55), "blast": Color(1.0, 0.52, 0.42), "portal_pair": Color(0.80, 0.62, 1.0), "sensor": Color(0.55, 0.90, 1.0), "bomb": GOLD}
 
 var root := Control.new()
 

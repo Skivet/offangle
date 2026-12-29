@@ -161,6 +161,21 @@ def pumped(rng):
 versions("shot_shotgun", 3, pumped, 0.95, 190)
 
 
+def bolted(takes):
+    """The heavy sniper: the deepest and longest bang, then the bolt by hand."""
+    def make(rng):
+        shot = gunshot("marksman", takes, 2.4, 33, 1.9, 0.36, 6, 0.40, 0.76, 10000)(rng)
+        shot /= np.max(np.abs(shot))
+        back, forth = (recorded(name, 0.35, rng.uniform(0.70, 0.76), 8000, 160) for name in ["cock", "bolt"])
+        for start, part, loud in [(0.42, back, 0.16), (0.82, forth, 0.20)]:
+            shot += at(2.4, start, part / np.max(np.abs(part)) * loud)
+        return shot
+    return make
+
+
+versions("shot_sniper", 3, bolted([1, 2, 3]), 0.97, 195)
+
+
 def click(rng, seconds, pitch, damping, grit):
     t = clock(seconds)
     return struck(rng, t, pitch, 6, damping) * 0.6 + grit * noise(rng, seconds, 1500, 8000) * fall(t, 160)

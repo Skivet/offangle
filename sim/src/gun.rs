@@ -19,6 +19,9 @@ pub enum Gun {
     Heavy,
     /// Many small bullets at once. Deadly in a room, harmless across a street.
     Shotgun,
+    /// One hit to the body kills, and the bullet goes on through people. Heavy,
+    /// slow, and useless without its scope.
+    Sniper,
 }
 
 #[derive(Debug)]
@@ -55,6 +58,9 @@ pub struct Stats {
     /// How many units of wood a bullet gets through. It loses its damage evenly
     /// on the way.
     pub pierce: f32,
+    /// Share of the damage a bullet keeps behind everyone it hits. At zero it
+    /// stays in the first one.
+    pub through: f32,
 }
 
 const RIFLE: Stats = Stats {
@@ -78,6 +84,7 @@ const RIFLE: Stats = Stats {
     fan: 0.0,
     head: 1.0,
     pierce: 160.0,
+    through: 0.0,
 };
 
 const SMG: Stats = Stats {
@@ -182,14 +189,37 @@ const SHOTGUN: Stats = Stats {
     ..RIFLE
 };
 
+const SNIPER: Stats = Stats {
+    name: "Heavy sniper",
+    automatic: false,
+    interval: 15.0,
+    magazine: 5,
+    reload_seconds: 3.7,
+    damage: 115.0,
+    falloff: 0.995,
+    pace: 175.0 / 215.0,
+    recoil: 5.0,
+    still: 22.0,
+    moving: 1.5,
+    bloom: 2.0,
+    zoom: 4.0,
+    raise: 2.6,
+    sights_pace: 0.5,
+    sights_still: 0.03,
+    pierce: 280.0,
+    through: 0.75,
+    ..RIFLE
+};
+
 impl Gun {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Rifle,
         Self::Smg,
         Self::Marksman,
         Self::Pistol,
         Self::Heavy,
         Self::Shotgun,
+        Self::Sniper,
     ];
 
     pub fn stats(self) -> &'static Stats {
@@ -200,6 +230,7 @@ impl Gun {
             Gun::Pistol => &PISTOL,
             Gun::Heavy => &HEAVY,
             Gun::Shotgun => &SHOTGUN,
+            Gun::Sniper => &SNIPER,
         }
     }
 

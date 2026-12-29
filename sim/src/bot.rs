@@ -301,7 +301,8 @@ impl Bot {
             l if l < 0.5 => Gun::Rifle,
             l if l < 0.7 => Gun::Smg,
             l if l < 0.82 => Gun::Shotgun,
-            _ => Gun::Marksman,
+            l if l < 0.95 => Gun::Marksman,
+            _ => Gun::Sniper,
         };
         if !game.is_competitive() {
             return vec![Item::Gun(favorite)];
@@ -565,6 +566,9 @@ impl Bot {
         let (mut bullets, mut pause) = (self.rng.range(few, many) as u32, 0.1);
         if my.gun().is_some_and(|w| w.gun == Gun::Shotgun) {
             (bullets, pause) = (bullets.min(2), 0.9);
+        }
+        if my.gun().is_some_and(|w| w.gun == Gun::Sniper) {
+            (bullets, pause) = (1, 1.5);
         }
         self.phase = Phase::Burst {
             last_shot: my.shots_fired + bullets,

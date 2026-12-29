@@ -3,8 +3,9 @@
 use net::protocol::Refusal;
 use net::{Link, Mode, Server, Settings, Status};
 use sim::game::{Slot, YOU};
+use sim::gun::Gun;
 use sim::random::Rng;
-use sim::rifle::Aim;
+use sim::rifle::{Aim, Weapon};
 use sim::rounds::{Bomb, Phase};
 use sim::{BotSkill, Client, Game, Keys, Shot, State, TICK, Vec3};
 use std::net::SocketAddr;
@@ -1537,4 +1538,104 @@ fn enemies_learn_of_a_sensor_when_it_beeps() {
     let heard = net.server.game.sensors.iter().find(|s| s.id == 9999);
     assert!(heard.expect("still there").heard.is_some(), "heard nobody");
     assert_eq!((known(&net, defender), known(&net, attacker)), (1, 1));
+}
+
+/// Holds the trigger while a round ends and returns how many shots the shooter
+/// sees in the two seconds after. `later` shifts the rhythm of the gun.
+fn shots_after_a_round(weather: Weather, ends_match: bool, later: f64) -> usize {
+    let first_to = if ends_match { 1 } else { 2 };
+    let mut net = Net::new(rounds(1, first_to), vec![person(0, weather, 300.0)]);
+    net.wait_for(Phase::Live);
+    let seat = net.seat_of(0);
+    // Your team wins, so you live on and can keep shooting.
+    net.server.game.fighters[1 - seat].health = 0.0;
+    net.wait_for(Phase::After);
+    net.wait(3.0 + later);
+    let you = &mut net.server.game.fighters[seat];
+    (you.main, you.slot) = (Some(Weapon::new(Gun::Rifle)), Slot::Main);
+    net.wait(0.3);
+    net.people[0].client.press_trigger();
+    let next = if ends_match {
+        Phase::Over
+    } else {
+        Phase::Freeze
+    };
+    net.wait_for(next);
+    net.people[0].shots.clear();
+    net.wait(2.0);
+    let shots = net.people[0].shots.iter();
+    shots.filter(|s| s.shooter == YOU).count()
+}
+
+#[test]
+fn guns_never_fire_faster_when_a_round_or_match_ends() {
+    for weather in [GOOD, FAR] {
+        for ends_match in [false, true] {
+            let shots = (0..if ends_match { 12 } else { 3 })
+                .map(|i| shots_after_a_round(weather, ends_match, i as f64 * 0.009))
+                .collect::<Vec<_>>();
+            println!("match over: {ends_match}, shots shown: {shots:?}");
+            // Those that were on their way when the news came.
+            assert!(shots.iter().all(|n| *n <= 3));
+        }
+    }
+}
+
+/// What you did to the enemies says how weak they are.
+#[test]
+fn damage_is_told_to_the_dead_but_in_competitive_only_after_the_round() {
+    for competitive in [false, true] {
+        let mode = Mode::Rounds {
+            team_size: 2,
+            first_to: 4,
+            competitive,
+        };
+        let mut net = Net::new(mode, vec![person(0, GOOD, 100.0)]);
+        net.wait_for(Phase::Live);
+        let seat = net.seat_of(0);
+        let team = net.server.game.fighters[seat].team;
+        let enemies: Vec<usize> = (0..4)
+            .filter(|i| net.server.game.fighters[*i].team != team)
+            .collect();
+        // Through the walls, right at their feet.
+        let victim = enemies[0];
+        let pos = net.server.game.fighters[victim].body.pos + sim::Vec3::Y * 20.0;
+        net.server.game.flying.push(sim::grenade::Grenade {
+            kind: sim::grenade::Kind::Blast,
+            owner: seat,
+            id: 9999,
+            pos,
+            vel: sim::Vec3::ZERO,
+            age: 9.0,
+            resting: false,
+            stuck: None,
+        });
+        net.wait(0.5);
+        let done = net.server.game.fighters[seat].dealt.clone();
+        assert!(done.iter().any(|d| d.to == victim && d.damage > 5.0));
+        let told = |net: &Net| {
+            let screen = net.people[0].screen.as_ref().unwrap();
+            let others = screen.fighters[1..].iter();
+            assert!(others.into_iter().all(|f| f.dealt.is_empty()));
+            let dealt = screen.fighters[YOU].dealt.iter();
+            // Everyone sees themselves as the first of their own team.
+            dealt
+                .map(|d| (d.damage, screen.are_enemies(YOU, d.to)))
+                .collect::<Vec<_>>()
+        };
+        assert!(told(&net).is_empty(), "told while alive");
+        net.server.game.fighters[seat].health = 0.0;
+        net.wait(0.5);
+        assert_eq!(told(&net).is_empty(), competitive);
+        for enemy in enemies {
+            net.server.game.fighters[enemy].health = 0.0;
+        }
+        net.wait_for(Phase::After);
+        net.wait(0.5);
+        let expected: Vec<_> = done
+            .iter()
+            .map(|d| (d.damage, net.server.game.are_enemies(seat, d.to)))
+            .collect();
+        assert_eq!(told(&net), expected);
+    }
 }

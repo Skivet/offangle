@@ -11,6 +11,7 @@ pub mod bomb;
 pub mod bot;
 pub mod client;
 pub mod crew;
+pub mod dealt;
 pub mod depot;
 pub mod duel;
 pub mod game;
